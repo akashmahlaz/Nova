@@ -567,6 +567,9 @@ pub(crate) struct StoredQuote {
     pub polyline: String,
     pub service_area: String,
     pub options: Vec<FareOption>,
+    /// Product -> the place rule it was priced on, so booking copies that exact card.
+    #[serde(default)]
+    pub geo_rules: Vec<(String, Uuid)>,
 }
 
 /// Loads a locked quote. Returns `quote_expired` when it timed out (or never existed), and the same
@@ -657,20 +660,44 @@ async fn quote(
     // 1. The pickup must be somewhere we operate. Drop-offs may leave the area (airport runs).
     let area = area_at(&st, pickup).await?.ok_or(ApiError::BadRequest("outside_service_area"))?;
 
-    // 2. Price cards for this area.
-    let rates = sqlx::query_as::<_, FareRate>(
-        "SELECT p.id AS product_id, p.name, p.seats, p.description,
-                r.base_cents, r.per_km_cents, r.per_min_cents, r.minimum_cents, r.booking_fee_cents,
-                a.fare_rounding_minor AS rounding_minor
-         FROM fare_rates r
-         JOIN ride_products p ON p.id = r.product_id
-         JOIN service_areas a ON a.id = r.service_area_id
-         WHERE r.service_area_id = $1 AND r.active
-         ORDER BY p.sort_order",
-    )
-    .bind(area.id)
-    .fetch_all(&st.pool)
-    .await?;
+    // 2. Prices. Place rules set from the dashboard (zone -> city -> state -> country, most
+    // specific wins per product) come first; otherwise the area's own rate cards.
+    let mut surge_cap = area.max_surge.max(1.0);
+    let geo_rates = crate::geo_pricing::rates_at(&st, &area.region_code, &area.currency, pickup).await?;
+    let geo_rules: Vec<(String, Uuid)> = geo_rates.iter().map(|g| (g.product_id.clone(), g.rule_id)).collect();
+    let rates = if !geo_rates.is_empty() {
+        // The lower of the area's legal cap and the rules' caps.
+        surge_cap = geo_rates.iter().map(|g| g.max_surge).fold(surge_cap, f64::min).max(1.0);
+        geo_rates
+            .into_iter()
+            .map(|g| FareRate {
+                product_id: g.product_id,
+                name: g.name,
+                seats: g.seats,
+                description: g.description,
+                base_cents: g.base_cents,
+                per_km_cents: g.per_km_cents,
+                per_min_cents: g.per_min_cents,
+                minimum_cents: g.minimum_cents,
+                booking_fee_cents: g.booking_fee_cents,
+                rounding_minor: g.rounding_minor,
+            })
+            .collect()
+    } else {
+        sqlx::query_as::<_, FareRate>(
+            "SELECT p.id AS product_id, p.name, p.seats, p.description,
+                    r.base_cents, r.per_km_cents, r.per_min_cents, r.minimum_cents, r.booking_fee_cents,
+                    a.fare_rounding_minor AS rounding_minor
+             FROM fare_rates r
+             JOIN ride_products p ON p.id = r.product_id
+             JOIN service_areas a ON a.id = r.service_area_id
+             WHERE r.service_area_id = $1 AND r.active
+             ORDER BY p.sort_order",
+        )
+        .bind(area.id)
+        .fetch_all(&st.pool)
+        .await?
+    };
     if rates.is_empty() {
         return Err(ApiError::BadRequest("no_products"));
     }
@@ -680,7 +707,7 @@ async fn quote(
 
     // 4. Surge for the pickup hexagon, and count this request as demand in that hexagon.
     let cell = pricing::cell_for(pickup.lat, pickup.lng).ok_or(ApiError::BadRequest("invalid_location"))?;
-    let surge = pricing::surge_multiplier(&mut redis, cell).await?.min(area.max_surge.max(1.0));
+    let surge = pricing::surge_multiplier(&mut redis, cell).await?.min(surge_cap);
     pricing::record_demand(&mut redis, cell).await?;
 
     let options: Vec<FareOption> = rates
@@ -710,6 +737,7 @@ async fn quote(
         polyline: route.encoded_polyline,
         service_area: area.name,
         options,
+        geo_rules,
     };
     let payload = serde_json::to_string(&stored).map_err(|_| ApiError::Internal)?;
     let _: () = redis::pipe()

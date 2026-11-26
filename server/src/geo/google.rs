@@ -342,6 +342,14 @@ async fn post_city_places(
         .collect())
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GeoBounds {
+    pub west: f64,
+    pub south: f64,
+    pub east: f64,
+    pub north: f64,
+}
+
 /// Place Details (New). Passing the autocomplete session token here closes the billing session,
 /// which makes every autocomplete request in that session free (only this call is billed).
 ///
@@ -660,4 +668,60 @@ async fn read_json(res: reqwest::Result<reqwest::Response>, what: &'static str) 
 fn bad_shape(what: &'static str, err: serde_json::Error) -> ApiError {
     tracing::error!(error = %err, "unexpected google {what} response");
     ApiError::Unavailable("maps_failed")
+}
+
+/// A boundary Google knows about (country, state, city), from reverse geocoding.
+#[derive(Debug, Clone)]
+pub struct GeoArea {
+    /// The most specific type, e.g. "locality" or "administrative_area_level_1".
+    pub kind: String,
+    pub place_id: String,
+    pub center: LatLng,
+    pub bounds: Option<GeoBounds>,
+}
+
+/// Reverse geocodes a point to the boundaries containing it, filtered to `result_types`
+/// (e.g. "locality|administrative_area_level_1|country"). The place ids match the ids of
+/// Google's map boundary layers, so a pickup and a highlighted area resolve to the same id.
+pub async fn areas_at(http: &reqwest::Client, key: &str, at: LatLng, result_types: &str) -> Result<Vec<GeoArea>, ApiError> {
+    let latlng = format!("{},{}", at.lat, at.lng);
+    let res = http
+        .get(GEOCODE_URL)
+        .timeout(TIMEOUT)
+        .query(&[("latlng", latlng.as_str()), ("result_type", result_types), ("key", key)])
+        .send()
+        .await;
+    let v = read_json(res, "geocode areas").await?;
+    match v["status"].as_str() {
+        Some("OK") => {}
+        Some("ZERO_RESULTS") => return Ok(Vec::new()),
+        other => {
+            tracing::warn!(status = ?other, error = ?v["error_message"], "google geocode areas failed");
+            return Err(ApiError::Unavailable("maps_failed"));
+        }
+    }
+    let bounds = |b: &Value| -> Option<GeoBounds> {
+        Some(GeoBounds {
+            west: b["southwest"]["lng"].as_f64()?,
+            south: b["southwest"]["lat"].as_f64()?,
+            east: b["northeast"]["lng"].as_f64()?,
+            north: b["northeast"]["lat"].as_f64()?,
+        })
+    };
+    Ok(v["results"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            let kind = r["types"].as_array()?.first()?.as_str()?.to_string();
+            let g = &r["geometry"];
+            Some(GeoArea {
+                place_id: r["place_id"].as_str()?.to_string(),
+                center: LatLng { lat: g["location"]["lat"].as_f64()?, lng: g["location"]["lng"].as_f64()? },
+                bounds: bounds(&g["bounds"]).or_else(|| bounds(&g["viewport"])),
+                kind,
+            })
+        })
+        .collect())
 }

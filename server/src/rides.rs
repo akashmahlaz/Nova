@@ -500,7 +500,11 @@ async fn book(
         return Err(err.into());
     }
     // The rate card this ride is settled on, fixed at booking.
-    crate::fare::snapshot(&mut *tx, id).await?;
+    if let Some((_, rule)) = quote.geo_rules.iter().find(|(p, _)| *p == option.product_id) {
+        crate::fare::snapshot_geo(&mut *tx, id, *rule).await?;
+    } else {
+        crate::fare::snapshot(&mut *tx, id).await?;
+    }
     for (idx, stop) in stops.iter().enumerate() {
         sqlx::query(
             "INSERT INTO ride_stops (ride_id, stop_order, name, lat, lng) VALUES ($1, $2, $3, $4, $5)",

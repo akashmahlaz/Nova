@@ -12,7 +12,7 @@ const MESSAGES: Record<string, string> = {
   contact_already_in_use: 'Another account already uses that email or phone.',
   documents_missing: "Can't approve yet: a required document or the car is missing.",
   reason_required: 'Add a short reason. It goes in the activity log.',
-  invalid_rate_card: 'Check the prices: amounts can’t be negative and times must be under an hour.',
+  invalid_rate_card: 'Check the prices: amounts can’t be negative and times must be under 3 hours.',
   invalid_pricing_rules: 'Check the rules: surge cap 1–5×, percentages 0–100, radii within range.',
   rate_card_not_found: 'That ride type doesn’t exist in this area.',
   cannot_change_own_role: "You can't change your own role. Ask another admin.",
@@ -27,6 +27,13 @@ const MESSAGES: Record<string, string> = {
   invalid_role: 'Choose rider, driver or admin.',
   contact_required: 'Add an email or a phone number.',
   invalid_name: 'Add a first name.',
+  maps_unavailable: 'Google Maps isn’t configured on the server.',
+  maps_failed: 'Google Maps didn’t answer. Try again in a moment.',
+  place_not_found: 'That place isn’t in the list any more.',
+  boundary_not_found: 'Google has no boundary for this place, so riders can’t be matched to it. Price its state or zones instead.',
+  invalid_zone: 'That zone isn’t a pricing zone.',
+  invalid_scope: 'Pick a country, then a state, then a city.',
+  too_many_zones: 'Too many zones at once. Select fewer.',
 }
 
 export function formatError(err: unknown): string {

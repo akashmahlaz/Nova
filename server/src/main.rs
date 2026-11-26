@@ -9,6 +9,7 @@ mod drivers;
 mod error;
 mod fare;
 mod geo;
+mod geo_pricing;
 mod hub;
 mod media;
 mod profile;
@@ -187,6 +188,7 @@ async fn main() {
         .merge(drivers::router())
         .merge(hub::router())
         .merge(chat::router())
+        .merge(geo_pricing::router())
         .merge(media::router())
         .merge(admin::router())
         .layer(PropagateRequestIdLayer::x_request_id())

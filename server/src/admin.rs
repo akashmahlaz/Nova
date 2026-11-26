@@ -41,7 +41,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/admin/media/{id}", patch(review_media).delete(delete_media))
 }
 
-async fn require_admin(st: &AppState, headers: &HeaderMap) -> Result<User, ApiError> {
+pub(crate) async fn require_admin(st: &AppState, headers: &HeaderMap) -> Result<User, ApiError> {
     let user_id = require_user_id(st, headers)?;
     let user = load_user(st, user_id).await?;
     if user.role != "admin" {
@@ -54,7 +54,7 @@ async fn require_admin(st: &AppState, headers: &HeaderMap) -> Result<User, ApiEr
 
 /// Records an admin action. The action itself already happened, so a failed write is logged
 /// loudly rather than undoing it.
-async fn audit(st: &AppState, admin: Uuid, action: &str, target_type: &str, target_id: Uuid, summary: &str, reason: Option<&str>) {
+pub(crate) async fn audit(st: &AppState, admin: Uuid, action: &str, target_type: &str, target_id: Uuid, summary: &str, reason: Option<&str>) {
     let res = sqlx::query(
         "INSERT INTO admin_audit_log (id, admin_id, action, target_type, target_id, summary, reason)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",

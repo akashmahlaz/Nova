@@ -32,13 +32,16 @@ export const ICON = 'size-4 shrink-0'
 
 // ---------- surfaces ----------
 
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+
 export function Panel({
   title,
   meta,
   action,
   children,
   className = '',
-  bodyClassName = 'p-5',
+  bodyClassName = 'p-6 pt-0',
 }: {
   title?: ReactNode
   meta?: ReactNode
@@ -48,18 +51,16 @@ export function Panel({
   bodyClassName?: string
 }) {
   return (
-    <section className={`rounded-2xl border border-line bg-surface ${className}`}>
+    <Card className={className}>
       {(title || action) && (
-        <header className="flex min-h-14 items-center justify-between gap-4 border-b border-line px-5 py-3">
-          <div className="min-w-0">
-            {title && <h2 className="text-sm font-medium text-fg">{title}</h2>}
-            {meta && <p className="text-xs text-fg-3">{meta}</p>}
-          </div>
-          {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
-        </header>
+        <CardHeader>
+          {title && <CardTitle>{title}</CardTitle>}
+          {meta && <CardDescription>{meta}</CardDescription>}
+          {action && <CardAction>{action}</CardAction>}
+        </CardHeader>
       )}
-      <div className={bodyClassName}>{children}</div>
-    </section>
+      <CardContent className={bodyClassName}>{children}</CardContent>
+    </Card>
   )
 }
 
@@ -90,12 +91,12 @@ export function EmptyState({ title, body, action }: { title: string; body?: stri
 type ButtonVariant = 'primary' | 'solid' | 'secondary' | 'ghost' | 'danger' | 'danger-solid'
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-volt text-on-volt hover:brightness-95',
-  solid: 'bg-fg text-surface hover:opacity-90',
-  secondary: 'border border-line-strong bg-surface text-fg hover:bg-sunken',
-  ghost: 'text-fg-2 hover:bg-sunken hover:text-fg',
-  danger: 'border border-line-strong bg-surface text-bad hover:bg-bad/8',
-  'danger-solid': 'bg-bad text-white hover:opacity-90',
+  primary: 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90',
+  solid: 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90',
+  secondary: 'border border-input bg-background shadow-xs hover:bg-accent hover:text-accent-foreground',
+  ghost: 'hover:bg-accent hover:text-accent-foreground',
+  danger: 'border border-input bg-background text-destructive shadow-xs hover:bg-destructive/10',
+  'danger-solid': 'bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90',
 }
 
 const BUTTON_SIZES = { sm: 'h-8 px-3 text-[13px] rounded-lg gap-1.5', md: 'h-9 px-4 text-sm rounded-[10px] gap-2' }
@@ -280,13 +281,13 @@ export function Segmented<T extends string>({
       aria-label={label}
       value={value}
       onValueChange={(v) => onValueChange(v as T)}
-      className="inline-flex h-9 items-center gap-0.5 rounded-[10px] bg-sunken p-0.5 ring-1 ring-line"
+      className="inline-flex h-9 items-center gap-1 rounded-lg bg-muted p-1 text-muted-foreground"
     >
       {options.map((opt) => (
         <SegmentedControlItem
           key={opt.value}
           value={opt.value}
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium whitespace-nowrap text-fg-2 transition-colors hover:text-fg data-checked:bg-surface data-checked:text-fg data-checked:shadow-[0_1px_2px_rgb(0_0_0/0.06)] data-checked:ring-1 data-checked:ring-line"
+          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-all hover:text-foreground data-checked:bg-background data-checked:text-foreground data-checked:shadow-xs"
         >
           {opt.label}
           {opt.count !== undefined && opt.count > 0 && <span className="font-mono text-[11px] text-fg-3">{opt.count}</span>}
@@ -600,26 +601,26 @@ export function StatCard({
 }) {
   const Trend = change?.tone === 'bad' ? TrendingDown : TrendingUp
   return (
-    <div className="flex flex-col justify-between gap-6 rounded-2xl border border-line bg-gradient-to-t from-sunken to-surface p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[13px] text-fg-2">{label}</p>
-          <p className="mt-1.5 font-mono text-[28px] leading-9 font-medium text-fg tabular-nums">{value}</p>
-        </div>
+    <Card className="@container/card">
+      <CardHeader>
+        <CardDescription>{label}</CardDescription>
+        <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
+          {value}
+        </CardTitle>
         {change && change.tone !== 'flat' && (
-          <span
-            className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-line-strong px-1.5 text-xs font-medium tabular-nums ${change.tone === 'good' ? 'text-good' : 'text-bad'}`}
-          >
-            <Trend aria-hidden="true" className="size-3.5" />
-            {change.label.split(' ')[0]}
-          </span>
+          <CardAction>
+            <Badge variant="outline" className="tabular-nums">
+              <Trend aria-hidden="true" className="size-3.5" />
+              {change.label.split(' ')[0]}
+            </Badge>
+          </CardAction>
         )}
-      </div>
-      <div className="space-y-1 text-[13px]">
-        <p className="flex items-center gap-1.5 font-medium text-fg">{headline}</p>
-        <p className="text-fg-3">{sub}</p>
-      </div>
-    </div>
+      </CardHeader>
+      <CardFooter className="flex-col items-start gap-1.5 text-sm">
+        <div className="line-clamp-1 flex items-center gap-2 font-medium">{headline}</div>
+        <div className="text-muted-foreground">{sub}</div>
+      </CardFooter>
+    </Card>
   )
 }
 

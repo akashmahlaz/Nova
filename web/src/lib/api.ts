@@ -567,4 +567,124 @@ export const novaAdminApi = {
     }
     return requestJson(`/v1/media/${presign.media_id}/confirm`, { method: 'POST' }, true)
   },
+
+  getMapsConfig: () => requestJson<{ api_key: string }>('/v1/admin/maps-config', {}, true),
+
+  // ---- Set prices: Country -> State -> City -> H3 zone ----
+  pricingCountries: (q?: string) =>
+    requestJson<PricingCountry[]>(`/v1/admin/pricing/countries${q ? `?q=${encodeURIComponent(q)}` : ''}`, {}, true),
+  pricingStates: (iso: string, q?: string) =>
+    requestJson<PricingState[]>(
+      `/v1/admin/pricing/countries/${encodeURIComponent(iso)}/states${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+      {},
+      true,
+    ),
+  pricingCities: (stateId: string, q?: string) =>
+    requestJson<PricingCity[]>(
+      `/v1/admin/pricing/states/${encodeURIComponent(stateId)}/cities${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+      {},
+      true,
+    ),
+  pricingZones: (cityId: number) => requestJson<PricingZone[]>(`/v1/admin/pricing/cities/${cityId}/zones`, {}, true),
+  pricingPlace: (level: Exclude<PricingLevel, 'zone'>, id: string) =>
+    requestJson<PricingPlace>(`/v1/admin/pricing/place?level=${level}&id=${encodeURIComponent(id)}`, {}, true),
+  pricingRule: (scope: PricingScope) => requestJson<PricingRule>(`/v1/admin/pricing/rule?${scopeQuery(scope)}`, {}, true),
+  savePricingRule: (body: PricingScope & { zones?: string[]; rules: PricingRules; rates: PricingCard[]; reason: string }) =>
+    requestJson<PricingRule>('/v1/admin/pricing/rule', { method: 'PUT', body: JSON.stringify(body) }, true),
+  resetPricingRule: (body: PricingScope & { zones?: string[]; reason: string }) =>
+    requestJson<PricingRule>('/v1/admin/pricing/rule/reset', { method: 'POST', body: JSON.stringify(body) }, true),
+}
+
+function scopeQuery(s: PricingScope) {
+  const q = new URLSearchParams({ country: s.country })
+  if (s.state) q.set('state', s.state)
+  if (s.city != null) q.set('city', String(s.city))
+  if (s.zone) q.set('zone', s.zone)
+  return q.toString()
+}
+
+export type PricingLevel = 'country' | 'state' | 'city' | 'zone'
+
+export interface GeoBounds {
+  west: number
+  south: number
+  east: number
+  north: number
+}
+
+interface PricingCounts {
+  has_rule: boolean
+  rules_below: number
+}
+export interface PricingCountry extends PricingCounts {
+  iso: string
+  name: string
+  currency: string | null
+  population: number
+}
+export interface PricingState extends PricingCounts {
+  id: string
+  name: string
+  population: number
+  city_count: number
+}
+export interface PricingCity extends PricingCounts {
+  id: number
+  name: string
+  population: number
+  lat: number
+  lng: number
+}
+export interface PricingZone {
+  h3_index: string
+  center_lat: number
+  center_lng: number
+  boundary: [number, number][]
+  has_rule: boolean
+}
+export interface PricingPlace {
+  level: PricingLevel
+  id: string
+  name: string
+  google_place_id: string | null
+  center_lat: number
+  center_lng: number
+  bounds: GeoBounds | null
+}
+export interface PricingScope {
+  country: string
+  state?: string
+  city?: number
+  zone?: string
+}
+export interface PricingRules {
+  max_surge: number
+  service_fee_bps: number
+  cancel_fee_max_bps: number
+  fare_rounding_minor: number
+}
+export interface PricingCard {
+  product_id: string
+  product_name: string
+  base_cents: number
+  per_km_cents: number
+  per_min_cents: number
+  minimum_cents: number
+  booking_fee_cents: number
+  wait_per_min_cents: number
+  wait_grace_secs: number
+  cancel_fee_cents: number
+  cancel_grace_secs: number
+  no_show_wait_secs: number
+  long_pickup_after_secs: number
+  active: boolean
+}
+export interface PricingRule {
+  level: PricingLevel
+  currency: string
+  own: boolean
+  source: { level: PricingLevel | 'service_area' | 'none'; name: string }
+  rules: PricingRules
+  rates: PricingCard[]
+  updated_at: string | null
 }

@@ -61,6 +61,33 @@ pub async fn snapshot<'e>(db: impl PgExecutor<'e>, ride: Uuid) -> Result<(), Api
     Ok(())
 }
 
+/// Copies a place rule's card (set from the pricing explorer) onto a ride, with the area's
+/// geofence radii, and records which rule priced it.
+const SNAPSHOT_GEO_SQL: &str = "WITH card AS (
+     INSERT INTO ride_rate_cards (
+        ride_id, base_cents, per_km_cents, per_min_cents, minimum_cents, booking_fee_cents,
+        wait_per_min_cents, wait_grace_secs, cancel_fee_cents, cancel_grace_secs, no_show_wait_secs,
+        long_pickup_after_secs, rounding_minor, service_fee_bps, cancel_fee_max_bps,
+        reprice_over_pct, dropoff_radius_m, arrive_radius_m)
+     SELECT r.id, f.base_cents, f.per_km_cents, f.per_min_cents, f.minimum_cents, f.booking_fee_cents,
+        f.wait_per_min_cents, f.wait_grace_secs, f.cancel_fee_cents, f.cancel_grace_secs, f.no_show_wait_secs,
+        f.long_pickup_after_secs, g.fare_rounding_minor, g.service_fee_bps,
+        LEAST(g.cancel_fee_max_bps, a.cancel_fee_max_bps),
+        a.reprice_over_pct, a.dropoff_radius_m, a.arrive_radius_m
+     FROM rides r
+     JOIN geo_pricing_rules g ON g.id = $2
+     JOIN geo_fare_rates f ON f.rule_id = g.id AND f.product_id = r.product_id
+     JOIN service_areas a ON a.id = r.service_area_id
+     WHERE r.id = $1
+     ON CONFLICT (ride_id) DO NOTHING
+     RETURNING ride_id)
+   UPDATE rides SET geo_rule_id = $2 WHERE id IN (SELECT ride_id FROM card)";
+
+pub async fn snapshot_geo<'e>(db: impl PgExecutor<'e>, ride: Uuid, rule: Uuid) -> Result<(), ApiError> {
+    sqlx::query(SNAPSHOT_GEO_SQL).bind(ride).bind(rule).execute(db).await?;
+    Ok(())
+}
+
 /// The ride's rate card, copying it first if the ride predates copies.
 pub async fn card(pool: &sqlx::PgPool, ride: Uuid) -> Result<Card, ApiError> {
     snapshot(pool, ride).await?;
