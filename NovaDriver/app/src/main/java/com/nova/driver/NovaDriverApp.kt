@@ -8,12 +8,19 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.nova.driver.data.DriverStore
@@ -65,6 +72,28 @@ fun NovaDriverApp() {
     // The rider is calling: full-screen ring over whatever screen is open.
     LaunchedEffect(com.nova.driver.data.CallManager.state) {
         if (com.nova.driver.data.CallManager.state is com.nova.driver.data.CallState.Incoming && backStack.lastOrNull() != Call) nav.go(Call)
+    }
+    // Connection lost during an active trip: show ConnectionLostScreen (which closes itself when online again).
+    var hasNetwork by remember { mutableStateOf(true) }
+    DisposableEffect(context) {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val check = {
+            val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            hasNetwork = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }
+        check()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = check()
+            override fun onLost(network: Network) = check()
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = check()
+        }
+        cm?.registerDefaultNetworkCallback(cb)
+        onDispose { cm?.unregisterNetworkCallback(cb) }
+    }
+    LaunchedEffect(hasNetwork, DriverStore.state.ride?.id) {
+        if (!hasNetwork && DriverStore.state.ride != null && backStack.lastOrNull() != ConnectionLost) {
+            nav.go(ConnectionLost)
+        }
     }
     // Signed out (refresh token revoked or expired): back to the start.
     LaunchedEffect(AuthStore.session == null) {

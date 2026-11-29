@@ -164,6 +164,17 @@ fun HomeScreen(nav: Navigator) {
         }
         Unit
     }
+    val goOffline = {
+        scope.launch {
+            busy = true; error = null
+            runCatching { DriverStore.goOffline() }
+                .onFailure { error = errorMessage(it) }
+            busy = false
+        }
+        Unit
+    }
+    val online = DriverStore.state.online
+    LaunchedEffect(DriverStore.state.offer?.offerId) { if (DriverStore.state.offer != null) nav.go(Request) }
     // Asks for location on open, explains after a "no", sends to Settings after "don't ask again",
     // and offers the one-tap "Turn on location" dialog (same flow as the rider app).
     val context = LocalContext.current
@@ -183,9 +194,24 @@ fun HomeScreen(nav: Navigator) {
                 }
             }
             Spacer(Modifier.weight(1f))
-            Row(Modifier.height(40.dp).clip(CircleShape).background(c.surfaceContainerHighest).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(c.outline))
-                Text("Offline", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            if (online) {
+                Surface(
+                    onClick = { nav.go(Online) },
+                    shape = CircleShape,
+                    color = NovaPalette.Mint,
+                    contentColor = NovaPalette.OnMint,
+                    modifier = Modifier.height(40.dp),
+                ) {
+                    Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.LoadingIndicator(Modifier.size(16.dp), color = NovaPalette.OnMint)
+                        Text("Finding trips", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                Row(Modifier.height(40.dp).clip(CircleShape).background(c.surfaceContainerHighest).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(c.outline))
+                    Text("Offline", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
         // Readable width over the map on large windows; scrolls in phone landscape so Go online stays reachable.
@@ -213,19 +239,30 @@ fun HomeScreen(nav: Navigator) {
                 }
                 LocationBanner(gate)
                 ShiftError(error)
-                NovaButton(
-                    if (busy) "Going online…" else "Go online", enabled = !busy, height = 136.dp, leadingIcon = NovaIcons.Power,
-                    onClick = {
-                        // Going online needs location on; the first time, also offer "Allow all the time".
-                        when {
-                            !gate.ready -> gate.fix()
-                            needsBackgroundPrompt(context) -> backgroundPrompt = true
-                            else -> goOnline()
-                        }
-                    },
-                    textStyle = MaterialTheme.typography.headlineMedium.copy(fontSize = 32.sp, letterSpacing = (-0.5).sp),
-                    modifier = Modifier.shadow(20.dp, CircleShape, ambientColor = NovaTheme.colors.cta, spotColor = NovaTheme.colors.cta),
-                )
+                if (online) {
+                    NovaButton(
+                        if (busy) "Going offline…" else "Go offline",
+                        onClick = { goOffline() },
+                        enabled = !busy,
+                        height = 72.dp,
+                        leadingIcon = NovaIcons.Power,
+                        colors = ButtonDefaults.buttonColors(containerColor = c.errorContainer, contentColor = c.onErrorContainer),
+                    )
+                } else {
+                    NovaButton(
+                        if (busy) "Going online…" else "Go online", enabled = !busy, height = 136.dp, leadingIcon = NovaIcons.Power,
+                        onClick = {
+                            // Going online needs location on; the first time, also offer "Allow all the time".
+                            when {
+                                !gate.ready -> gate.fix()
+                                needsBackgroundPrompt(context) -> backgroundPrompt = true
+                                else -> goOnline()
+                            }
+                        },
+                        textStyle = MaterialTheme.typography.headlineMedium.copy(fontSize = 32.sp, letterSpacing = (-0.5).sp),
+                        modifier = Modifier.shadow(20.dp, CircleShape, ambientColor = NovaTheme.colors.cta, spotColor = NovaTheme.colors.cta),
+                    )
+                }
             }
             AdaptiveNavigationBar(DriverTab.Drive, nav::tab)
         }
@@ -257,8 +294,19 @@ fun OnlineScreen(nav: Navigator) {
             if (heatmap) SurgeHexes(DriverStore.surge)
             destination?.let { DropoffMarker(it.lat, it.lng, c.primary) }
         }
-        Row(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OnlinePill(online = true, onClick = { scope.launch { runCatching { DriverStore.goOffline() }; nav.popTo(Home) } })
+        Row(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(onClick = { nav.popTo(Home) }, shape = CircleShape, color = NovaPalette.Mint, contentColor = NovaPalette.OnMint, modifier = Modifier.height(44.dp)) {
+                Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.LoadingIndicator(Modifier.size(16.dp), color = NovaPalette.OnMint)
+                    Text("Finding trips", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Surface(onClick = { scope.launch { runCatching { DriverStore.goOffline() }; nav.popTo(Home) } }, shape = CircleShape, color = c.errorContainer, contentColor = c.onErrorContainer, modifier = Modifier.height(44.dp)) {
+                Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(NovaIcons.Power, null, Modifier.size(16.dp))
+                    Text("Go offline", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             Spacer(Modifier.weight(1f))
             TodayChip(earnedLabel(DriverStore.today))
         }
@@ -996,7 +1044,7 @@ fun CompleteScreen(nav: Navigator) {
             }
         }
         Column(
-            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(c.surface)
+            Modifier.weight(1f, fill = false).fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(c.surface)
                 .navigationBarsPadding().padding(16.dp, 24.dp, 16.dp, 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -1028,15 +1076,22 @@ fun CompleteScreen(nav: Navigator) {
                     perOption = listOf(Color(0xFFB8C3FF) to NovaPalette.OnCobaltContainer, Color(0xFFFFB4AB) to Color(0xFF690005)),
                 )
             }
-            Spacer(Modifier.weight(1f))
-            NovaButton("Find next trip", onClick = { next() }, height = 96.dp, textStyle = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp))
+            NovaButton(
+                "Find next trip",
+                onClick = { next() },
+                height = if (com.nova.designsystem.adaptive.isHeightCompact()) 64.dp else 84.dp,
+                textStyle = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
+            )
         }
     }
 }
 
 @Composable
 private fun FareLine(label: String, value: String, valueColor: Color = MaterialTheme.colorScheme.onSurface, weight: FontWeight = FontWeight.Bold) {
-    Row { Text(label, Modifier.weight(1f), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(value, fontSize = 15.sp, fontWeight = weight, color = valueColor) }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontSize = 15.sp, fontWeight = weight, color = valueColor, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f, fill = false))
+    }
 }
 
 internal fun paymentLabel(method: String): String = when (method) {
