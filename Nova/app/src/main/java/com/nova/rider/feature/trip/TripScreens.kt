@@ -6,6 +6,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -453,6 +455,7 @@ fun TripCompleteScreen(nav: Navigator) {
         }
         Column(
             Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(c.surface)
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
                 .navigationBarsPadding().padding(16.dp, 24.dp, 16.dp, 24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
@@ -498,7 +501,7 @@ fun TripCompleteScreen(nav: Navigator) {
                     checkedContainer = c.tertiaryContainer, checkedContent = c.onTertiaryContainer,
                 )
             }
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(4.dp))
             sendError?.let { Text(it, color = c.error, fontSize = 14.sp) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NovaOutlinedButton("Receipt", onClick = { ride?.let { nav.go(Receipt(it.id)) } }, height = 64.dp)

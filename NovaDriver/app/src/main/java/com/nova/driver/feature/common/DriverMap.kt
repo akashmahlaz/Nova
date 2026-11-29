@@ -298,10 +298,21 @@ internal fun DriverPuckMarker(track: DriverTrack, navigating: Boolean, accuracyM
     }
     LaunchedEffect(track.heading) { rotation.turnTo(track.heading) }
     MarkerComposable(
-        "driver", state = state, anchor = Offset(0.5f, 0.5f), flat = true, rotation = rotation.value,
+        "driver", navigating, state = state, anchor = Offset(0.5f, 0.5f), flat = true, rotation = rotation.value,
         contentDescription = "Your location",
     ) {
-        if (navigating) NavigationPuck(accuracyMeters) else DriverCarSprite()
+        if (navigating) {
+            val blue = MaterialTheme.colorScheme.primary
+            val halo = (56.0 + accuracyMeters * 0.8).coerceIn(56.0, 88.0).dp
+            Box(Modifier.size(halo), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawCircle(blue.copy(alpha = 0.16f), radius = size.minDimension / 2f)
+                }
+                DriverCarSprite()
+            }
+        } else {
+            DriverCarSprite()
+        }
     }
 }
 

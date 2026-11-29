@@ -13,6 +13,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -418,7 +420,7 @@ fun ScheduleScreen(nav: Navigator) {
     val option = quote?.options?.let { o -> o.firstOrNull { it.productId == TripStore.productId } ?: o.firstOrNull() }
     val fare = option?.let { TripFormat.money(it.fareCents, quote.currency) }
     Column(
-        Modifier.fillMaxSize().background(c.surface).readableWidth().statusBarsPadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        Modifier.fillMaxSize().background(c.surface).readableWidth().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         IconButton(onClick = { nav.back() }) { Icon(NovaIcons.Close, "Close") }
