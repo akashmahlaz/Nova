@@ -1,5 +1,7 @@
 package com.nova.rider.feature.edge
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -49,9 +51,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.nova.rider.data.trip.tripErrorMessage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,7 +122,7 @@ fun NoDriversScreen(nav: Navigator) {
     }
     androidx.activity.compose.BackHandler { leave { nav.popTo(com.nova.rider.navigation.RideOptions) } }
     Box(Modifier.fillMaxSize()) {
-        MapBackdrop { pickup(130f, 260f); ring(130f, 260f, 110f, c.outline) }
+        com.nova.rider.feature.common.PlaceMap(ride?.pickup?.point ?: TripStore.pickup?.point, zoom = 14f) { pickup(130f, 260f); ring(130f, 260f, 110f, c.outline) }
         MapFab(NovaIcons.Back, "Back", onClick = { leave { nav.popTo(com.nova.rider.navigation.RideOptions) } }, modifier = Modifier.statusBarsPadding().padding(start = 16.dp, top = 8.dp))
         MapSheet(Modifier.align(Alignment.BottomCenter), showHandle = false, contentPadding = PaddingValues(16.dp, 28.dp, 16.dp, 28.dp)) {
             Column(Modifier.navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -164,25 +168,40 @@ fun SurgeScreen(nav: Navigator) {
     val nowPrice = option?.let { money(it.fareCents) } ?: ""
     val usualPrice = option?.let { money((it.fareCents / surge).toLong()) } ?: ""
     Box(Modifier.fillMaxSize()) {
-        MapBackdrop(dimmed = true)
+        com.nova.rider.feature.common.PlaceMap(TripStore.pickup?.point, dimmed = true)
         BasicAlertDialog(onDismissRequest = { nav.back() }) {
             Surface(shape = RoundedCornerShape(32.dp), color = c.surfaceContainerLow, shadowElevation = 12.dp) {
                 Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     AlertBadge(NovaShape.Burst, 80.dp, NovaPalette.CoralBright, c.onTertiaryContainer, NovaIcons.TrendUp)
                     Text("Fares are higher right now", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-                    Text("Lots of people are booking near you. Fares usually ease within 15–20 minutes.", fontSize = 15.sp, lineHeight = 22.sp, color = c.onSurfaceVariant, textAlign = TextAlign.Center)
+                    Text("Lots of people are booking near you. Prices come down as more drivers come online. The price you see is the price you pay.", fontSize = 15.sp, lineHeight = 22.sp, color = c.onSurfaceVariant, textAlign = TextAlign.Center)
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp, 6.dp, 6.dp, 20.dp)).background(c.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 14.dp)) {
-                            Text("USUAL", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.onSurfaceVariant)
+                            Text("Usual", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.onSurfaceVariant)
                             Text(usualPrice, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = c.onSurfaceVariant, textDecoration = TextDecoration.LineThrough)
                         }
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(6.dp, 20.dp, 20.dp, 6.dp)).background(c.tertiaryContainer).padding(horizontal = 10.dp, vertical = 14.dp)) {
-                            Text("NOW · ${"%.1f".format(surge)}×", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
+                            Text("Now · ${"%.1f".format(surge)}×", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
                             Text(nowPrice, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
                         }
                     }
                     NovaButton("Book for $nowPrice", onClick = { nav.popTo(RideOptions) }, height = 56.dp, enabled = option != null)
-                    TextButton(onClick = { nav.popTo(RideOptions) }, modifier = Modifier.height(48.dp)) { Text("Notify me when fares drop", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+                    // Watched on the server for 30 minutes; a notification comes when fares are normal again.
+                    var watching by rememberSaveable { mutableStateOf(false) }
+                    var watchError by remember { mutableStateOf<String?>(null) }
+                    val scope = rememberCoroutineScope()
+                    TextButton(
+                        onClick = {
+                            val at = TripStore.pickup?.point ?: return@TextButton
+                            scope.launch {
+                                runCatching { com.nova.rider.data.auth.NovaApi.watchSurge(at.lat, at.lng) }
+                                    .onSuccess { watching = true; watchError = null }
+                                    .onFailure { watchError = tripErrorMessage(it) }
+                            }
+                        },
+                        enabled = !watching, modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(if (watching) "We'll notify you when fares drop" else "Notify me when fares drop", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+                    watchError?.let { Text(it, fontSize = 13.sp, color = c.error, textAlign = TextAlign.Center) }
                 }
             }
         }
@@ -211,9 +230,9 @@ fun DriverCancelledScreen(nav: Navigator) {
     val spin = rememberInfiniteTransition(label = "match")
     val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "angle")
     Box(Modifier.fillMaxSize()) {
-        MapBackdrop { pickup(150f, 300f); halo(150f, 300f, 80f, c.primary) }
+        com.nova.rider.feature.common.PlaceMap(ride?.pickup?.point) { pickup(150f, 300f); halo(150f, 300f, 80f, c.primary) }
         Row(
-            Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth().height(56.dp)
+            Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth().heightIn(min = 56.dp)
                 .clip(RoundedCornerShape(16.dp)).background(c.inverseSurface).padding(start = 16.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -228,7 +247,7 @@ fun DriverCancelledScreen(nav: Navigator) {
                         Text("Driver cancelled", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
                     }
                     Text("Your driver couldn't make it.\nFinding you someone new.", style = MaterialTheme.typography.headlineMedium)
-                    if (why) Text("Drivers who cancel after accepting are never paid for the trip, and you keep your place in line.", fontSize = 14.sp, color = c.onSurfaceVariant)
+                    if (why) Text("You're never charged when a driver cancels. Your trip keeps the fare you booked while we match you with someone nearby.", fontSize = 14.sp, color = c.onSurfaceVariant)
                 }
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.primaryContainer).padding(16.dp),
@@ -238,8 +257,8 @@ fun DriverCancelledScreen(nav: Navigator) {
                         Icon(NovaIcons.Flash, null, tint = c.primary, modifier = Modifier.graphicsLayer { rotationZ = angle })
                     }
                     Column {
-                        Text("Priority match is on", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = c.onPrimaryContainer)
-                        Text("You're first in line" + (ride?.let { " · same ${TripFormat.money(it.fareCents, it.currency)} fare" } ?: ""), fontSize = 14.sp, color = c.onPrimaryContainer)
+                        Text("Finding a new driver", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = c.onPrimaryContainer)
+                        Text(ride?.let { "Same ${TripFormat.money(it.fareCents, it.currency)} fare" } ?: "Same fare as booked", fontSize = 14.sp, color = c.onPrimaryContainer)
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -254,51 +273,85 @@ fun DriverCancelledScreen(nav: Navigator) {
 @Composable
 fun PaymentFailedScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    val methods = listOf("card", "gpay", "credit")
-    var method by rememberSaveable { mutableIntStateOf(methods.indexOf(TripStore.paymentMethod).coerceAtLeast(0)) }
-    val due = TripStore.ride?.let { TripFormat.money(it.fareCents, it.currency) } ?: ""
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val payments = com.nova.rider.data.payments.Payments
+    LaunchedEffect(Unit) { payments.refreshDue() }
+    val due = payments.due.firstOrNull()
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var paid by rememberSaveable { mutableStateOf(false) }
+    // Stripe's own sheet: pick a saved card or add one; 3-D Secure runs inside it.
+    val sheet = com.stripe.android.paymentsheet.rememberPaymentSheet { result ->
+        when (result) {
+            is com.stripe.android.paymentsheet.PaymentSheetResult.Completed -> scope.launch {
+                due?.let { payments.checkDue(it.rideId) }
+                payments.refresh()
+                busy = false
+                if (payments.due.none { it.rideId == due?.rideId }) paid = true
+                else message = "Stripe is still confirming the payment. Check again in a moment."
+            }
+            is com.stripe.android.paymentsheet.PaymentSheetResult.Canceled -> busy = false
+            is com.stripe.android.paymentsheet.PaymentSheetResult.Failed -> { busy = false; message = result.error.localizedMessage ?: "That card didn't work. Try another." }
+        }
+    }
+    fun pay(d: com.nova.rider.data.auth.NovaApi.Due) {
+        busy = true; message = null
+        scope.launch {
+            val intent = runCatching { com.nova.rider.data.auth.NovaApi.dueIntent(d.rideId) }
+            intent.onFailure { busy = false; message = tripErrorMessage(it); if ((it as? com.nova.rider.data.auth.ApiException)?.code == "nothing_due") payments.refreshDue() }
+            val i = intent.getOrNull() ?: return@launch
+            com.stripe.android.PaymentConfiguration.init(context, i.publishableKey)
+            @OptIn(com.stripe.android.paymentsheet.ExperimentalCustomerSessionApi::class)
+            val config = com.stripe.android.paymentsheet.PaymentSheet.Configuration.Builder("Nova")
+                .customer(com.stripe.android.paymentsheet.PaymentSheet.CustomerConfiguration.createWithCustomerSession(i.customerId, i.customerSessionClientSecret))
+                .allowsDelayedPaymentMethods(false)
+                .build()
+            sheet.presentWithPaymentIntent(i.paymentIntentClientSecret, config)
+        }
+    }
     Column(
-        Modifier.fillMaxSize().background(c.surface).statusBarsPadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        Modifier.fillMaxSize().background(c.surface).readableWidth().statusBarsPadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         IconButton(onClick = { nav.back() }) { Icon(NovaIcons.Close, "Close") }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(c.errorContainer).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            AlertBadge(NovaShape.Cookie, 64.dp, c.error, Color.White, NovaIcons.Card)
-            Text("Card payment didn't go through", style = MaterialTheme.typography.headlineMedium, color = c.onErrorContainer)
-            Text("Your bank didn't respond in time. If money was debited, it'll be refunded automatically.", fontSize = 15.sp, lineHeight = 22.sp, color = c.onErrorContainer)
-            Box(Modifier.fillMaxWidth().height(1.dp).background(c.onErrorContainer.copy(alpha = 0.16f)))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text("Amount due", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.onErrorContainer)
-                Text(due, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = c.onErrorContainer)
-            }
-        }
-        SectionLabel("Pay another way")
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val items = listOf("Retry card" to "Or update your card details", "Google Pay" to null, "Nova Credit" to null)
-            items.forEachIndexed { i, (title, sub) ->
-                val on = i == method
-                val shape = when (i) { 0 -> RoundedCornerShape(20.dp, 20.dp, 4.dp, 4.dp); items.lastIndex -> RoundedCornerShape(4.dp, 4.dp, 20.dp, 20.dp); else -> RoundedCornerShape(4.dp) }
-                val fg = if (on) c.onPrimaryContainer else c.onSurface
-                Row(
-                    Modifier.fillMaxWidth().height(if (sub != null) 68.dp else 64.dp).clip(shape).background(if (on) c.primaryContainer else c.surfaceContainer)
-                        .selectable(on, onClick = { method = i; TripStore.paymentMethod = methods[i] }, role = Role.RadioButton).padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    when (i) {
-                        0 -> Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(c.primary), contentAlignment = Alignment.Center) { Text("VISA", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White) }
-                        1 -> IconTile(NovaIcons.Wallet, c.surfaceContainerHighest, c.onSurface)
-                        else -> Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(c.tertiaryContainer), contentAlignment = Alignment.Center) { Text(com.nova.rider.data.trip.TripFormat.localCurrencySymbol(), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer) }
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(title, fontSize = 16.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Bold, color = fg)
-                        if (sub != null) Text(sub, fontSize = 13.sp, color = fg)
-                    }
-                    RadioButton(selected = on, onClick = null)
+        when {
+            paid || (due == null && payments.due.isEmpty()) -> {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(c.primaryContainer).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AlertBadge(NovaShape.Cookie, 64.dp, c.primary, c.onPrimary, NovaIcons.Check)
+                    Text(if (paid) "Paid, thank you" else "Nothing to pay", style = MaterialTheme.typography.headlineMedium, color = c.onPrimaryContainer)
+                    Text(if (paid) "Your receipt is in Activity. You can book your next ride." else "All your trips are paid.", fontSize = 15.sp, lineHeight = 22.sp, color = c.onPrimaryContainer)
                 }
+                Spacer(Modifier.weight(1f))
+                NovaButton("Done", onClick = { nav.back() })
+            }
+            due != null -> {
+                val amount = TripFormat.money(due.amountCents, due.currency)
+                val why = when (due.failureCode) {
+                    "insufficient_funds" -> "The card didn't have enough funds."
+                    "expired_card" -> "The card has expired."
+                    "incorrect_cvc" -> "The card's security code didn't match."
+                    "authentication_required" -> "Your bank needs you to confirm the payment."
+                    "card_declined", "generic_decline", "do_not_honor" -> "Your bank declined the card."
+                    else -> "The payment couldn't be completed."
+                }
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(c.errorContainer).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AlertBadge(NovaShape.Cookie, 64.dp, c.error, Color.White, NovaIcons.Card)
+                    Text("Card payment didn't go through", style = MaterialTheme.typography.headlineMedium, color = c.onErrorContainer)
+                    Text("$why Pay for your trip to ${due.dropoffName} to book your next ride.", fontSize = 15.sp, lineHeight = 22.sp, color = c.onErrorContainer)
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.onErrorContainer.copy(alpha = 0.16f)))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("Amount due", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.onErrorContainer)
+                        Text(amount, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = c.onErrorContainer)
+                    }
+                }
+                if (payments.due.size > 1) Text("${payments.due.size - 1} more trip${if (payments.due.size > 2) "s" else ""} to pay after this one", fontSize = 14.sp, color = c.onSurfaceVariant)
+                Text("Use a saved card or add a new one. Your bank may ask you to confirm.", fontSize = 15.sp, lineHeight = 22.sp, color = c.onSurfaceVariant)
+                message?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.error) }
+                Spacer(Modifier.weight(1f))
+                NovaButton(if (busy) "Opening…" else "Pay $amount", enabled = !busy, onClick = { pay(due) })
             }
         }
-        Spacer(Modifier.weight(1f))
-        NovaButton(if (due.isNotEmpty()) "Pay $due" else "Pay", onClick = { nav.replaceTop(TripComplete) })
     }
 }
 
@@ -311,13 +364,16 @@ private fun isOnline(context: Context): Boolean {
 @Composable
 fun OfflineScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
+    val sos = com.nova.rider.data.safety.rememberEmergencyNumber()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember0(false)
     var failedOnce by remember0(false)
     val radius by animateDpAsState(if (busy) 20.dp else 32.dp, MaterialTheme.motionScheme.fastSpatialSpec())
+    // Back online (the system tells us): return to where the rider was.
+    LaunchedEffect(com.nova.rider.data.Connectivity.online) { if (com.nova.rider.data.Connectivity.online && isOnline(context)) nav.back() }
     Column(
-        Modifier.fillMaxSize().background(c.surface).statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 72.dp, bottom = 32.dp),
+        Modifier.fillMaxSize().background(c.surface).readableWidth().statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 72.dp, bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Box(Modifier.size(220.dp), contentAlignment = Alignment.Center) {
@@ -339,13 +395,13 @@ fun OfflineScreen(nav: Navigator) {
             onClick = {
                 if (!busy) scope.launch {
                     busy = true
-                    delay(1200)
+                    delay(600)
                     val ok = isOnline(context)
                     busy = false
                     if (ok) nav.back() else failedOnce = true
                 }
             },
-            shape = RoundedCornerShape(radius), color = c.primary, contentColor = Color.White, modifier = Modifier.fillMaxWidth().height(64.dp),
+            shape = RoundedCornerShape(radius), color = c.primary, contentColor = Color.White, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
         ) {
             Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 if (busy) { LoadingIndicator(Modifier.size(28.dp), color = Color.White); Spacer(Modifier.size(10.dp)) }
@@ -353,9 +409,9 @@ fun OfflineScreen(nav: Navigator) {
             }
         }
         TextButton(
-            onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, "tel:111".toUri())) },
-            modifier = Modifier.height(48.dp).offset(y = (-8).dp),
-        ) { Text("Emergency? Call 111", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.error) }
+            onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, "tel:$sos".toUri())) },
+            modifier = Modifier.heightIn(min = 48.dp).offset(y = (-8).dp),
+        ) { Text("Emergency? Call $sos", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.error) }
     }
 }
 
@@ -366,9 +422,8 @@ private fun <T> remember0(initial: T) = rememberSaveable { mutableStateOf(initia
 fun LocationDeniedScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
     var bannerVisible by rememberSaveable { mutableStateOf(true) }
-    var query by rememberSaveable { mutableStateOf("") }
     Box(Modifier.fillMaxSize()) {
-        MapBackdrop(Modifier.graphicsLayer { alpha = 0.7f })
+        com.nova.rider.feature.common.PlaceMap(TripStore.pickup?.point, Modifier.graphicsLayer { alpha = 0.7f })
         if (bannerVisible) {
             Column(
                 Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.tertiaryContainer).padding(16.dp),
@@ -382,7 +437,7 @@ fun LocationDeniedScreen(nav: Navigator) {
                     }
                 }
                 Row(Modifier.padding(start = 56.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(onClick = { nav.go(LocationPermission) }, shape = CircleShape, color = c.tertiary, contentColor = Color.White, modifier = Modifier.height(40.dp)) {
+                    Surface(onClick = { nav.go(LocationPermission) }, shape = CircleShape, color = c.tertiary, contentColor = Color.White, modifier = Modifier.heightIn(min = 40.dp)) {
                         Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text("Turn on", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold) }
                     }
                     TextButton(onClick = { bannerVisible = false }) { Text("Not now", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.onTertiaryContainer) }
@@ -392,15 +447,14 @@ fun LocationDeniedScreen(nav: Navigator) {
         MapSheet(Modifier.align(Alignment.BottomCenter)) {
             Column(Modifier.navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Where should we\npick you up?", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp, lineHeight = 36.sp))
+                // Opens the real place search (pickup first, then the destination).
                 Row(
-                    Modifier.fillMaxWidth().height(60.dp).clip(CircleShape).background(c.primaryContainer).border(2.dp, c.primary, CircleShape).padding(horizontal = 20.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(CircleShape).background(c.primaryContainer).border(2.dp, c.primary, CircleShape)
+                        .clickable(onClickLabel = "Search for a pickup") { nav.reset(Home); nav.go(Search) }.padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(NovaIcons.Search, null, tint = c.onPrimaryContainer)
-                    Box(Modifier.weight(1f)) {
-                        if (query.isEmpty()) Text("Building, street or landmark", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onPrimaryContainer.copy(alpha = 0.6f))
-                        BasicTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onPrimaryContainer), cursorBrush = SolidColor(c.primary))
-                    }
+                    Text("Building, street or landmark", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.onPrimaryContainer.copy(alpha = 0.6f))
                 }
                 // The rider's saved Home and Work as one-tap pickups (search when one isn't saved).
                 val home = com.nova.rider.data.profile.ProfileStore.homePlace()
@@ -422,8 +476,11 @@ fun LocationDeniedScreen(nav: Navigator) {
 fun NoServiceScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
     var notify by rememberSaveable { mutableStateOf(false) }
+    var notifyError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val at = TripStore.pickup?.point ?: TripStore.currentLocation
     Column(
-        Modifier.fillMaxSize().background(c.surface).statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 32.dp),
+        Modifier.fillMaxSize().background(c.surface).readableWidth().statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         IconButton(onClick = { nav.back() }, modifier = Modifier.offset(x = (-12).dp)) { Icon(NovaIcons.Back, "Back") }
@@ -434,11 +491,23 @@ fun NoServiceScreen(nav: Navigator) {
             ShapeBadge(NovaShape.Cookie4, 48.dp, c.primaryContainer, Modifier.offset(x = (-50).dp, y = (-40).dp)) { Icon(NovaIcons.Car, null, tint = c.onPrimaryContainer, modifier = Modifier.size(22.dp)) }
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("We're not in your area — yet.", style = MaterialTheme.typography.headlineLarge)
+            Text("Nova isn't in your area yet", style = MaterialTheme.typography.headlineLarge)
             Text("Your pickup is outside our service area. Move the pin closer to a Nova zone, or get a heads-up when we launch here.", fontSize = 16.sp, lineHeight = 24.sp, color = c.onSurfaceVariant)
         }
         Spacer(Modifier.weight(1f))
-        NovaButton(if (notify) "You're on the list" else "Notify me at launch", onClick = { notify = true }, leadingIcon = if (notify) NovaIcons.Check else NovaIcons.Bell)
+        notifyError?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.error) }
+        NovaButton(
+            if (notify) "You're on the list" else "Notify me at launch", enabled = !notify && at != null,
+            onClick = {
+                val p = at ?: return@NovaButton
+                scope.launch {
+                    runCatching { com.nova.rider.data.auth.NovaApi.joinLaunchWaitlist(p.lat, p.lng) }
+                        .onSuccess { notify = true; notifyError = null }
+                        .onFailure { notifyError = tripErrorMessage(it) }
+                }
+            },
+            leadingIcon = if (notify) NovaIcons.Check else NovaIcons.Bell,
+        )
         NovaOutlinedButton("Change pickup", onClick = { nav.back() }, modifier = Modifier.fillMaxWidth().offset(y = (-8).dp))
     }
 }
@@ -451,6 +520,7 @@ private fun Modifier.dashedRing(color: Color): Modifier = drawBehind {
 @Composable
 fun SosActiveScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
+    val sos = com.nova.rider.data.safety.rememberEmergencyNumber()
     val context = LocalContext.current
     var seconds by rememberSaveable { mutableIntStateOf(3) }
     var dialled by rememberSaveable { mutableStateOf(false) }
@@ -459,37 +529,43 @@ fun SosActiveScreen(nav: Navigator) {
     var place by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(here) { here?.let { p -> place = runCatching { com.nova.rider.data.auth.NovaApi.reverseGeocode(p) }.getOrNull()?.let { listOf(it.name, it.address).filter(String::isNotBlank).joinToString(", ") } } }
     val contacts = com.nova.rider.data.profile.ProfileStore.contacts
+    // The safety team gets the SOS (who, which trip, where) the moment the screen opens.
+    var incident by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        if (incident == null) incident = runCatching { com.nova.rider.data.auth.NovaApi.sos(TripStore.ride?.takeIf { it.isActive }?.id, here?.lat, here?.lng) }.getOrNull()
+    }
     LaunchedEffect(Unit) {
         while (seconds > 0) { delay(1000); seconds-- }
         if (!dialled) {
             dialled = true
-            // Opens the dialer with 111 pre-filled; placing the call stays with the user / system.
-            context.startActivity(Intent(Intent.ACTION_DIAL, "tel:111".toUri()))
+            // Opens the dialer with the local emergency number; placing the call stays with the user / system.
+            context.startActivity(Intent(Intent.ACTION_DIAL, "tel:$sos".toUri()))
         }
     }
     val pulse = rememberInfiniteTransition(label = "sos")
     val t by pulse.animateFloat(0f, 1f, infiniteRepeatable(tween(1600), RepeatMode.Restart), label = "t")
     Column(
-        Modifier.fillMaxSize().background(c.error).statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 36.dp),
+        Modifier.fillMaxSize().background(c.error).readableWidth().statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(
-            Modifier.height(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)).padding(horizontal = 12.dp),
+            Modifier.heightIn(min = 32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(NovaIcons.Warning, null, tint = Color.White, modifier = Modifier.size(16.dp))
-            Text("EMERGENCY", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp, color = Color.White)
+            Text("Emergency", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
         }
         Box(Modifier.padding(top = 16.dp).size(220.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.size(220.dp).graphicsLayer { val s = 0.8f + 0.4f * t; scaleX = s; scaleY = s; alpha = 0.35f * (1f - t) }.clip(CircleShape).background(Color.White))
             ShapeBadge(NovaShape.Sunny, 168.dp, Color.White) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (seconds > 0) "$seconds" else "111", fontSize = 64.sp, lineHeight = 64.sp, fontWeight = FontWeight.Black, color = c.error)
+                    Text(if (seconds > 0) "$seconds" else sos, fontSize = 64.sp, lineHeight = 64.sp, fontWeight = FontWeight.Black, color = c.error)
                     Text(if (seconds > 0) "seconds" else "dialling", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = c.error)
                 }
             }
         }
-        Text("Calling 111", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 34.sp, lineHeight = 38.sp), color = Color.White, modifier = Modifier.padding(top = 8.dp))
+        Text("Calling $sos", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 34.sp, lineHeight = 38.sp), color = Color.White, modifier = Modifier.padding(top = 8.dp))
         Text(
             driver?.let { "Tell the dispatcher where you are and that your driver is ${it.firstName} in a ${it.vehicle.label}, plate ${it.vehicle.plate}." }
                 ?: "Tell the dispatcher where you are.",
@@ -522,8 +598,9 @@ fun SosActiveScreen(nav: Navigator) {
         }
         Spacer(Modifier.weight(1f))
         Surface(
-            onClick = { nav.back() }, shape = CircleShape, color = Color.Transparent, contentColor = Color.White,
-            border = BorderStroke(2.dp, Color.White), modifier = Modifier.fillMaxWidth().height(64.dp),
-        ) { Box(contentAlignment = Alignment.Center) { Text("Cancel — I'm safe", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold) } }
+            onClick = { incident?.let { id -> scope.launch { runCatching { com.nova.rider.data.auth.NovaApi.sosSafe(id) } } }; nav.back() },
+            shape = CircleShape, color = Color.Transparent, contentColor = Color.White,
+            border = BorderStroke(2.dp, Color.White), modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+        ) { Box(contentAlignment = Alignment.Center) { Text("I'm safe", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold) } }
     }
 }

@@ -1,5 +1,7 @@
 package com.nova.rider.feature.auth
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import android.Manifest
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -99,6 +101,16 @@ fun LocationPermissionScreen(nav: Navigator) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.values.any { it } || AuthStore.session == null) nav.go(ProfileSetup) else nav.go(LocationDenied)
     }
+    val permContext = androidx.compose.ui.platform.LocalContext.current
+    // After "Don't ask again" only Settings can allow it; coming back allowed carries on.
+    var sentToSettings by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(sentToSettings) {
+        if (sentToSettings && com.nova.rider.data.trip.TripStore.hasLocationPermission(permContext)) {
+            sentToSettings = false
+            nav.go(ProfileSetup) // same as granting from the prompt
+        }
+        onPauseOrDispose {}
+    }
 
     BoxWithConstraints(
         Modifier
@@ -113,6 +125,7 @@ fun LocationPermissionScreen(nav: Navigator) {
         Column(
             Modifier
                 .fillMaxSize()
+                .readableWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
             Column(
@@ -174,14 +187,22 @@ fun LocationPermissionScreen(nav: Navigator) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(top = 16.dp),
                 ) {
-                    NovaButton("Allow location", onClick = {
-                        launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    val blocked = com.nova.rider.data.trip.LocationAccess.permission(permContext) == com.nova.rider.data.trip.LocationAccess.Permission.Blocked
+                    NovaButton(if (blocked) "Allow in Settings" else "Allow location", onClick = {
+                        when (com.nova.rider.data.trip.LocationAccess.permission(permContext)) {
+                            com.nova.rider.data.trip.LocationAccess.Permission.Granted -> nav.go(ProfileSetup) // same as granting from the prompt
+                            com.nova.rider.data.trip.LocationAccess.Permission.Blocked -> { sentToSettings = true; com.nova.rider.data.trip.LocationAccess.openAppSettings(permContext) }
+                            com.nova.rider.data.trip.LocationAccess.Permission.CanAsk -> {
+                                com.nova.rider.data.trip.LocationAccess.markAsked(permContext)
+                                launcher.launch(com.nova.rider.data.trip.LocationAccess.PERMISSIONS)
+                            }
+                        }
                     })
                     TextButton(
                         onClick = {
                             if (AuthStore.session == null) nav.go(ProfileSetup) else nav.go(LocationDenied)
                         },
-                        modifier = Modifier.height(48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text("Enter pickup manually", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                     }
@@ -233,6 +254,7 @@ fun ProfileSetupScreen(nav: Navigator) {
         Column(
             Modifier
                 .fillMaxSize()
+                .readableWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
             Column(
@@ -288,7 +310,7 @@ fun ProfileSetupScreen(nav: Navigator) {
 
                     OutlinedButton(
                         onClick = { },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, c.outline),
                     ) {

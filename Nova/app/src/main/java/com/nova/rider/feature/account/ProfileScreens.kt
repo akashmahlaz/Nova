@@ -197,7 +197,7 @@ fun AccountScreen(nav: Navigator) {
             enabled = !passkeyBusy,
             shape = RoundedCornerShape(20.dp),
             color = c.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth().height(64.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 14.dp),
@@ -227,7 +227,7 @@ fun AccountScreen(nav: Navigator) {
         }
         TextButton(
             onClick = { scope.launch { signOut(); nav.reset(Welcome) } },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
             Text("Log out", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.error)
         }
@@ -525,7 +525,7 @@ fun SavedPlacesScreen(nav: Navigator, setupKind: String? = null) {
                 )
             }
         }
-        Surface(onClick = { editor = PlaceDraft.new("custom") }, shape = RoundedCornerShape(16.dp), color = Color.Transparent, modifier = Modifier.fillMaxWidth().height(56.dp).dashedBorder(c.outline)) {
+        Surface(onClick = { editor = PlaceDraft.new("custom") }, shape = RoundedCornerShape(16.dp), color = Color.Transparent, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).dashedBorder(c.outline)) {
             Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 Icon(NovaIcons.Plus, null, Modifier.size(20.dp)); Spacer(Modifier.size(8.dp)); Text("Add a place", fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
@@ -831,7 +831,7 @@ fun NotificationsScreen(nav: Navigator) {
                     leadingIcon = if (on) { { Icon(NovaIcons.Check, null, Modifier.size(FilterChipDefaults.IconSize)) } } else null,
                     shape = if (on) CircleShape else RoundedCornerShape(12.dp),
                     colors = FilterChipDefaults.filterChipColors(selectedContainerColor = c.primary, selectedLabelColor = c.onPrimary, selectedLeadingIconColor = c.onPrimary),
-                    modifier = Modifier.height(40.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
                 )
             }
         }
@@ -885,64 +885,46 @@ fun NotificationsScreen(nav: Navigator) {
 @Composable
 fun OffersScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    var code by rememberSaveable { mutableStateOf("KIAORA20") }
-    var applied by rememberSaveable { mutableStateOf(false) }
+    // Offers are the account's "offer" notifications from the server. Promo codes need a server
+    // endpoint that doesn't exist yet, so entering one says so instead of pretending to apply it.
+    var loading by remember { mutableStateOf(SettingsStore.notifications.isEmpty()) }
+    LaunchedEffect(Unit) { SettingsStore.loadNotifications(); loading = false }
+    val offers = SettingsStore.notifications.filter { it.kind == "offer" }
+    var code by rememberSaveable { mutableStateOf("") }
+    var tried by rememberSaveable { mutableStateOf(false) }
     SubPage("Offers", onBack = { nav.back() }) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(16.dp))
-                    .background(if (applied) NovaPalette.Mint else c.surface)
-                    .border(if (applied) 2.dp else 1.dp, if (applied) NovaTheme.colors.success else c.outline, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 16.dp),
+                Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp)).background(c.surface)
+                    .border(1.dp, c.outline, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
+                if (code.isEmpty()) Text("Promo code", fontSize = 17.sp, color = c.onSurfaceVariant)
                 BasicTextField(
-                    code, { code = it.uppercase(); applied = false }, singleLine = true,
+                    code, { code = it.uppercase().take(24); tried = false }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, color = c.onSurface),
                     cursorBrush = SolidColor(c.primary),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                 )
             }
-            NovaButton("Apply", onClick = { applied = code.isNotBlank() }, modifier = Modifier.weight(0.5f), height = 56.dp)
+            NovaButton("Apply", onClick = { tried = true }, modifier = Modifier.weight(0.5f), height = 56.dp, enabled = code.isNotBlank())
         }
-        if (applied) {
-            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(NovaIcons.Check, null, tint = NovaTheme.colors.success)
-                Text("20% off your next 2 rides · added", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = NovaTheme.colors.success)
+        if (tried) Text("Promo codes can't be added in the app yet.", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+        when {
+            loading -> Box(Modifier.fillMaxWidth().padding(top = 32.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.LoadingIndicator() }
+            offers.isEmpty() -> Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShapeBadge(NovaShape.Sunny, 120.dp, c.tertiaryContainer) { Icon(NovaIcons.Tag, null, tint = c.onTertiaryContainer, modifier = Modifier.size(44.dp)) }
+                Text("No offers right now", style = MaterialTheme.typography.headlineSmall)
+                Text("When Nova has a deal for you, it shows up here and in your notifications.", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
-        }
-        Box(Modifier.fillMaxWidth().heightIn(min = 180.dp).clip(RoundedCornerShape(32.dp)).background(c.tertiaryContainer)) {
-            ShapeBadge(NovaShape.Sunny, 180.dp, NovaPalette.CoralBright, Modifier.align(Alignment.BottomEnd).offset(x = 40.dp, y = 40.dp)) {
-                Icon(NovaIcons.Flag, null, tint = c.onTertiaryContainer, modifier = Modifier.offset(x = (-24).dp, y = (-24).dp).size(40.dp))
-            }
-            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.height(28.dp).clip(RoundedCornerShape(8.dp)).background(c.tertiary).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                    Text("WEEKDAYS", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp, color = Color.White)
+            else -> offers.forEachIndexed { i, o ->
+                val (bg, fg) = listOf(c.tertiaryContainer to c.onTertiaryContainer, c.primaryContainer to c.onPrimaryContainer, NovaPalette.Mint to NovaPalette.OnMint)[i % 3]
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(bg).padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(NovaIcons.Tag, null, tint = fg)
+                    Text(o.title, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold, color = fg)
+                    if (o.body.isNotBlank()) Text(o.body, fontSize = 14.sp, color = fg)
                 }
-                Text("15% off\nairport rides", fontSize = 34.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
-                Text("Auto-applied · ends 30 Nov", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.onTertiaryContainer)
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OfferTile("${com.nova.rider.data.trip.TripFormat.money(500, com.nova.rider.data.trip.TripFormat.localCurrencyCode())} off Electric", "2 left this month", NovaIcons.Flash, c.primaryContainer, c.onPrimaryContainer, RoundedCornerShape(28.dp))
-            OfferTile("Give ${com.nova.rider.data.trip.TripFormat.money(1000, com.nova.rider.data.trip.TripFormat.localCurrencyCode())}, get ${com.nova.rider.data.trip.TripFormat.money(1000, com.nova.rider.data.trip.TripFormat.localCurrencyCode())}", "Invite friends", NovaIcons.Gift, NovaPalette.Mint, NovaPalette.OnMint, RoundedCornerShape(28.dp, 28.dp, 28.dp, 8.dp))
-        }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainer).padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Your invite code", fontSize = 13.sp, color = c.onSurfaceVariant)
-                Text("AKASH10", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
-            }
-            val context = androidx.compose.ui.platform.LocalContext.current
-            Surface(
-                onClick = {
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(android.content.Intent.EXTRA_TEXT, "Get ${com.nova.rider.data.trip.TripFormat.money(1000, com.nova.rider.data.trip.TripFormat.localCurrencyCode())} off your first Nova ride with my code AKASH10")
-                    }
-                    context.startActivity(android.content.Intent.createChooser(send, null))
-                },
-                shape = CircleShape, color = c.primary, contentColor = Color.White, modifier = Modifier.height(44.dp),
-            ) { Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text("Share", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold) } }
         }
     }
 }
@@ -1010,12 +992,27 @@ fun SettingsScreen(nav: Navigator) {
             }
         }
         Group("Privacy")
+        val linkContext = LocalContext.current
         SegmentedColumn {
             SwitchRow(0, 2, NovaIcons.Pin, "Location only during trips", "Stops background location after drop-off", ride.tripLocationOnly) {
                 saveRide(ride.copy(tripLocationOnly = it))
             }
             NovaListItem(
-                1, 2, "Download my data",
+                1, 2, "Privacy policy",
+                supporting = if (com.nova.rider.data.AppConfigStore.privacyUrl != null) "How Nova collects and uses data" else null,
+                leading = { Icon(NovaIcons.Shield, null, tint = c.onSurfaceVariant) },
+                trailing = { Icon(NovaIcons.Chev, null) },
+                onClick = { com.nova.rider.data.AppConfigStore.privacyUrl?.let { url -> linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } },
+            )
+            NovaListItem(
+                2, 2, "Terms of service",
+                supporting = if (com.nova.rider.data.AppConfigStore.termsUrl != null) "The agreement to ride with Nova" else null,
+                leading = { Icon(NovaIcons.Doc, null, tint = c.onSurfaceVariant) },
+                trailing = { Icon(NovaIcons.Chev, null) },
+                onClick = { com.nova.rider.data.AppConfigStore.termsUrl?.let { url -> linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } },
+            )
+            NovaListItem(
+                3, 2, "Download my data",
                 supporting = if (exporting) "Preparing your file…" else "A copy of everything Nova holds about you",
                 leading = { Icon(NovaIcons.Download, null, tint = c.onSurfaceVariant) },
                 trailing = { if (exporting) androidx.compose.material3.LoadingIndicator(Modifier.size(24.dp)) else Icon(NovaIcons.Chev, null) },

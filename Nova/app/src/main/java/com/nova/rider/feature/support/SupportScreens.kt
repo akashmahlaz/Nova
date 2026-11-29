@@ -1,5 +1,7 @@
 package com.nova.rider.feature.support
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -116,6 +118,7 @@ private val SafetyVariant = Color(0xFF534341)
 @Composable
 fun SafetyScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
+    val sos = com.nova.rider.data.safety.rememberEmergencyNumber()
     val hold = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var showContactsSheet by remember { mutableStateOf(false) }
@@ -137,8 +140,8 @@ fun SafetyScreen(nav: Navigator) {
                     Modifier.size(200.dp)
                         .semantics {
                             role = Role.Button
-                            contentDescription = "SOS. Hold for 2 seconds to call 111"
-                            onClick(label = "Call 111") { nav.go(SosActive); true }
+                            contentDescription = "SOS. Hold for 2 seconds to call $sos"
+                            onClick(label = "Call $sos") { nav.go(SosActive); true }
                         }
                         .pointerInput(Unit) {
                             detectTapGestures(onPress = {
@@ -161,7 +164,7 @@ fun SafetyScreen(nav: Navigator) {
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                     ) {
                         Text("SOS", fontSize = 44.sp, lineHeight = 44.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, color = Color.White)
-                        Text("Hold to call 111", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(top = 4.dp))
+                        Text("Hold to call $sos", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
                 Text(
@@ -170,7 +173,7 @@ fun SafetyScreen(nav: Navigator) {
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Surface(onClick = { nav.go(ShareTrip) }, shape = RoundedCornerShape(20.dp, 20.dp, 4.dp, 4.dp), color = c.errorContainer, contentColor = c.onErrorContainer, modifier = Modifier.fillMaxWidth().height(68.dp)) {
+                Surface(onClick = { nav.go(ShareTrip) }, shape = RoundedCornerShape(20.dp, 20.dp, 4.dp, 4.dp), color = c.errorContainer, contentColor = c.onErrorContainer, modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp)) {
                     Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Icon(NovaIcons.Share, null)
                         Column(Modifier.weight(1f)) {
@@ -192,7 +195,22 @@ fun SafetyScreen(nav: Navigator) {
                         }
                     }
                 }
-                SafetyRow(NovaIcons.Mic, "Record trip audio", RoundedCornerShape(4.dp)) {}
+                val audioContext = androidx.compose.ui.platform.LocalContext.current
+                val askMic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+                    if (granted) com.nova.rider.data.safety.TripAudio.start(audioContext, com.nova.rider.data.trip.TripStore.ride?.id)
+                }
+                val recordingAudio = com.nova.rider.data.safety.TripAudio.recording
+                SafetyRow(
+                    NovaIcons.Mic, if (recordingAudio) "Stop recording trip audio" else "Record trip audio", RoundedCornerShape(4.dp),
+                    trailing = if (recordingAudio) "Recording" else "Stays on your phone",
+                ) {
+                    when {
+                        recordingAudio -> com.nova.rider.data.safety.TripAudio.stop()
+                        androidx.core.content.ContextCompat.checkSelfPermission(audioContext, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED ->
+                            com.nova.rider.data.safety.TripAudio.start(audioContext, com.nova.rider.data.trip.TripStore.ride?.id)
+                        else -> askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+                    }
+                }
                 SafetyRow(NovaIcons.Flag, "Report a safety issue", RoundedCornerShape(4.dp)) { nav.go(SupportChat) }
                 SafetyRow(NovaIcons.People, "Trusted contacts", RoundedCornerShape(4.dp, 4.dp, 20.dp, 20.dp), trailing = contacts.size.toString()) {
                     showContactsSheet = true
@@ -285,7 +303,7 @@ private fun MiniAvatar(text: String, bg: Color, fg: Color, ring: Color, modifier
 
 @Composable
 private fun SafetyRow(icon: ImageVector, text: String, shape: RoundedCornerShape, trailing: String? = null, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = shape, color = SafetyContainer, contentColor = SafetyInk, modifier = Modifier.fillMaxWidth().height(60.dp)) {
+    Surface(onClick = onClick, shape = shape, color = SafetyContainer, contentColor = SafetyInk, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null)
             Text(text, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -321,7 +339,7 @@ fun HelpScreen(nav: Navigator) {
     Box(Modifier.fillMaxSize()) {
         SubPage("Help", onBack = { nav.back() }) {
             Row(
-                Modifier.fillMaxWidth().height(56.dp).clip(CircleShape).background(c.surfaceContainerHigh).padding(horizontal = 20.dp),
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(CircleShape).background(c.surfaceContainerHigh).padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(NovaIcons.Search, null, tint = c.onSurfaceVariant)
@@ -367,12 +385,12 @@ fun HelpScreen(nav: Navigator) {
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            Spacer(Modifier.height(80.dp))
+            Spacer(Modifier.heightIn(min = 80.dp))
         }
         Surface(
             onClick = { nav.go(SupportChat) },
             shape = RoundedCornerShape(20.dp), color = c.primary, contentColor = Color.White, shadowElevation = 6.dp,
-            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp).height(64.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp).heightIn(min = 64.dp),
         ) {
             Row(Modifier.padding(start = 18.dp, end = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(NovaIcons.Msg, null); Text("Chat with us", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
@@ -393,7 +411,7 @@ fun SupportChatScreen(nav: Navigator) {
     val list = rememberLazyListState()
     fun send(t: String) { val s = t.trim(); if (s.isNotEmpty()) { messages.add(SupportMessage(true, s)); draft = ""; options = emptyList() } }
     LaunchedEffect(messages.size) { list.animateScrollToItem(messages.size + 1) }
-    Column(Modifier.fillMaxSize().background(c.surface).imePadding()) {
+    Column(Modifier.fillMaxSize().background(c.surface).readableWidth().imePadding()) {
         Row(
             Modifier.fillMaxWidth().background(c.surfaceContainerLow).statusBarsPadding().padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -432,7 +450,7 @@ fun SupportChatScreen(nav: Navigator) {
             item {
                 Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     options.forEach { o ->
-                        Surface(onClick = { send(o) }, shape = CircleShape, color = c.primaryContainer, contentColor = c.onPrimaryContainer, modifier = Modifier.height(44.dp)) {
+                        Surface(onClick = { send(o) }, shape = CircleShape, color = c.primaryContainer, contentColor = c.onPrimaryContainer, modifier = Modifier.heightIn(min = 44.dp)) {
                             Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(o, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold) }
                         }
                     }
@@ -444,7 +462,7 @@ fun SupportChatScreen(nav: Navigator) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             IconButton(onClick = {}) { Icon(NovaIcons.Image, "Attach photo", tint = c.onSurfaceVariant) }
-            Box(Modifier.weight(1f).height(56.dp).clip(CircleShape).background(c.surfaceContainerHighest).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 56.dp).clip(CircleShape).background(c.surfaceContainerHighest).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) Text("Message", fontSize = 16.sp, color = c.onSurfaceVariant)
                 BasicTextField(
                     draft, { draft = it }, Modifier.fillMaxWidth(), singleLine = true,

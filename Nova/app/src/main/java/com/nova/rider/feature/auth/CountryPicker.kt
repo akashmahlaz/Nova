@@ -113,7 +113,7 @@ fun CountryPickerSheet(
                 color = c.surfaceContainerHigh.copy(alpha = 0.5f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .heightIn(min = 48.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

@@ -1,5 +1,7 @@
 package com.nova.rider.feature.account
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -117,7 +119,7 @@ fun ActivityScreen(nav: Navigator, empty: Boolean = false) {
                     leadingIcon = if (on) { { Icon(NovaIcons.Check, null, Modifier.size(FilterChipDefaults.IconSize)) } } else null,
                     shape = if (on) CircleShape else RoundedCornerShape(12.dp),
                     colors = FilterChipDefaults.filterChipColors(selectedContainerColor = c.primary, selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White),
-                    modifier = Modifier.height(40.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
                 )
             }
         }
@@ -185,7 +187,7 @@ fun ActivityScreen(nav: Navigator, empty: Boolean = false) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(onClick = { cancelTarget = r }, shape = CircleShape, color = Color.Transparent, contentColor = c.onTertiaryContainer, border = BorderStroke(1.dp, c.tertiary), modifier = Modifier.height(40.dp)) {
+                    Surface(onClick = { cancelTarget = r }, shape = CircleShape, color = Color.Transparent, contentColor = c.onTertiaryContainer, border = BorderStroke(1.dp, c.tertiary), modifier = Modifier.heightIn(min = 40.dp)) {
                         Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text("Cancel ride", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
@@ -311,7 +313,7 @@ fun ReceiptScreen(nav: Navigator, rideId: String) {
     }
     androidx.compose.runtime.LaunchedEffect(rideId) { load() }
     val r = ride
-    Column(Modifier.fillMaxSize().background(c.surface)) {
+    Column(Modifier.fillMaxSize().background(c.surface).readableWidth()) {
         NovaTopBar(onBack = { nav.back() }, title = "Trip details", actions = {
             if (r != null) IconButton(onClick = { shareReceipt(context, r) }) { Icon(NovaIcons.Share, "Share receipt") }
         })
@@ -328,7 +330,8 @@ fun ReceiptScreen(nav: Navigator, rideId: String) {
         val total = com.nova.rider.data.trip.FareSummary.total(r)
         val lines = com.nova.rider.data.trip.FareSummary.lines(r)
         val explanation = com.nova.rider.data.trip.FareSummary.explanation(r)
-        val payment = paymentLabel(r.paymentMethod)
+        androidx.compose.runtime.LaunchedEffect(Unit) { com.nova.rider.data.payments.Payments.refreshIfNeeded() }
+        val payment = paymentLine(r)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             RideRouteThumbnail(r)
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.Bottom) {
@@ -336,8 +339,8 @@ fun ReceiptScreen(nav: Navigator, rideId: String) {
                     Text("${RideTime.day(whenIso)} · ${RideTime.time(whenIso)} · ${r.productName}", fontSize = 14.sp, color = c.onSurfaceVariant)
                     Text(TripFormat.money(total, r.currency), style = MaterialTheme.typography.displaySmall)
                 }
-                Box(Modifier.padding(bottom = 8.dp).height(32.dp).clip(CircleShape).background(NovaPalette.Mint).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                    Text(if (total > 0) "Paid · $payment" else "Not charged", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = NovaPalette.OnMint)
+                Box(Modifier.padding(bottom = 8.dp).heightIn(min = 32.dp).clip(CircleShape).background(NovaPalette.Mint).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                    Text(if (total > 0) payment else "Not charged", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = NovaPalette.OnMint)
                 }
             }
             Text("${r.pickup.name} → ${r.dropoff.name}", Modifier.padding(horizontal = 4.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -383,8 +386,17 @@ fun ReceiptScreen(nav: Navigator, rideId: String) {
     }
 }
 
-/** "gpay" / "card" / "credit" (server values) as the rider reads them. */
-fun paymentLabel(method: String): String = when (method) { "card" -> "Card"; "credit" -> "Nova Credit"; else -> "Google Pay" }
+/** "cash" / "card" (server values) as the rider reads them. */
+fun paymentLabel(method: String): String = when (method) { "card" -> "Card"; else -> "Cash" }
+
+/**
+ * The receipt's payment line: "Paid with cash" or "Charged to Visa •••• 4242". The server charges
+ * the newest saved card; rides don't carry the card yet, so that card is shown.
+ */
+fun paymentLine(r: Ride): String = when (r.paymentMethod) {
+    "card" -> com.nova.rider.data.payments.Payments.chargedCard?.let { "Charged to ${com.nova.rider.data.payments.Payments.label(it)}" } ?: "Charged to your card"
+    else -> "Paid with cash"
+}
 
 /** The ride's real route on a small, non-interactive map (drawn thumbnail without a Maps key). */
 @Composable
@@ -412,7 +424,7 @@ private fun shareReceipt(context: android.content.Context, r: Ride) {
         appendLine("${RideTime.day(r.startedAt ?: r.createdAt)} ${RideTime.time(r.startedAt ?: r.createdAt)}")
         appendLine("${r.pickup.name} → ${r.dropoff.name}")
         com.nova.rider.data.trip.FareSummary.lines(r).forEach { appendLine("${it.label}: ${it.amount}") }
-        appendLine("Total: $total · ${paymentLabel(r.paymentMethod)}")
+        appendLine("Total: $total · ${paymentLine(r)}")
         com.nova.rider.data.trip.FareSummary.explanation(r)?.let { appendLine(it) }
     }
     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
@@ -423,97 +435,158 @@ private fun shareReceipt(context: android.content.Context, r: Ride) {
 @Composable
 fun WalletScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    // The server's payment methods; the default is what the next booking is charged to.
-    val methodIds = listOf("gpay", "card", "credit")
-    val default = methodIds.indexOf(TripStore.paymentMethod).coerceAtLeast(0)
-    var autoReload by rememberSaveable { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val payments = com.nova.rider.data.payments.Payments
+    androidx.compose.runtime.LaunchedEffect(Unit) { payments.refresh() }
+    var busy by rememberSaveable { mutableStateOf(false) }
+    var message by rememberSaveable { mutableStateOf<String?>(null) }
+    var removing by androidx.compose.runtime.remember { mutableStateOf<NovaApi.SavedCard?>(null) }
+    val addCard = rememberAddCardSheet(onDone = { message = it; busy = false })
     TabPage("Wallet", RiderTab.Wallet, nav::tab) {
+        // Hero: what the next ride is charged to.
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(c.onSurface)) {
             ShapeBadge(NovaShape.Burst, 180.dp, NovaPalette.Volt, Modifier.align(Alignment.TopEnd).offset(x = 40.dp, y = (-40).dp))
             Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column {
-                    Text("Nova Credit", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.outlineVariant)
-                    Text(TripFormat.money(0, TripFormat.localCurrencyCode()), style = MaterialTheme.typography.displayMedium, color = Color.White)
+                    Text("Next ride is paid with", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.outlineVariant)
+                    val next = if (TripStore.paymentMethod == "card") payments.chargedCard?.let { payments.label(it) } else null
+                    Text(next ?: "Cash", style = MaterialTheme.typography.headlineMedium, color = Color.White)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    ConnectedButton("Add money", 0, 2, onClick = {}, container = NovaPalette.Volt, content = NovaPalette.OnVolt, height = 52.dp, icon = NovaIcons.Plus)
-                    ConnectedButton(if (autoReload) "Auto-reload on" else "Auto-reload", 1, 2, onClick = { autoReload = !autoReload }, container = Color.White.copy(alpha = if (autoReload) 0.28f else 0.14f), content = Color.White, height = 52.dp)
+                if (payments.cardsEnabled) Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ConnectedButton(
+                        if (busy) "Opening…" else "Add card", 0, 1,
+                        onClick = { if (!busy) { busy = true; message = null; scope.launch { addCard() } } },
+                        container = NovaPalette.Volt, content = NovaPalette.OnVolt, height = 52.dp, icon = NovaIcons.Plus,
+                    )
                 }
             }
         }
+        message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)) }
         SectionLabel("Payment methods", Modifier.padding(horizontal = 4.dp))
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val methods = listOf(
-                Triple("Google Pay", if (default == 0) "Default" else "Tap to make default", "GPay"),
-                Triple("Card", if (default == 1) "Default" else "Tap to make default", "card"),
-                Triple("Nova Credit", if (default == 2) "Default" else "Tap to make default", "credit"),
-            )
-            methods.forEachIndexed { i, (name, sub, badge) ->
-                val on = i == default
-                val shape = when (i) { 0 -> RoundedCornerShape(20.dp, 20.dp, 4.dp, 4.dp); 2 -> RoundedCornerShape(4.dp, 4.dp, 20.dp, 20.dp); else -> RoundedCornerShape(4.dp) }
-                val fg = if (on) c.onPrimaryContainer else c.onSurface
+            val cards = payments.cards
+            val rows = 1 + cards.size
+            @Composable
+            fun shape(i: Int) = when {
+                rows == 1 -> RoundedCornerShape(20.dp)
+                i == 0 -> RoundedCornerShape(20.dp, 20.dp, 4.dp, 4.dp)
+                i == rows - 1 -> RoundedCornerShape(4.dp, 4.dp, 20.dp, 20.dp)
+                else -> RoundedCornerShape(4.dp)
+            }
+            val cashOn = TripStore.paymentMethod != "card" || cards.isEmpty()
+            Row(
+                Modifier.fillMaxWidth().clip(shape(0)).background(if (cashOn) c.primaryContainer else c.surfaceContainer)
+                    .selectable(cashOn, onClick = { TripStore.paymentMethod = "cash" }, role = Role.RadioButton).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                IconTile(NovaIcons.Wallet, c.surfaceContainerHighest, c.onSurface)
+                Column(Modifier.weight(1f)) {
+                    Text("Cash", fontSize = 16.sp, fontWeight = if (cashOn) FontWeight.ExtraBold else FontWeight.Bold, color = if (cashOn) c.onPrimaryContainer else c.onSurface)
+                    Text("Pay your driver at the end of the trip", fontSize = 13.sp, color = if (cashOn) c.onPrimaryContainer else c.onSurfaceVariant)
+                }
+                RadioButton(selected = cashOn, onClick = null)
+            }
+            cards.forEachIndexed { i, card ->
+                // The server always charges the newest card, so only that one can be chosen.
+                val charged = i == 0
+                val on = charged && !cashOn
                 Row(
-                    Modifier.fillMaxWidth().clip(shape).background(if (on) c.primaryContainer else c.surfaceContainer)
-                        .selectable(on, onClick = { TripStore.paymentMethod = methodIds[i] }, role = Role.RadioButton).padding(horizontal = 16.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().clip(shape(i + 1)).background(if (on) c.primaryContainer else c.surfaceContainer)
+                        .then(if (charged) Modifier.selectable(on, onClick = { TripStore.paymentMethod = "card" }, role = Role.RadioButton) else Modifier)
+                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    when (badge) {
-                        "GPay" -> Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(c.primary), contentAlignment = Alignment.Center) { Text("GPay", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White) }
-                        "card" -> IconTile(NovaIcons.Card, c.surfaceContainerHighest, c.onSurface)
-                        else -> Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(c.tertiaryContainer), contentAlignment = Alignment.Center) { Text(com.nova.rider.data.trip.TripFormat.localCurrencySymbol(), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer) }
-                    }
+                    IconTile(NovaIcons.Card, c.surfaceContainerHighest, c.onSurface)
                     Column(Modifier.weight(1f)) {
-                        Text(name, fontSize = 16.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Bold, color = fg)
-                        if (sub != null) Text(sub, fontSize = 13.sp, color = if (on) fg else c.onSurfaceVariant)
+                        Text(payments.label(card), fontSize = 16.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Bold, color = if (on) c.onPrimaryContainer else c.onSurface)
+                        Text(
+                            listOfNotNull(
+                                card.expMonth.takeIf { it > 0 }?.let { "Expires %02d/%02d".format(it, card.expYear % 100) },
+                                if (charged) null else "Saved",
+                            ).joinToString(" · "),
+                            fontSize = 13.sp, color = if (on) c.onPrimaryContainer else c.onSurfaceVariant,
+                        )
                     }
-                    RadioButton(selected = on, onClick = null)
+                    if (charged) RadioButton(selected = on, onClick = null)
+                    IconButton(onClick = { removing = card }) { Icon(NovaIcons.Trash, "Remove ${payments.label(card)}", tint = c.onSurfaceVariant) }
                 }
             }
         }
-        NovaOutlinedButton("Add payment method", onClick = { nav.go(AddCard) }, modifier = Modifier.fillMaxWidth(), height = 48.dp, leadingIcon = NovaIcons.Plus)
+        when {
+            !payments.loaded -> {}
+            !payments.cardsEnabled -> Text("Card payments aren't available yet. Pay your driver with cash.", fontSize = 14.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+            payments.cards.size > 1 -> Text("Your newest card is the one charged. Remove it to use an older one.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+        }
+    }
+    removing?.let { card ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${payments.label(card)}?") },
+            text = { Text("You can add it again any time.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    removing = null
+                    scope.launch {
+                        if (!payments.remove(card)) message = "Couldn't remove that card. Try again."
+                        if (payments.cards.isEmpty() && TripStore.paymentMethod == "card") TripStore.paymentMethod = "cash"
+                    }
+                }) { Text("Remove") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { removing = null }) { Text("Keep") } },
+        )
     }
 }
 
+/**
+ * Stripe PaymentSheet in SetupIntent mode with a customer session: the card is typed into Stripe's
+ * own sheet (card data never touches Nova), saved to the rider's Stripe customer, then the list is
+ * re-read from the server. Returns a suspend launcher; [onDone] gets a short message (or null).
+ */
+@Composable
+private fun rememberAddCardSheet(onDone: (String?) -> Unit): suspend () -> Unit {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val sheet = com.stripe.android.paymentsheet.rememberPaymentSheet { result ->
+        when (result) {
+            is com.stripe.android.paymentsheet.PaymentSheetResult.Completed -> scope.launch {
+                com.nova.rider.data.payments.Payments.refresh()
+                TripStore.paymentMethod = "card"
+                onDone("Card saved. Rides you book by card are charged to it.")
+            }
+            is com.stripe.android.paymentsheet.PaymentSheetResult.Canceled -> scope.launch {
+                // Removing a card inside the sheet also ends as Canceled: refresh either way.
+                com.nova.rider.data.payments.Payments.refresh()
+                onDone(null)
+            }
+            is com.stripe.android.paymentsheet.PaymentSheetResult.Failed -> onDone(result.error.localizedMessage ?: "Couldn't save the card. Try again.")
+        }
+    }
+    return remember@{
+        val setup = runCatching { NovaApi.paymentsSetup() }
+        setup.onFailure { onDone(tripErrorMessage(it)); return@remember }
+        val s = setup.getOrThrow()
+        com.stripe.android.PaymentConfiguration.init(context, s.publishableKey)
+        val user = com.nova.rider.data.auth.AuthStore.session?.user
+        @OptIn(com.stripe.android.paymentsheet.ExperimentalCustomerSessionApi::class)
+        val config = com.stripe.android.paymentsheet.PaymentSheet.Configuration.Builder("Nova")
+            .customer(com.stripe.android.paymentsheet.PaymentSheet.CustomerConfiguration.createWithCustomerSession(s.customerId, s.customerSessionClientSecret))
+            .defaultBillingDetails(com.stripe.android.paymentsheet.PaymentSheet.BillingDetails(
+                name = listOfNotNull(user?.firstName, user?.lastName).joinToString(" ").ifBlank { null },
+                email = user?.email,
+            ))
+            .allowsDelayedPaymentMethods(false)
+            .build()
+        sheet.presentWithSetupIntent(s.setupIntentClientSecret, config)
+    }
+}
+
+/** The old typed card form is replaced by Stripe's sheet: this route opens it and returns. */
 @Composable
 fun AddCardScreen(nav: Navigator) {
-    val c = MaterialTheme.colorScheme
-    var number by rememberSaveable { mutableStateOf("") }
-    var expiry by rememberSaveable { mutableStateOf("") }
-    var cvc by rememberSaveable { mutableStateOf("") }
-    val me = com.nova.rider.data.auth.AuthStore.session?.user
-    var name by rememberSaveable { mutableStateOf(listOfNotNull(me?.firstName, me?.lastName).joinToString(" ").trim()) }
-    var makeDefault by rememberSaveable { mutableStateOf(true) }
-    val digits = number.filter(Char::isDigit)
-    val preview = (digits + "•".repeat((16 - digits.length).coerceAtLeast(0))).take(16).chunked(4).joinToString(" ").replace('•', '·')
-    val valid = digits.length >= 15 && expiry.filter(Char::isDigit).length == 4 && cvc.length in 3..4 && name.isNotBlank()
-    Column(Modifier.fillMaxSize().background(c.surface).imePadding()) {
-        NovaTopBar(onBack = { nav.back() }, title = "Add a card")
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(28.dp)).background(c.primary)) {
-                ShapeBadge(NovaShape.Burst, 200.dp, Color.White.copy(alpha = 0.14f), Modifier.align(Alignment.BottomEnd).offset(x = 50.dp, y = 70.dp))
-                Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                    Row { Text("nova", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color.White); Text("VISA", fontSize = 16.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp, color = Color.White) }
-                    Text(preview, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, color = Color.White)
-                    Row { Text(name.uppercase().ifBlank { "YOUR NAME" }, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White); Text(expiry.ifBlank { "MM / YY" }, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White) }
-                }
-            }
-            NovaTextField(number, { v -> number = v.filter { it.isDigit() || it == ' ' }.take(19) }, "Card number", placeholder = "1234 5678 9012 3456", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NovaTextField(expiry, { expiry = it.take(7) }, "Expiry", Modifier.weight(1f), placeholder = "MM / YY", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                NovaTextField(cvc, { cvc = it.filter(Char::isDigit).take(4) }, "CVC", Modifier.weight(1f), placeholder = "3 digits", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
-            }
-            NovaTextField(name, { name = it }, "Name on card")
-            Row(Modifier.toggleable(makeDefault, role = Role.Checkbox) { makeDefault = it }.padding(4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Checkbox(checked = makeDefault, onCheckedChange = null)
-                Text("Make this my default payment", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-        Column(Modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(NovaIcons.Lock, null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
-                Text("Encrypted and stored by our PCI-compliant payment partner", fontSize = 13.sp, color = c.onSurfaceVariant)
-            }
-            NovaButton("Save card", onClick = { nav.back() }, enabled = valid, modifier = Modifier.alpha(1f))
-        }
+    var started by rememberSaveable { mutableStateOf(false) }
+    val addCard = rememberAddCardSheet(onDone = { nav.back() })
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (!started) { started = true; addCard() } }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+        androidx.compose.material3.LoadingIndicator()
     }
 }

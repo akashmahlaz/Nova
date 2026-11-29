@@ -116,6 +116,7 @@ import com.nova.designsystem.theme.NovaPalette
 import com.nova.designsystem.theme.NovaTheme
 import com.nova.driver.data.*
 import com.nova.driver.data.DriverStore
+import com.nova.driver.data.api.DriverApi
 import com.nova.driver.feature.common.*
 import com.nova.driver.navigation.*
 import kotlinx.coroutines.delay
@@ -148,7 +149,7 @@ fun NoShowScreen(nav: Navigator) {
             Box(Modifier.size(180.dp).semantics { contentDescription = "Waited ${waited / 60} minutes ${waited % 60} seconds" }, contentAlignment = Alignment.Center) {
                 ShapeBadge(NovaShape.Sunny, 180.dp, c.tertiaryContainer)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("%d:%02d".format(waited / 60, waited % 60), fontSize = 48.sp, lineHeight = 50.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
+                    Text("%d:%02d".format(waited / 60, waited % 60), autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = 48.sp), fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer, maxLines = 1)
                     Text("WAITED", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, color = c.onTertiaryContainer)
                 }
             }
@@ -275,7 +276,7 @@ fun ConnectionLostScreen(nav: Navigator) {
                     }
                 }
             }
-            NovaOutlinedButton("Call Nova support", onClick = { dial(context, "0800668200") }, modifier = Modifier.fillMaxWidth(), leadingIcon = NovaIcons.Phone)
+            NovaOutlinedButton("Call Nova support", onClick = { com.nova.driver.data.AppConfigStore.supportPhone?.let { phone -> dial(context, phone) } }, modifier = Modifier.fillMaxWidth(), leadingIcon = NovaIcons.Phone)
         }
     }
 }
@@ -334,8 +335,22 @@ fun SosActiveScreen(nav: Navigator) {
         "accepted", "arriving" -> "Heading to ${ride.pickup.name}"
         else -> null
     }
+    val sos = remember { Phones.emergencyNumber(context) } // emergency services for the phone's country
+    val scope = rememberCoroutineScope()
+    // The SOS goes to the safety team through the server (who, which trip, where), so the same
+    // incident record is created from both apps.
+    var incidentId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        if (!dialled) { dialled = true; dial(context, "111") } // dialer opens with 111; the driver places the call
+        val at = DriverStore.location
+        incidentId = runCatching { DriverApi.sos(ride?.id, at?.latitude, at?.longitude) }.getOrNull()
+    }
+    fun endEmergency() {
+        val id = incidentId
+        if (id != null) scope.launch { runCatching { DriverApi.sosSafe(id) } }
+        nav.back()
+    }
+    LaunchedEffect(Unit) {
+        if (!dialled) { dialled = true; dial(context, sos) } // dialer opens with the number; the driver places the call
     }
     val pulse = rememberInfiniteTransition(label = "sos")
     val t by pulse.animateFloat(0f, 1f, infiniteRepeatable(tween(1600)), label = "t")
@@ -351,16 +366,16 @@ fun SosActiveScreen(nav: Navigator) {
             Box(Modifier.size(220.dp).graphicsLayer { val s = 0.8f + 0.4f * t; scaleX = s; scaleY = s; alpha = 0.35f * (1f - t) }.clip(CircleShape).background(Color.White))
             ShapeBadge(NovaShape.Sunny, 168.dp, Color.White) { Icon(NovaIcons.Phone, null, tint = c.error, modifier = Modifier.size(64.dp)) }
         }
-        Text("Calling 111", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 34.sp, lineHeight = 38.sp), color = Color.White, modifier = Modifier.padding(top = 8.dp))
-        Text("Your phone's dialer is open with 111. Tap call, stay on the line and tell them where you are.", fontSize = 16.sp, lineHeight = 23.sp, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 300.dp))
+        Text("Calling $sos", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 34.sp, lineHeight = 38.sp), color = Color.White, modifier = Modifier.padding(top = 8.dp))
+        Text("Your phone's dialer is open with $sos. Tap call, stay on the line and tell them where you are.", fontSize = 16.sp, lineHeight = 23.sp, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 300.dp))
         if (where != null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.errorContainer).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(NovaIcons.Pin, null, tint = c.onErrorContainer); Text(where, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.onErrorContainer)
         }
-        Surface(onClick = { dial(context, "111") }, shape = CircleShape, color = Color.White, contentColor = c.error, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+        Surface(onClick = { dial(context, sos) }, shape = CircleShape, color = Color.White, contentColor = c.error, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
             Box(contentAlignment = Alignment.Center) { Text("Open dialer again", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold) }
         }
         Spacer(Modifier.weight(1f))
-        Surface(onClick = { nav.back() }, shape = CircleShape, color = Color.Transparent, contentColor = Color.White, border = BorderStroke(2.dp, Color.White), modifier = Modifier.fillMaxWidth().height(64.dp)) {
+        Surface(onClick = { endEmergency() }, shape = CircleShape, color = Color.Transparent, contentColor = Color.White, border = BorderStroke(2.dp, Color.White), modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
             Box(contentAlignment = Alignment.Center) { Text("End emergency", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold) }
         }
     }

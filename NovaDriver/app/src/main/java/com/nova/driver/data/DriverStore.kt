@@ -137,10 +137,13 @@ object DriverStore {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        // Calls signal over the same live socket.
+        CallManager.init(appContext) { text -> socket?.send(text) == true }
     }
 
     fun clear() {
         stopLive()
+        ShiftService.stop(appContext)
         me = null
         state = DriverState()
         lastCompleted = null
@@ -248,6 +251,20 @@ object DriverStore {
         state = next
         onRideChanged()
         if (next.online || next.ride != null) startLive() else stopLive()
+        updateShiftNotice()
+    }
+
+    /** The ongoing notification says what the shift is doing; it goes when the shift does. */
+    private fun updateShiftNotice() {
+        val ride = state.ride
+        val rider = ride?.riderName?.substringBefore(' ')?.ifBlank { null } ?: "your rider"
+        when {
+            ride != null && ride.status == "in_progress" -> ShiftService.show(appContext, "On a trip", "Dropping $rider at ${ride.dropoff.name}")
+            ride != null && ride.status == "arriving" -> ShiftService.show(appContext, "At the pickup", "Waiting for $rider")
+            ride != null -> ShiftService.show(appContext, "Picking up $rider", ride.pickup.name)
+            state.online -> ShiftService.show(appContext, "You're online", "Looking for trips near you")
+            else -> ShiftService.stop(appContext)
+        }
     }
 
     /** A new trip or a new leg (pickup → drop-off) needs a new route; a new trip starts a new chat. */
@@ -256,6 +273,7 @@ object DriverStore {
         val key = ride?.let { "${it.id}:${if (it.status == "in_progress") "dropoff" else "pickup"}" }
         if (ride == null || ride.status == "arriving" || key != routeKey) clearRoute()
         if (ride?.id != chatRideId) { chat.clear(); chatRideId = ride?.id }
+        if (ride == null || ride.status !in activeStatuses) CallManager.onRideGone()
     }
 
     private fun clearRoute() {
@@ -324,12 +342,20 @@ object DriverStore {
     private fun announce(instruction: String) {
         if (instruction.isBlank() || instruction == spokenStep) return
         spokenStep = instruction
-        if (NavPrefs.voice(appContext)) Speech.say(appContext, "In ${spokenDistance(stepLeftMeters)}, $instruction")
+        if (NavPrefs.voice(appContext)) Speech.say(appContext, "${spokenDistance(stepLeftMeters)}, $instruction")
     }
 
-    private fun spokenDistance(meters: Long): String = when {
-        meters < 1_000 -> "${(meters / 10 * 10).coerceAtLeast(10)} metres"
-        else -> "%.1f kilometres".format(meters / 1000.0)
+    /** "In 200 metres" in the voice's language (the instruction itself comes from the route). */
+    private fun spokenDistance(meters: Long): String {
+        val m = (meters / 10 * 10).coerceAtLeast(10)
+        val km = "%.1f".format(meters / 1000.0)
+        return when (Speech.locale(appContext).language) {
+            "hi" -> if (meters < 1_000) "$m मीटर में" else "$km किलोमीटर में"
+            "pa" -> if (meters < 1_000) "$m ਮੀਟਰ ਵਿੱਚ" else "$km ਕਿਲੋਮੀਟਰ ਵਿੱਚ"
+            "ta" -> if (meters < 1_000) "$m மீட்டர் இடம்" else "$km கிலோமீட்டர் இடம்"
+            "as" -> if (meters < 1_000) "$m असमी मीटर" else "$km असमी किलोमीटर"
+            else -> if (meters < 1_000) "In $m metres" else "In $km kilometres"
+        }
     }
 
     /** Loads the trip's chat history (on opening the chat and after the socket reconnects). */
@@ -396,12 +422,16 @@ object DriverStore {
 
     suspend fun start(pin: String) = rideStep { DriverApi.start(it, pin) }
 
-    suspend fun complete() {
+    /** Ends the trip where the car is. Away from the drop-off the server needs a [reason]. */
+    suspend fun complete(reason: String? = null) {
         val ride = state.ride ?: return
         sendFreshFix()
-        val done = DriverApi.complete(ride.id)
+        val done = DriverApi.complete(ride.id, reason)
         lastCompleted = done
         state = state.copy(ride = null)
+        onRideChanged()
+        // The shift carries on: re-read the truth so the next screen is Online, not Home.
+        runCatching { refreshState() }
         refreshEarnings()
     }
 
@@ -420,7 +450,7 @@ object DriverStore {
     private suspend fun rideStep(call: suspend (String) -> DriverRide): DriverRide {
         val ride = state.ride ?: throw ApiException("invalid_ride_state")
         return try {
-            call(ride.id).also { state = state.copy(ride = it); onRideChanged() }
+            call(ride.id).also { state = state.copy(ride = it); onRideChanged(); updateShiftNotice() }
         } catch (e: ApiException) {
             if (e.code == "invalid_ride_state" || e.code == "ride_cancelled") runCatching { refreshState() }
             throw e
@@ -454,6 +484,18 @@ object DriverStore {
     fun hasLocationPermission(): Boolean =
         ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Where the driver is, in two steps (Google's recommended pattern): the last known fix at once,
+     * so the map centres immediately, then a fresh high-accuracy fix that replaces it.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun locate() {
+        if (!hasLocationPermission()) return
+        val client = LocationServices.getFusedLocationProviderClient(appContext)
+        if (location == null) runCatching { client.lastLocation.await() }.getOrNull()?.let { lastFix = it; location = it }
+        currentLocation()
+    }
 
     @SuppressLint("MissingPermission")
     suspend fun currentLocation(): Location? {
@@ -559,6 +601,7 @@ object DriverStore {
                 runCatching { json.decodeFromJsonElement(Offer.serializer(), raw) }.onSuccess { state = state.copy(offer = it) }
             }
             "offer_closed" -> event["offer_id"]?.jsonPrimitive?.content?.let(::dropOffer)
+            "call" -> CallManager.onSignal(event, state.ride?.id, state.ride?.riderName)
             // A message from the rider of the current trip; read aloud when the driver has that on.
             "chat_message" -> {
                 val text = event["text"]?.jsonPrimitive?.content?.trim().orEmpty()
@@ -573,8 +616,8 @@ object DriverStore {
                     }
                 }
             }
-            // Approved, paused, or a document sent back: re-read the account.
-            "driver_status" -> { runCatching { refreshMe() }; refreshUnread() }
+            // Approved, paused, a document sent back, or taken offline after a long silence.
+            "driver_status" -> { runCatching { refreshMe() }; runCatching { refreshState() }; refreshUnread() }
             // hello (just connected) and ride changes: re-read the whole state, it's one cheap call.
             else -> runCatching { refreshState() }
         }

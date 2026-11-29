@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -266,11 +267,17 @@ fun ConnectedChoice(
             val start by animateDpAsState(if (on || i == 0) full else 8.dp, spec)
             val end by animateDpAsState(if (on || i == options.lastIndex) full else 8.dp, spec)
             Box(
-                Modifier.weight(1f).height(height).clip(RoundedCornerShape(start, end, end, start))
+                Modifier.weight(1f).heightIn(min = height).clip(RoundedCornerShape(start, end, end, start))
                     .background(if (on) perOption?.get(i)?.first ?: selectedContainer else container)
                     .selectable(on, onClick = { onSelect(i) }, role = Role.RadioButton),
                 contentAlignment = Alignment.Center,
-            ) { Text(label, fontSize = fontSize.sp, fontWeight = FontWeight.ExtraBold, color = if (on) perOption?.get(i)?.second ?: selectedContent else MaterialTheme.colorScheme.onSurface, maxLines = 1) }
+            ) {
+                Text(
+                    label, Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+                    color = if (on) perOption?.get(i)?.second ?: selectedContent else MaterialTheme.colorScheme.onSurface, maxLines = 2,
+                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = (fontSize * 0.75f).sp, maxFontSize = fontSize.sp),
+                )
+            }
         }
     }
 }
@@ -298,11 +305,14 @@ fun RowScope.ConnectedButton(
         else -> RoundedCornerShape(8.dp)
     }
     val m = if (fixedWidth != null) Modifier.width(fixedWidth) else Modifier.weight(weight)
-    Surface(onClick = onClick, modifier = m.height(height), shape = shape, color = container, contentColor = content) {
+    Surface(onClick = onClick, modifier = m.heightIn(min = height), shape = shape, color = container, contentColor = content) {
         Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) Icon(icon, iconDescription, Modifier.size(20.dp))
             if (icon != null && text != null) Spacer(Modifier.width(8.dp))
-            if (text != null) Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            if (text != null) Text(
+                text, Modifier.padding(vertical = 4.dp), fontWeight = FontWeight.Bold, maxLines = 2, textAlign = TextAlign.Center,
+                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 16.sp),
+            )
         }
     }
 }
@@ -370,7 +380,7 @@ fun CodeBox(char: Char?, active: Boolean, modifier: Modifier = Modifier, height:
 @Composable
 fun OnlinePill(online: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
-    Surface(onClick = onClick, shape = CircleShape, color = c.surfaceContainerHigh, modifier = modifier.height(56.dp)) {
+    Surface(onClick = onClick, shape = CircleShape, color = c.surfaceContainerHigh, modifier = modifier.heightIn(min = 56.dp)) {
         Row(Modifier.padding(start = 8.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(
                 checked = online, onCheckedChange = null,
@@ -388,9 +398,9 @@ fun earnedLabel(e: com.nova.driver.data.api.Earnings?): String =
 /** "Today $286.50" chip at the top right of the driving map. */
 @Composable
 fun TodayChip(amount: String, modifier: Modifier = Modifier) {
-    Column(Modifier.then(modifier).height(56.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 18.dp), verticalArrangement = Arrangement.Center) {
+    Column(Modifier.then(modifier).heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 18.dp), verticalArrangement = Arrangement.Center) {
         Text("Today", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(amount, fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold)
+        Text(amount, fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
     }
 }
 
@@ -405,14 +415,17 @@ fun TurnCard(distance: String, instruction: String, then: String, modifier: Modi
         maneuver.contains("LEFT") -> 45f
         else -> 90f
     }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    // Phones: full width. Landscape: start side, clear of the end-aligned sheet. Tablets: a card, not a banner.
+    val maxWidth = if (com.nova.designsystem.adaptive.isHeightCompact()) 360.dp else 560.dp
+    Column(modifier.widthIn(max = maxWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp)).background(NovaTheme.colors.cta).padding(horizontal = 20.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Icon(NovaIcons.Back, null, tint = NovaTheme.colors.onCta, modifier = Modifier.size(44.dp).rotate(rotation))
             Column {
-                Text(distance, fontSize = 38.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp, color = NovaTheme.colors.onCta)
+                Text(distance, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp, color = NovaTheme.colors.onCta, maxLines = 1,
+                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = 38.sp))
                 Text(instruction, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = NovaTheme.colors.onCta, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
@@ -438,9 +451,18 @@ fun MapTools(modifier: Modifier = Modifier, content: @Composable ColumnScope.() 
 /** Bottom sheet that sits over the map (driver surfaces use the container tone). */
 @Composable
 fun DriverSheet(modifier: Modifier = Modifier, showHandle: Boolean = false, top: Dp = 22.dp, content: @Composable ColumnScope.() -> Unit) {
-    // On wide windows the sheet stays a readable width over the map instead of stretching.
-    MapSheet(modifier.contentWidth(), color = MaterialTheme.colorScheme.surfaceContainer, showHandle = showHandle, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (showHandle) 0.dp else top, bottom = 28.dp)) {
-        Column(Modifier.navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+    // Wide windows: a readable width over the map instead of stretching. Landscape (mounted phone):
+    // narrower still, so the road stays visible either side. Short windows or large font: the sheet
+    // stops at 85% of the height and scrolls, so its buttons are always reachable.
+    val heightCompact = com.nova.designsystem.adaptive.isHeightCompact()
+    val windowHeight = with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp() }
+    MapSheet(
+        (if (heightCompact) modifier.fillMaxWidth().wrapContentWidth(Alignment.End).contentWidth(420.dp) else modifier.contentWidth())
+            .heightIn(max = windowHeight * 0.85f),
+        color = MaterialTheme.colorScheme.surfaceContainer, showHandle = showHandle,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (showHandle) 0.dp else top, bottom = if (heightCompact) 12.dp else 28.dp),
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
     }
 }
 

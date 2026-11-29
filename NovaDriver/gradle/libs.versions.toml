@@ -23,6 +23,10 @@ okhttp = "4.12.0"
 playServicesLocation = "21.4.0"
 # Real Google map (same version as the rider app)
 mapsCompose = "9.0.1"
+# Credential Manager: passkey sign-in (same as the rider app)
+credentials = "1.6.0"
+# In-app voice calls (audio only), agreed with the user
+streamWebrtc = "1.3.8"
 libphonenumber = "9.0.43"
 # Live document scanner viewfinder
 camerax = "1.7.0"
@@ -59,6 +63,9 @@ kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "ko
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 google-play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
 google-maps-compose = { group = "com.google.maps.android", name = "maps-compose", version.ref = "mapsCompose" }
+androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }
+androidx-credentials-play-services-auth = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }
+stream-webrtc-android = { group = "io.getstream", name = "stream-webrtc-android", version.ref = "streamWebrtc" }
 camerax-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
 camerax-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
 camerax-compose = { group = "androidx.camera", name = "camera-compose", version.ref = "camerax" }

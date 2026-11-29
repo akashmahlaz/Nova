@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,7 +52,8 @@ fun NovaButton(
     Button(
         onClick = onClick,
         shapes = ButtonDefaults.shapesFor(height),
-        modifier = modifier.fillMaxWidth().height(height),
+        // Minimum, not fixed: at large font sizes the label wraps and the button grows instead of clipping.
+        modifier = modifier.fillMaxWidth().heightIn(min = height),
         enabled = enabled,
         colors = colors,
         contentPadding = ButtonDefaults.contentPaddingFor(height),
@@ -73,7 +75,7 @@ fun NovaTonalButton(
     FilledTonalButton(
         onClick = onClick,
         shapes = ButtonDefaults.shapesFor(height),
-        modifier = modifier.height(height),
+        modifier = modifier.heightIn(min = height),
         colors = ButtonDefaults.filledTonalButtonColors(containerColor = containerColor, contentColor = contentColor),
         contentPadding = ButtonDefaults.contentPaddingFor(height),
     ) {
@@ -93,7 +95,7 @@ fun NovaOutlinedButton(
     OutlinedButton(
         onClick = onClick,
         shapes = ButtonDefaults.shapesFor(height),
-        modifier = modifier.height(height),
+        modifier = modifier.heightIn(min = height),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
         contentPadding = ButtonDefaults.contentPaddingFor(height),
@@ -103,12 +105,17 @@ fun NovaOutlinedButton(
 }
 
 @Composable
-private fun ButtonContent(text: String, leading: ImageVector?, trailing: ImageVector?, style: TextStyle) {
+private fun androidx.compose.foundation.layout.RowScope.ButtonContent(text: String, leading: ImageVector?, trailing: ImageVector?, style: TextStyle) {
     if (leading != null) {
         Icon(leading, contentDescription = null, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
     }
-    Text(text, style = style, maxLines = 1)
+    // Shrinks a step, then wraps to 2 lines, before ever cutting the label off (large font, narrow phones).
+    Text(
+        text, style = style, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = style.fontSize * 0.75f, maxFontSize = style.fontSize),
+        modifier = Modifier.weight(1f, fill = false),
+    )
     if (trailing != null) {
         Spacer(Modifier.width(8.dp))
         Icon(trailing, contentDescription = null, modifier = Modifier.size(22.dp))

@@ -1,6 +1,11 @@
 package com.nova.rider.feature.common
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -34,3 +39,11 @@ fun currentWidthClass(): WidthClass {
  * full list row with its trailing action without lines getting hard to follow.
  */
 val ReadableContentWidth = 640.dp
+
+/**
+ * Keeps a full-screen page's content in a centred [ReadableContentWidth] column on foldables and
+ * tablets, while modifiers before it (size, background) still cover the whole window. A no-op on
+ * phones. Put it right after `fillMaxSize().background(...)`.
+ */
+fun Modifier.readableWidth(max: Dp = ReadableContentWidth): Modifier =
+    wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = max)

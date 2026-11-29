@@ -53,6 +53,16 @@ object Phones {
             .firstOrNull { it.length == 2 && util.getCountryCodeForRegion(it) != 0 } ?: "NZ"
     }
 
+    /** Emergency services for the phone's country (SIM first), for the SOS screen. */
+    fun emergencyNumber(context: Context): String = when (region(context)) {
+        "NZ" -> "111"
+        "AU" -> "000"
+        "GB", "IE" -> "999"
+        "US", "CA" -> "911"
+        "IN" -> "112"
+        else -> "112" // GSM standard; works on most networks worldwide
+    }
+
     /** "+64" for NZ. */
     fun prefix(region: String): String = "+${util.getCountryCodeForRegion(region)}"
 

@@ -86,6 +86,32 @@ data class EmergencyContact(
 @Serializable
 data class GeoPoint(val lat: Double, val lng: Double)
 
+/** A free car near the rider. [id] is a daily token, not the driver's account. */
+@Serializable
+data class NearbyCar(
+    val id: String,
+    val lat: Double,
+    val lng: Double,
+    val heading: Double? = null,
+    val products: List<String> = emptyList(),
+)
+
+@Serializable
+data class NearbyCars(
+    val cars: List<NearbyCar> = emptyList(),
+    /** Ride type id -> estimated seconds for the nearest car of that type. */
+    @SerialName("eta_seconds") val etaSeconds: Map<String, Long> = emptyMap(),
+)
+
+@Serializable
+data class TripRating(
+    val stars: Int,
+    val tags: List<String> = emptyList(),
+    val comment: String? = null,
+    @SerialName("tip_cents") val tipCents: Long = 0,
+    val currency: String = "",
+)
+
 /** One row in place search. Distance is straight-line from the rider, in metres. */
 @Serializable
 data class PlaceSuggestion(
@@ -115,6 +141,13 @@ data class FareOption(
     val description: String = "",
     /** Price in the quote currency's minor units (cents). */
     @SerialName("fare_cents") val fareCents: Long,
+)
+
+@Serializable
+data class OnboardingPreview(
+    val country: String? = null,
+    val currency: String? = null,
+    val options: List<FareOption> = emptyList(),
 )
 
 @Serializable
@@ -446,6 +479,34 @@ object NovaApi {
         json.decodeFromJsonElement(RideQuote.serializer(), requestAuth("POST", "/v1/rides/quote", body))
     }
 
+    /** Public sample-fare preview for onboarding, computed from live server pricing for [country]. */
+    suspend fun onboardingPreview(country: String): OnboardingPreview = withContext(Dispatchers.IO) {
+        val q = if (country.isBlank()) "" else "?country=${encode(country)}"
+        json.decodeFromJsonElement(OnboardingPreview.serializer(), request("GET", "/v1/geo/onboarding-preview$q", null))
+    }
+
+    /** Free cars around [at] for the home map, and the nearest car's minutes per ride type. */
+    suspend fun nearbyCars(at: GeoPoint): NearbyCars = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(NearbyCars.serializer(), requestAuth("GET", "/v1/drivers/nearby?lat=${at.lat}&lng=${at.lng}", null))
+    }
+
+    /** Rates the driver after a completed trip, with an optional tip that goes to them in full. */
+    suspend fun rateTrip(rideId: String, stars: Int, tags: List<String>, comment: String?, tipCents: Long): TripRating = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("stars", stars)
+            put("tags", kotlinx.serialization.json.JsonArray(tags.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            comment?.takeIf { it.isNotBlank() }?.let { put("comment", it) }
+            put("tip_cents", tipCents)
+        }
+        json.decodeFromJsonElement(TripRating.serializer(), requestAuth("POST", "/v1/rides/${encode(rideId)}/rating", body))
+    }
+
+    /** What the rider already sent for this trip, or null. */
+    suspend fun myTripRating(rideId: String): TripRating? = withContext(Dispatchers.IO) {
+        val res = requestAuthElement("GET", "/v1/rides/${encode(rideId)}/rating", null)
+        if (res is kotlinx.serialization.json.JsonNull) null else json.decodeFromJsonElement(TripRating.serializer(), res)
+    }
+
     // ---------- account ----------
 
     suspend fun riderSettings(): RiderSettings = withContext(Dispatchers.IO) {
@@ -669,6 +730,142 @@ object NovaApi {
             kotlinx.serialization.builtins.ListSerializer(MediaItem.serializer()),
             requestAuthElement("GET", "/v1/media/mine", null),
         )
+    }
+
+    // ---------- payments (Stripe cards; cash needs nothing) ----------
+
+    @Serializable
+    data class PaymentsConfig(
+        val enabled: Boolean = false,
+        @SerialName("publishable_key") val publishableKey: String? = null,
+        /** Lowercase ISO 4217 codes cards can be charged in. */
+        val currencies: List<String> = emptyList(),
+    )
+
+    @Serializable
+    data class PaymentsSetup(
+        @SerialName("publishable_key") val publishableKey: String,
+        @SerialName("customer_id") val customerId: String,
+        @SerialName("customer_session_client_secret") val customerSessionClientSecret: String,
+        @SerialName("setup_intent_client_secret") val setupIntentClientSecret: String,
+    )
+
+    @Serializable
+    data class SavedCard(
+        val id: String,
+        val brand: String,
+        val last4: String,
+        @SerialName("exp_month") val expMonth: Int = 0,
+        @SerialName("exp_year") val expYear: Int = 0,
+    )
+
+    /** Public, non-user settings (support number, legal pages). See server/src/meta.rs. */
+    @Serializable
+    data class AppConfig(
+        @SerialName("support_phone") val supportPhone: String = "",
+        @SerialName("support_email") val supportEmail: String = "",
+        @SerialName("privacy_url") val privacyUrl: String = "",
+        @SerialName("terms_url") val termsUrl: String = "",
+        @SerialName("min_rider_version") val minRiderVersion: String = "",
+    )
+
+    suspend fun appConfig(): AppConfig = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(AppConfig.serializer(), request("GET", "/v1/config", null))
+    }
+
+    suspend fun paymentsConfig(): PaymentsConfig = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(PaymentsConfig.serializer(), requestAuthElement("GET", "/v1/payments/config", null))
+    }
+
+    /** A Stripe customer session + SetupIntent for PaymentSheet (add or remove a card). */
+    suspend fun paymentsSetup(): PaymentsSetup = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(PaymentsSetup.serializer(), requestAuth("POST", "/v1/payments/setup", buildJsonObject {}))
+    }
+
+    /** Saved cards; the server charges the newest one. Accepts a bare list or `{"methods": [...]}`. */
+    suspend fun paymentMethods(): List<SavedCard> = withContext(Dispatchers.IO) {
+        val res = requestAuthElement("GET", "/v1/payments/methods", null)
+        val list = (res as? JsonObject)?.let { it["methods"] ?: it["cards"] } ?: res
+        json.decodeFromJsonElement(ListSerializer(SavedCard.serializer()), list)
+    }
+
+    suspend fun removePaymentMethod(id: String) = withContext(Dispatchers.IO) {
+        requestAuthElement("DELETE", "/v1/payments/methods/${encode(id)}", null)
+        Unit
+    }
+
+    // ---------- money owed after a declined card ----------
+
+    @Serializable
+    data class Due(
+        @SerialName("ride_id") val rideId: String,
+        @SerialName("amount_cents") val amountCents: Long,
+        val currency: String,
+        @SerialName("failure_code") val failureCode: String? = null,
+        @SerialName("dropoff_name") val dropoffName: String = "",
+        @SerialName("ended_at") val endedAt: String? = null,
+    )
+
+    @Serializable
+    data class DueIntent(
+        @SerialName("publishable_key") val publishableKey: String,
+        @SerialName("customer_id") val customerId: String,
+        @SerialName("customer_session_client_secret") val customerSessionClientSecret: String,
+        @SerialName("payment_intent_client_secret") val paymentIntentClientSecret: String,
+        @SerialName("amount_cents") val amountCents: Long,
+        val currency: String,
+    )
+
+    /** Trips whose card was declined and still need paying (empty when Stripe is off). */
+    suspend fun paymentsDue(): List<Due> = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(ListSerializer(Due.serializer()), requestAuth("GET", "/v1/payments/due", null).getValue("due"))
+    }
+
+    /** A PaymentIntent for what [rideId] still owes, to confirm in PaymentSheet. */
+    suspend fun dueIntent(rideId: String): DueIntent = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(DueIntent.serializer(), requestAuth("POST", "/v1/payments/due/${encode(rideId)}/intent", buildJsonObject {}))
+    }
+
+    /** After PaymentSheet: the server reads the payment from Stripe; returns what's still due. */
+    suspend fun checkDue(rideId: String): List<Due> = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(ListSerializer(Due.serializer()), requestAuth("POST", "/v1/payments/due/${encode(rideId)}/check", buildJsonObject {}).getValue("due"))
+    }
+
+    // ---------- safety, launch waitlist, fare-drop alerts ----------
+
+    /** Records an SOS for the safety team; returns the incident id. */
+    suspend fun sos(rideId: String?, lat: Double?, lng: Double?): String = withContext(Dispatchers.IO) {
+        requestAuth("POST", "/v1/safety/sos", buildJsonObject {
+            rideId?.let { put("ride_id", it) }
+            if (lat != null && lng != null) { put("lat", lat); put("lng", lng) }
+        }).getValue("id").jsonPrimitive.content
+    }
+
+    suspend fun sosSafe(id: String) = withContext(Dispatchers.IO) {
+        requestAuthElement("POST", "/v1/safety/sos/${encode(id)}/safe", buildJsonObject {})
+        Unit
+    }
+
+    /** "Notify me when Nova launches here" for a point outside every service area. */
+    suspend fun joinLaunchWaitlist(lat: Double, lng: Double) = withContext(Dispatchers.IO) {
+        requestAuthElement("POST", "/v1/launch-waitlist", buildJsonObject { put("lat", lat); put("lng", lng) })
+        Unit
+    }
+
+    /** "Notify me when fares drop" near [lat],[lng] (kept for 30 minutes). */
+    suspend fun watchSurge(lat: Double, lng: Double) = withContext(Dispatchers.IO) {
+        requestAuthElement("POST", "/v1/surge/watch", buildJsonObject { put("lat", lat); put("lng", lng) })
+        Unit
+    }
+
+    // ---------- in-app calls ----------
+
+    @Serializable
+    data class IceServer(val urls: List<String>, val username: String? = null, val credential: String? = null)
+
+    suspend fun iceServers(): List<IceServer> = withContext(Dispatchers.IO) {
+        val res = requestAuth("GET", "/v1/calls/ice-servers", null)
+        json.decodeFromJsonElement(ListSerializer(IceServer.serializer()), res.getValue("ice_servers"))
     }
 
     /** Server origin, for the live socket (`/v1/ws`). */

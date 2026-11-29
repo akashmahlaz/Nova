@@ -578,12 +578,7 @@ async fn deactivate_user(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    let mut redis = st.redis.clone();
-    let _: Result<(), _> = redis::pipe()
-        .cmd("ZREM").arg(crate::drivers::ONLINE_KEY).arg(id.to_string()).ignore()
-        .cmd("DEL").arg(crate::drivers::seen_key(id)).ignore()
-        .query_async::<()>(&mut redis)
-        .await;
+    crate::drivers::end_shift(&st, id).await;
     st.hub.send(id, serde_json::json!({ "type": "driver_status", "status": "suspended" }));
     let name = display_name(&st, id).await;
     audit(&st, admin.id, "user.deactivated", "user", id, &format!("Deactivated {name}"), Some(&reason)).await;
@@ -870,12 +865,7 @@ async fn update_driver(
     st.hub.send(id, serde_json::json!({ "type": "driver_status", "status": req.status }));
     if req.status != "approved" {
         // A suspended driver drops out of dispatch at once.
-        let mut redis = st.redis.clone();
-        let _: () = redis::pipe()
-            .cmd("ZREM").arg(crate::drivers::ONLINE_KEY).arg(id.to_string()).ignore()
-            .cmd("DEL").arg(crate::drivers::seen_key(id)).ignore()
-            .query_async(&mut redis)
-            .await?;
+        crate::drivers::end_shift(&st, id).await;
     }
     tracing::info!(admin = %admin.id, driver = %id, status = %req.status, "driver status changed");
     let name = display_name(&st, id).await;
@@ -1068,6 +1058,9 @@ async fn update_service_area(
         return Err(ApiError::NotFound("service_area_not_found"));
     }
     let name: String = sqlx::query_scalar("SELECT name FROM service_areas WHERE id = $1").bind(id).fetch_one(&st.pool).await?;
+    if req.active {
+        crate::safety::notify_launch(&st, id).await;
+    }
     let summary = if req.active { format!("Opened {name} for bookings") } else { format!("Paused bookings in {name}") };
     audit(&st, admin.id, if req.active { "service_area.opened" } else { "service_area.paused" }, "service_area", id, &summary, None).await;
     Ok(axum::http::StatusCode::NO_CONTENT)

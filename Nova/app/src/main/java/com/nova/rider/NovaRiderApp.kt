@@ -1,5 +1,9 @@
 package com.nova.rider
 
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -69,11 +73,63 @@ fun NovaRiderApp(
         com.nova.rider.data.profile.ProfileStore.init(context)
     }
     EnsureLocalNetworkAccess()
+    // Public settings (support line, legal pages) once per launch; ops changes don't ship a release.
+    LaunchedEffect(Unit) { com.nova.rider.data.AppConfigStore.loadIfNeeded() }
     // Live channel while a ride is active and the rider is signed in: driver position, status.
     val liveRide = AuthStore.session != null && com.nova.rider.data.trip.TripStore.ride?.isActive == true
-    LaunchedEffect(liveRide) { if (liveRide) com.nova.rider.data.trip.LiveRide.follow() }
+    LaunchedEffect(liveRide) {
+        if (liveRide) try { com.nova.rider.data.trip.LiveRide.follow() } finally { com.nova.rider.data.safety.TripAudio.stop() }
+    }
+    // The rider's payment choice is kept on the phone (the server takes it with each booking).
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("nova_rider", android.content.Context.MODE_PRIVATE)
+        // Only today's server values; an old "gpay"/"credit" choice falls back to cash.
+        prefs.getString("payment_method", null)?.takeIf { it == "cash" || it == "card" }?.let { com.nova.rider.data.trip.TripStore.paymentMethod = it }
+        androidx.compose.runtime.snapshotFlow { com.nova.rider.data.trip.TripStore.paymentMethod }
+            .collect { prefs.edit().putString("payment_method", it).apply() }
+    }
     val backStack = rememberNavBackStack(Splash)
     val nav = remember(backStack) { Navigator(backStack) }
+    // In-app calls: the driver's call rings full screen over whatever screen is open.
+    remember(context) { com.nova.rider.data.calls.RideCall.init(context) }
+    LaunchedEffect(com.nova.rider.data.calls.RideCall.phase) {
+        if (com.nova.rider.data.calls.RideCall.phase == com.nova.rider.data.calls.RideCall.Phase.Incoming && backStack.lastOrNull() != com.nova.rider.navigation.Call) {
+            nav.go(com.nova.rider.navigation.Call)
+        }
+    }
+    // ---- edge states that take over the screen, from real signals ----
+    remember(context) { com.nova.rider.data.Connectivity.init(context) }
+    val signedIn = AuthStore.session != null
+    val entryRoutes = setOf<Any>(Splash, Onboarding1, Onboarding2, Onboarding3, Welcome, SignUpPhone, Login)
+    fun inApp() = signedIn && backStack.lastOrNull()?.let { it !in entryRoutes && it !is Otp } == true
+    // No internet outside a trip: Offline, which closes itself when the connection is back.
+    // During a trip the trip screens stay up (the socket reconnects on its own).
+    LaunchedEffect(com.nova.rider.data.Connectivity.online) {
+        if (!com.nova.rider.data.Connectivity.online && inApp() && com.nova.rider.data.trip.TripStore.ride?.isActive != true &&
+            backStack.lastOrNull() != com.nova.rider.navigation.Offline
+        ) nav.go(com.nova.rider.navigation.Offline)
+    }
+    // A declined card after a trip: look on sign-in and a few seconds after each trip ends
+    // (settlement runs in the background), then show Payment failed once per unpaid trip.
+    val payments = com.nova.rider.data.payments.Payments
+    LaunchedEffect(signedIn) { if (signedIn) { payments.refreshIfNeeded(); payments.refreshDue() } }
+    val rideStatus = com.nova.rider.data.trip.TripStore.ride?.status
+    LaunchedEffect(rideStatus) {
+        if (signedIn && (rideStatus == "completed" || rideStatus == "cancelled")) { kotlinx.coroutines.delay(8_000); payments.refreshDue() }
+    }
+    LaunchedEffect(payments.due.firstOrNull()?.rideId) {
+        if (payments.due.isNotEmpty() && inApp() && backStack.lastOrNull() != com.nova.rider.navigation.PaymentFailed) nav.go(com.nova.rider.navigation.PaymentFailed)
+    }
+    LaunchedEffect(com.nova.rider.data.trip.TripStore.bookError) {
+        if (com.nova.rider.data.trip.TripStore.bookError == "payment_due") {
+            payments.refreshDue()
+            if (backStack.lastOrNull() != com.nova.rider.navigation.PaymentFailed) nav.go(com.nova.rider.navigation.PaymentFailed)
+        }
+    }
+    // Pickup outside every service area: say so properly instead of a line of error text.
+    LaunchedEffect(com.nova.rider.data.trip.TripStore.quoteError) {
+        if (com.nova.rider.data.trip.TripStore.quoteError == "outside_service_area" && backStack.lastOrNull() == RideOptions) nav.go(com.nova.rider.navigation.NoService)
+    }
     LaunchedEffect(trackToken) {
         if (!trackToken.isNullOrBlank()) {
             nav.go(TrackRide(trackToken))
@@ -85,6 +141,10 @@ fun NovaRiderApp(
     NavDisplay(
         backStack = backStack,
         onBack = { nav.back() },
+        // Landscape: keep every screen's buttons and text clear of a side notch or punch-hole.
+        modifier = Modifier.windowInsetsPadding(
+            androidx.compose.foundation.layout.WindowInsets.displayCutout.only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal),
+        ),
         entryDecorators = listOf(
             rememberSaveableStateHolderNavEntryDecorator(),
             rememberViewModelStoreNavEntryDecorator(),

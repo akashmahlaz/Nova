@@ -1,5 +1,7 @@
 package com.nova.rider.feature.auth
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,9 +35,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
@@ -75,6 +79,7 @@ fun WelcomeScreen(nav: Navigator) {
         Modifier
             .fillMaxSize()
             .background(c.surface)
+            .readableWidth()
             .navigationBarsPadding(),
     ) {
         // Hero Blue Banner: Extends fully behind the status bar (no statusBarsPadding on root)
@@ -118,7 +123,7 @@ fun WelcomeScreen(nav: Navigator) {
                     Modifier.offset(0.dp, 30.dp).size(160.dp).clip(CircleShape).background(c.primaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(NovaIcons.CarSide, null, tint = c.onPrimaryContainer, modifier = Modifier.width(92.dp).height(66.dp))
+                    Icon(NovaIcons.CarSide, null, tint = c.onPrimaryContainer, modifier = Modifier.width(92.dp).heightIn(min = 66.dp))
                 }
                 ShapeBadge(NovaShape.Sunny, 140.dp, NovaTheme.colors.coralBright, Modifier.offset(145.dp, 0.dp)) {
                     Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(c.onTertiaryContainer), contentAlignment = Alignment.Center) {
@@ -189,7 +194,9 @@ fun WelcomeScreen(nav: Navigator) {
                 }
             }
 
-            // Legal text
+            // Legal text (opened in the browser; the URL comes from the server's /v1/config so ops
+            // can fix a dead policy without shipping).
+            val context = LocalContext.current
             Text(
                 buildAnnotatedString {
                     append("By continuing you agree to the ")
@@ -201,7 +208,14 @@ fun WelcomeScreen(nav: Navigator) {
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal, lineHeight = 16.sp),
                 color = c.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .clickable {
+                        com.nova.rider.data.AppConfigStore.termsUrl?.let { url ->
+                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                        }
+                    },
             )
         }
     }

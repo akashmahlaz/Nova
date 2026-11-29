@@ -54,11 +54,17 @@ fun NovaDriverApp() {
         DriverStore.init(context)
     }
     EnsureLocalNetworkAccess()
+    // Public settings (support line, legal pages) once per launch; ops changes don't ship a release.
+    LaunchedEffect(Unit) { com.nova.driver.data.AppConfigStore.loadIfNeeded() }
     val backStack = rememberNavBackStack(Splash)
     val nav = remember(backStack) { Navigator(backStack) }
     // The rider cancelled the trip in progress: tell the driver wherever they are.
     LaunchedEffect(DriverStore.cancelledRider) {
         if (DriverStore.cancelledRider != null) nav.reset(RiderCancelled)
+    }
+    // The rider is calling: full-screen ring over whatever screen is open.
+    LaunchedEffect(com.nova.driver.data.CallManager.state) {
+        if (com.nova.driver.data.CallManager.state is com.nova.driver.data.CallState.Incoming && backStack.lastOrNull() != Call) nav.go(Call)
     }
     // Signed out (refresh token revoked or expired): back to the start.
     LaunchedEffect(AuthStore.session == null) {
@@ -107,6 +113,7 @@ fun NovaDriverApp() {
             entry<Arrived> { ArrivedScreen(nav) }
             entry<OnTrip> { OnTripScreen(nav) }
             entry<Complete> { CompleteScreen(nav) }
+            entry<Call> { CallScreen(nav) }
             entry<Earnings> { EarningsScreen(nav) }
             entry<Trips> { TripsScreen(nav) }
             entry<Quests> { QuestsScreen(nav) }

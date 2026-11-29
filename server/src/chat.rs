@@ -37,16 +37,27 @@ pub struct Message {
     read_at: Option<DateTime<Utc>>,
 }
 
-struct Party {
-    role: &'static str,
-    status: String,
+pub(crate) struct Party {
+    pub(crate) role: &'static str,
+    pub(crate) status: String,
     rider: Uuid,
     passenger: Option<Uuid>,
     driver: Option<Uuid>,
 }
 
+impl Party {
+    /// The users on the other side of the ride (the driver, or the rider and their passenger).
+    pub(crate) fn others(&self) -> Vec<Uuid> {
+        if self.role == "driver" {
+            std::iter::once(self.rider).chain(self.passenger).collect()
+        } else {
+            self.driver.into_iter().collect()
+        }
+    }
+}
+
 /// Which side of this ride the caller is on, or not found (so ride ids can't be probed).
-async fn party(st: &AppState, user: Uuid, ride: Uuid) -> Result<Party, ApiError> {
+pub(crate) async fn party(st: &AppState, user: Uuid, ride: Uuid) -> Result<Party, ApiError> {
     let row: Option<(String, Uuid, Option<Uuid>, Option<Uuid>)> =
         sqlx::query_as("SELECT status, rider_id, passenger_user_id, driver_id FROM rides WHERE id = $1")
             .bind(ride)
@@ -113,12 +124,7 @@ async fn send(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<Uui
     let event = json!({
         "type": "chat_message", "ride_id": id, "id": msg.id, "text": msg.text, "from": me.role, "sent_at": msg.sent_at,
     });
-    let to: Vec<Uuid> = if me.role == "driver" {
-        std::iter::once(me.rider).chain(me.passenger).collect()
-    } else {
-        me.driver.into_iter().collect()
-    };
-    for other in to {
+    for other in me.others() {
         st.hub.send(other, event.clone());
     }
     Ok(Json(msg))

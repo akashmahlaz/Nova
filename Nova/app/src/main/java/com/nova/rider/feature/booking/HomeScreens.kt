@@ -1,5 +1,7 @@
 package com.nova.rider.feature.booking
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.InputChip
@@ -143,35 +145,89 @@ fun HomeScreen(nav: Navigator) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
-    // Location: permission -> device location switched on -> most accurate fix.
-    var locationGranted by remember { mutableStateOf(TripStore.hasLocationPermission(context)) }
-    var locationOnTick by remember { mutableIntStateOf(0) } // bumps when the rider turns location on
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        locationGranted = result.values.any { it }
+    // Location, in order: permission -> the phone's Location switch -> the most accurate fix.
+    // Re-checked every time Home comes back to the foreground, so a permission revoked in Settings
+    // or Location switched off mid-session is noticed, and turning either back on just works.
+    var permission by remember { mutableStateOf(com.nova.rider.data.trip.LocationAccess.permission(context)) }
+    val locationGranted = permission == com.nova.rider.data.trip.LocationAccess.Permission.Granted
+    var servicesOn by remember { mutableStateOf(com.nova.rider.data.trip.LocationAccess.servicesOn(context)) }
+    var locationOnTick by remember { mutableIntStateOf(0) } // bumps to re-check and take a fresh fix
+    // The system dialog is shown once per foreground; after "No thanks" the banner offers it again.
+    var dialogDeclined by remember { mutableStateOf(false) }
+    // Closing the system dialog also resumes Home; that resume must not reopen it.
+    var dialogClosedAt by remember { mutableStateOf(0L) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        permission = com.nova.rider.data.trip.LocationAccess.permission(context)
+        locationOnTick++
     }
-    val turnOnLocationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        if (it.resultCode == android.app.Activity.RESULT_OK) locationOnTick++
-    }
-    LaunchedEffect(Unit) {
-        if (!locationGranted) {
-            permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    fun askPermission() {
+        when (com.nova.rider.data.trip.LocationAccess.permission(context)) {
+            com.nova.rider.data.trip.LocationAccess.Permission.Granted -> { permission = com.nova.rider.data.trip.LocationAccess.Permission.Granted; locationOnTick++ }
+            com.nova.rider.data.trip.LocationAccess.Permission.CanAsk -> {
+                com.nova.rider.data.trip.LocationAccess.markAsked(context)
+                permissionLauncher.launch(com.nova.rider.data.trip.LocationAccess.PERMISSIONS)
+            }
+            // "Don't ask again": Android won't show the prompt, only Settings can allow it.
+            com.nova.rider.data.trip.LocationAccess.Permission.Blocked -> com.nova.rider.data.trip.LocationAccess.openAppSettings(context)
         }
     }
+    val turnOnLocationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        dialogClosedAt = android.os.SystemClock.elapsedRealtime()
+        dialogDeclined = it.resultCode != android.app.Activity.RESULT_OK
+        servicesOn = com.nova.rider.data.trip.LocationAccess.servicesOn(context)
+        if (!dialogDeclined) locationOnTick++
+    }
+    fun askServices() {
+        scope.launch {
+            val dialog = TripStore.locationSettingsResolution(context)
+            if (dialog != null) turnOnLocationLauncher.launch(dialog) else { servicesOn = true; locationOnTick++ }
+        }
+    }
+    // On start: ask for the permission (Android only shows it while it's still allowed to).
+    LaunchedEffect(Unit) {
+        if (permission == com.nova.rider.data.trip.LocationAccess.Permission.CanAsk) askPermission()
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        val before = permission to servicesOn
+        permission = com.nova.rider.data.trip.LocationAccess.permission(context)
+        servicesOn = com.nova.rider.data.trip.LocationAccess.servicesOn(context)
+        val fromDialog = android.os.SystemClock.elapsedRealtime() - dialogClosedAt < 2_000
+        // Back from elsewhere with Location still off: offer the dialog again, like Uber does.
+        if ((permission to servicesOn) != before || (!fromDialog && locationGranted && !servicesOn)) { dialogDeclined = false; locationOnTick++ }
+        onPauseOrDispose {}
+    }
+    // The map waits for a real position: the rider's fix, or a pickup they chose by hand.
     val camera = rememberCameraPositionState {
-        position = TripStore.currentLocation
-            ?.let { CameraPosition.fromLatLngZoom(it.toLatLng(), 16f) }
-            ?: CameraPosition.fromLatLngZoom(LatLng(0.0, 0.0), 2f)
+        (TripStore.currentLocation ?: TripStore.pickup?.point)?.let { position = CameraPosition.fromLatLngZoom(it.toLatLng(), 16f) }
+    }
+    var hasCenter by remember { mutableStateOf(TripStore.currentLocation != null || TripStore.pickup != null) }
+    LaunchedEffect(TripStore.pickup) {
+        val p = TripStore.pickup
+        if (!hasCenter && p != null) { camera.position = CameraPosition.fromLatLngZoom(p.point.toLatLng(), 16f); hasCenter = true }
     }
     LaunchedEffect(locationGranted, locationOnTick) {
         if (!locationGranted) return@LaunchedEffect
         // With the phone's Location switched off no app gets a fix: offer the one-tap system dialog.
-        TripStore.locationSettingsResolution(context)?.let { turnOnLocationLauncher.launch(it); return@LaunchedEffect }
-        var first = TripStore.currentLocation == null
+        val dialog = TripStore.locationSettingsResolution(context)
+        servicesOn = dialog == null
+        if (dialog != null) { if (!dialogDeclined) turnOnLocationLauncher.launch(dialog); return@LaunchedEffect }
+        var first = !hasCenter || TripStore.currentLocation == null
         TripStore.locate(context) { fix ->
             val target = CameraPosition.fromLatLngZoom(fix.toLatLng(), 16f)
             // Jump on the first fix (works before the map has loaded), glide for refinements.
-            if (first) { camera.position = target; first = false }
+            if (first) { camera.position = target; first = false; hasCenter = true }
             else runCatching { camera.animate(CameraUpdateFactory.newCameraPosition(target), 600) }
+        }
+    }
+    /** Recenter: back on the rider, fixing whatever blocks that first. */
+    fun recenter() {
+        when {
+            !locationGranted -> askPermission()
+            !servicesOn -> askServices()
+            else -> {
+                TripStore.currentLocation?.let { here -> scope.launch { runCatching { camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.fromLatLngZoom(here.toLatLng(), 16f)), 500) } } }
+                locationOnTick++
+            }
         }
     }
 
@@ -209,14 +265,28 @@ fun HomeScreen(nav: Navigator) {
     val mapBottomPx = (stackHeightPx - if (expanded) 0f else maxOffset).coerceAtLeast(0f)
 
     Box(Modifier.fillMaxSize()) {
-        // Real Google map (falls back to the drawn backdrop without a MAPS_API_KEY). The fake
-        // nearby cars are gone: live driver positions arrive with the driver app in phase 3.
-        NovaMap(
+        // Real Google map (falls back to the drawn backdrop without a MAPS_API_KEY), with the free
+        // cars around the rider from the server, refreshed every 4 s while Home is open.
+        var cars by remember { mutableStateOf<List<com.nova.rider.data.auth.NearbyCar>>(emptyList()) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                val at = TripStore.currentLocation ?: TripStore.pickup?.point
+                if (at != null) runCatching { com.nova.rider.data.auth.NovaApi.nearbyCars(at) }.onSuccess { cars = it.cars }
+                kotlinx.coroutines.delay(4_000)
+            }
+        }
+        if (hasCenter) NovaMap(
             cameraPositionState = camera,
             showMyLocation = locationGranted,
             contentPadding = PaddingValues(top = 80.dp, bottom = with(density) { mapBottomPx.toDp() }),
             fallback = { userDot(196f, 252f, c.primary) },
-        )
+        ) {
+            cars.forEach { car ->
+                androidx.compose.runtime.key(car.id) {
+                    com.nova.rider.feature.common.NearbyCarMarker(com.nova.rider.data.auth.GeoPoint(car.lat, car.lng), car.heading?.toFloat())
+                }
+            }
+        } else com.nova.designsystem.components.MapBackdrop(Modifier.fillMaxSize())
         LaunchedEffect(Unit) {
             // Home starts every trip: an earlier, cancelled or abandoned plan doesn't carry over.
             TripStore.startNewPlan()
@@ -238,7 +308,7 @@ fun HomeScreen(nav: Navigator) {
         // Expressive search bar
         Surface(
             onClick = { nav.go(Search) },
-            modifier = Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth().height(56.dp),
+            modifier = Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth().heightIn(min = 56.dp),
             shape = CircleShape,
             color = NovaTheme.colors.navBar,
             shadowElevation = 3.dp,
@@ -253,6 +323,35 @@ fun HomeScreen(nav: Navigator) {
                 ) { CookieAvatar(riderInitials, c.tertiaryContainer, c.onTertiaryContainer, size = 40.dp) }
             }
         }
+        // What's stopping us from finding the rider, with the one action that fixes it.
+        val blocker = when {
+            !locationGranted && permission == com.nova.rider.data.trip.LocationAccess.Permission.Blocked ->
+                Triple("Location permission is off", "Allow it in Settings so we can find your pickup.", "Open settings")
+            !locationGranted -> Triple("Nova can't see your location", "Allow location so we can find your pickup.", "Allow")
+            !servicesOn -> Triple("Location is off", "Turn on location to set your pickup automatically.", "Turn on")
+            else -> null
+        }
+        blocker?.let { (title, body, action) ->
+            Row(
+                Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 72.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp)).background(c.tertiaryContainer).padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(NovaIcons.LocationOff, null, tint = c.onTertiaryContainer)
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
+                    Text(body, fontSize = 13.sp, color = c.onTertiaryContainer)
+                }
+                androidx.compose.material3.TextButton(onClick = { if (!locationGranted) askPermission() else askServices() }) {
+                    Text(action, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
+                }
+            }
+        }
+        // Recenter on the rider, sitting just above the sheet.
+        com.nova.rider.feature.common.MapFab(
+            NovaIcons.Nav, "Show my location", onClick = { recenter() },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = with(density) { mapBottomPx.toDp() } + 16.dp),
+        )
         Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { stackHeightPx = it.height }) {
             Box(
                 Modifier
@@ -349,7 +448,7 @@ fun HomeScreen(nav: Navigator) {
                     Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(36.dp)
+                        .heightIn(min = 36.dp)
                         .clickable(onClickLabel = if (expanded) "Collapse" else "Expand") { settle(if (expanded) 2000f else -2000f) },
                 )
             }
@@ -402,7 +501,7 @@ private fun SavedPlaceCard(
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
 ) {
-    Surface(onClick = onClick, modifier = modifier.height(72.dp), shape = RoundedCornerShape(24.dp), color = container, contentColor = content) {
+    Surface(onClick = onClick, modifier = modifier.heightIn(min = 72.dp), shape = RoundedCornerShape(24.dp), color = container, contentColor = content) {
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             icon()
             // One line each, cut with an ellipsis: the card is a fixed 72 dp tall.
@@ -443,7 +542,7 @@ fun SearchScreen(nav: Navigator) {
     BackHandler(enabled = planner.isEditing) { planner.stopEditing() }
 
     val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().background(c.surface).imePadding()) {
+    Column(Modifier.fillMaxSize().background(c.surface).readableWidth().imePadding()) {
         Row(
             Modifier.statusBarsPadding().padding(start = 8.dp, end = 16.dp, top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -471,7 +570,7 @@ fun SearchScreen(nav: Navigator) {
                         )
                     },
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.height(40.dp).widthIn(max = 220.dp),
+                    modifier = Modifier.heightIn(min = 40.dp).widthIn(max = 220.dp),
                 )
             }
             listOf("Home" to (NovaIcons.Home to ProfileStore.homePlace()), "Work" to (NovaIcons.Work to ProfileStore.workPlace())).forEach { (label, pair) ->
@@ -485,7 +584,7 @@ fun SearchScreen(nav: Navigator) {
                     leadingIcon = { Icon(icon, null, Modifier.size(AssistChipDefaults.IconSize)) },
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, c.outline),
-                    modifier = Modifier.height(40.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
                 )
             }
         }
@@ -524,9 +623,7 @@ private fun RoutePreview(modifier: Modifier, onContinue: () -> Unit) {
         if (complete && TripStore.quote == null && !TripStore.quoting) TripStore.requestQuote()
     }
     val camera = rememberCameraPositionState {
-        position = (pickup?.point ?: TripStore.currentLocation)
-            ?.let { CameraPosition.fromLatLngZoom(it.toLatLng(), 15f) }
-            ?: CameraPosition.fromLatLngZoom(LatLng(0.0, 0.0), 2f)
+        (pickup?.point ?: TripStore.currentLocation)?.let { position = CameraPosition.fromLatLngZoom(it.toLatLng(), 15f) }
     }
     val route = remember(quote?.polyline) { decodeRoute(quote?.polyline.orEmpty()) }
     LaunchedEffect(route, pickup, stops, dropoff, buttonHeightPx) {

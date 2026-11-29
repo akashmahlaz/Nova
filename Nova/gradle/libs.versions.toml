@@ -31,6 +31,8 @@ credentials = "1.6.0"
 # Google Maps Platform: Maps SDK via Compose (map tiles only; search/routing go through our API)
 mapsCompose = "9.0.1"
 okhttp = "4.12.0"
+stripeAndroid = "21.19.0"
+streamWebrtc = "1.3.8"
 # Fused Location Provider: battery-aware current location (GPS + Wi-Fi + cell)
 playServicesLocation = "21.4.0"
 
@@ -70,6 +72,8 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-play-services", version.ref = "kotlinxCoroutines" }
 google-maps-compose = { group = "com.google.maps.android", name = "maps-compose", version.ref = "mapsCompose" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+stripe-android = { group = "com.stripe", name = "stripe-android", version.ref = "stripeAndroid" }
+stream-webrtc-android = { group = "io.getstream", name = "stream-webrtc-android", version.ref = "streamWebrtc" }
 google-play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
 
 kotlin-gradle-plugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-plugin", version.ref = "kotlin" }

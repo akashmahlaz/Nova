@@ -1,5 +1,7 @@
 package com.nova.rider.feature.auth
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -250,6 +252,7 @@ fun OtpScreen(nav: Navigator, route: Otp) {
         Column(
             Modifier
                 .fillMaxSize()
+                .readableWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
             NovaTopBar(onBack = { nav.back() })
@@ -305,7 +308,7 @@ fun OtpScreen(nav: Navigator, route: Otp) {
                     // SMS / Inbox Detection Pill
                     Row(
                         Modifier
-                            .height(38.dp)
+                            .heightIn(min = 38.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(c.secondaryContainer)
                             .padding(horizontal = 12.dp),
@@ -379,7 +382,7 @@ private fun OtpBox(digit: Char?, active: Boolean, modifier: Modifier) {
     val shape = RoundedCornerShape(radius)
     Box(
         modifier
-            .height(58.dp)
+            .heightIn(min = 58.dp)
             .clip(shape)
             .background(
                 when {

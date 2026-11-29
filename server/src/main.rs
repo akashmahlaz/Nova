@@ -12,9 +12,16 @@ mod geo;
 mod geo_pricing;
 mod hub;
 mod media;
+mod meta;
 mod profile;
+mod nearby;
+mod payments;
+mod calls;
+mod safety;
+mod ratings;
 mod rides;
 mod s3;
+mod push;
 
 use std::{sync::Arc, time::Duration};
 
@@ -115,6 +122,9 @@ async fn main() {
     // Resumes open requests after a restart and moves due scheduled rides into dispatch.
     dispatch::spawn_background(state.clone());
     geo::pricing::spawn_surge_job(state.clone());
+    payments::spawn_retry_job(state.clone());
+    drivers::spawn_quiet_offline_job(state.clone());
+    safety::spawn_surge_watch_job(state.clone());
 
     let app = Router::new()
         .route("/", get(|| async {
@@ -172,6 +182,7 @@ async fn main() {
                 let body = serde_json::json!([
                     target("com.nova.kiwiriders"),
                     target("com.nova.rider"),
+                    target("com.nova.driver"),
                 ]);
                 (
                     [(axum::http::header::CONTENT_TYPE, "application/json")],
@@ -180,6 +191,11 @@ async fn main() {
             }),
         )
         .merge(auth::router())
+        .merge(push::router())
+        .merge(meta::router())
+        .merge(payments::router())
+        .merge(calls::router())
+        .merge(safety::router())
         .merge(profile::router())
         .merge(geo::router())
         .merge(rides::router())
@@ -189,6 +205,8 @@ async fn main() {
         .merge(hub::router())
         .merge(chat::router())
         .merge(geo_pricing::router())
+        .merge(nearby::router())
+        .merge(ratings::router())
         .merge(media::router())
         .merge(admin::router())
         .layer(PropagateRequestIdLayer::x_request_id())

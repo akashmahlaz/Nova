@@ -1,7 +1,10 @@
 package com.nova.rider.feature.onboarding
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import android.app.Activity
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +35,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +47,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +63,10 @@ import com.nova.designsystem.components.ShapeBadge
 import com.nova.designsystem.icons.NovaIcons
 import com.nova.designsystem.theme.NovaPalette
 import com.nova.designsystem.theme.NovaTheme
+import com.nova.rider.R
+import com.nova.rider.data.auth.NovaApi
+import com.nova.rider.data.auth.OnboardingPreview
+import com.nova.rider.data.trip.TripFormat
 import com.nova.rider.navigation.Login
 import com.nova.rider.navigation.Navigator
 import com.nova.rider.navigation.Onboarding2
@@ -99,6 +112,7 @@ private fun OnboardingLayout(
         Modifier
             .fillMaxSize()
             .background(background)
+            .readableWidth()
             .navigationBarsPadding(),
     ) {
         // Top Bar sits cleanly below the status bar icons
@@ -118,7 +132,7 @@ private fun OnboardingLayout(
                 modifier = Modifier.weight(1f),
             )
             if (onSkip != null) {
-                TextButton(onClick = onSkip, modifier = Modifier.height(44.dp)) {
+                TextButton(onClick = onSkip, modifier = Modifier.heightIn(min = 44.dp)) {
                     Text(
                         "Skip",
                         color = accent,
@@ -126,7 +140,7 @@ private fun OnboardingLayout(
                     )
                 }
             } else {
-                Spacer(Modifier.height(44.dp))
+                Spacer(Modifier.heightIn(min = 44.dp))
             }
         }
 
@@ -172,7 +186,7 @@ private fun OnboardingLayout(
                     Box(
                         Modifier
                             .height(8.dp)
-                            .width(w)
+                            .width(w.coerceAtLeast(0.dp))
                             .clip(CircleShape)
                             .background(if (i == step) accent else inactiveDot),
                     )
@@ -226,7 +240,7 @@ private fun NextFab(
         ),
         colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = Color.White),
         modifier = modifier
-            .height(64.dp)
+            .heightIn(min = 64.dp)
             .widthIn(min = if (round) 64.dp else 84.dp),
         contentPadding = PaddingValues(horizontal = 24.dp),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 6.dp),
@@ -247,9 +261,29 @@ private fun FloatChip(modifier: Modifier, height: Dp = 52.dp, content: @Composab
     }
 }
 
+private var cachedOnboardingPreview: Pair<String, OnboardingPreview>? = null
+
+@Composable
+private fun rememberOnboardingPreview(): OnboardingPreview? {
+    val country = java.util.Locale.getDefault().country
+    var preview by remember(country) {
+        mutableStateOf(cachedOnboardingPreview?.takeIf { it.first == country }?.second)
+    }
+    LaunchedEffect(country) {
+        if (preview == null && country.isNotBlank()) {
+            runCatching { NovaApi.onboardingPreview(country) }.onSuccess {
+                cachedOnboardingPreview = country to it
+                preview = it
+            }
+        }
+    }
+    return preview
+}
+
 @Composable
 fun Onboarding1Screen(nav: Navigator) {
     val accent = MaterialTheme.colorScheme.primary
+    val preview = rememberOnboardingPreview()
     OnboardingLayout(
         background = MaterialTheme.colorScheme.surface,
         accent = accent,
@@ -261,9 +295,15 @@ fun Onboarding1Screen(nav: Navigator) {
         onSkip = { nav.go(Welcome) },
         illustration = {
             Box(Modifier.offset(34.dp, 36.dp).size(322.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer))
-            ShapeBadge(NovaShape.Cookie, 200.dp, accent, Modifier.offset(95.dp, 96.dp)) {
-                Icon(NovaIcons.CarSide, null, tint = Color.White, modifier = Modifier.width(104.dp).height(76.dp))
-            }
+            ShapeBadge(NovaShape.Cookie, 200.dp, accent, Modifier.offset(95.dp, 96.dp))
+            Image(
+                painter = painterResource(id = R.drawable.car_onboarding_sedan),
+                contentDescription = "Nova ride vehicle",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .offset(58.dp, 122.dp)
+                    .size(width = 274.dp, height = 148.dp),
+            )
             FloatChip(Modifier.offset(22.dp, 66.dp)) {
                 Box(Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiaryContainer), contentAlignment = Alignment.Center) {
                     Icon(NovaIcons.Clock, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
@@ -271,11 +311,17 @@ fun Onboarding1Screen(nav: Navigator) {
                 Text("Pickup in 3 min", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
             }
             Row(
-                Modifier.align(Alignment.TopEnd).offset((-18).dp, 302.dp).height(52.dp).clip(RoundedCornerShape(18.dp)).background(NovaPalette.Ink).padding(horizontal = 18.dp),
+                Modifier.align(Alignment.TopEnd).offset((-18).dp, 302.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(18.dp)).background(NovaPalette.Ink).padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.size(10.dp).clip(CircleShape).background(NovaTheme.colors.volt))
-                Text("Comfort · ${com.nova.rider.data.trip.TripFormat.money(2840, com.nova.rider.data.trip.TripFormat.localCurrencyCode())}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                val comfort = preview?.options?.find { it.productId == "comfort" } ?: preview?.options?.firstOrNull()
+                val comfortLabel = if (comfort != null && preview?.currency != null) {
+                    "${comfort.name} · ${TripFormat.money(comfort.fareCents, preview.currency)}"
+                } else {
+                    "Comfort · Upfront fare"
+                }
+                Text(comfortLabel, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
             }
             ShapeBadge(NovaShape.Burst, 56.dp, NovaTheme.colors.coralBright, Modifier.align(Alignment.TopEnd).offset((-44).dp, 50.dp))
         },
@@ -287,7 +333,7 @@ fun Onboarding1Screen(nav: Navigator) {
             ) {
                 TextButton(
                     onClick = { nav.go(Login) },
-                    modifier = Modifier.height(52.dp),
+                    modifier = Modifier.heightIn(min = 52.dp),
                 ) {
                     Text(
                         "I have an account",
@@ -316,7 +362,7 @@ fun Onboarding2Screen(nav: Navigator) {
         accent = accent,
         step = 1,
         title = "Safe from\ndoor to door.",
-        body = "A PIN for every pickup, live trip sharing and one-tap SOS that connects you to 111.",
+        body = "A PIN for every pickup, live trip sharing and one-tap SOS that connects you to emergency services.",
         bodyColor = Color(0xFF53433F),
         inactiveDot = Color(0xFFD8C2BC),
         onSkip = { nav.go(Welcome) },
@@ -327,7 +373,7 @@ fun Onboarding2Screen(nav: Navigator) {
             }
             Surface(Modifier.offset(20.dp, 60.dp), shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 6.dp) {
                 Row(Modifier.padding(start = 10.dp, end = 16.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.height(36.dp).clip(RoundedCornerShape(12.dp)).background(NovaPalette.Ink).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(12.dp)).background(NovaPalette.Ink).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                         Text("4821", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
                     }
                     Text("Trip PIN", fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -348,7 +394,7 @@ fun Onboarding2Screen(nav: Navigator) {
             ) {
                 TextButton(
                     onClick = { nav.back() },
-                    modifier = Modifier.height(52.dp),
+                    modifier = Modifier.heightIn(min = 52.dp),
                 ) {
                     Text(
                         "Back",
@@ -372,12 +418,13 @@ fun Onboarding2Screen(nav: Navigator) {
 @Composable
 fun Onboarding3Screen(nav: Navigator) {
     val green = NovaTheme.colors.onboardingGreen
+    val preview = rememberOnboardingPreview()
     OnboardingLayout(
         background = Color(0xFFF4FBF4),
         accent = green,
         step = 2,
         title = "Pay your way.\nNo surprises.",
-        body = "Google Pay, cards or Nova Credit. The price you see is the price you pay.",
+        body = "Pay with cash or a saved card. The price you see is the price you pay.",
         bodyColor = Color(0xFF404943),
         inactiveDot = Color(0xFFBFC9C1),
         onSkip = null,
@@ -386,22 +433,28 @@ fun Onboarding3Screen(nav: Navigator) {
             Column(Modifier.offset(48.dp, 110.dp).width(270.dp).rotate(-4f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 PayCard(RoundedCornerShape(28.dp, 28.dp, 8.dp, 8.dp), Color.White) {
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(green), contentAlignment = Alignment.Center) {
-                        Text("GPay", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                        Icon(NovaIcons.Wallet, null, tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    Text("Google Pay", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                    Text("Cash", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                     Icon(NovaIcons.Check, null, tint = green, modifier = Modifier.size(22.dp))
                 }
                 PayCard(RoundedCornerShape(8.dp), Color.White) {
                     Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiaryContainer), contentAlignment = Alignment.Center) {
-                        Text(com.nova.rider.data.trip.TripFormat.localCurrencySymbol(), color = MaterialTheme.colorScheme.tertiary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                        Icon(NovaIcons.Card, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
                     }
-                    Text("Visa ···· 4417", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                    Text("Saved card", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                 }
                 PayCard(RoundedCornerShape(8.dp, 8.dp, 28.dp, 28.dp), NovaPalette.Ink) {
                     ShapeBadge(NovaShape.Burst, 40.dp, NovaTheme.colors.volt)
-                    Text("Nova Credit", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                    Text("Upfront price", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                    val sample = preview?.options?.find { it.productId == "xl" } ?: preview?.options?.lastOrNull()
+                    val upfrontLabel = if (sample != null && preview?.currency != null) {
+                        TripFormat.money(sample.fareCents, preview.currency)
+                    } else {
+                        "Locked"
+                    }
                     Text(
-                        com.nova.rider.data.trip.TripFormat.money(4200, com.nova.rider.data.trip.TripFormat.localCurrencyCode()),
+                        upfrontLabel,
                         color = NovaTheme.colors.volt,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -427,7 +480,7 @@ fun Onboarding3Screen(nav: Navigator) {
 
 @Composable
 private fun PayCard(shape: RoundedCornerShape, color: Color, content: @Composable () -> Unit) {
-    Surface(Modifier.fillMaxWidth().height(64.dp), shape = shape, color = color, shadowElevation = if (color == Color.White) 3.dp else 0.dp) {
+    Surface(Modifier.fillMaxWidth().heightIn(min = 64.dp), shape = shape, color = color, shadowElevation = if (color == Color.White) 3.dp else 0.dp) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { content() }
     }
 }

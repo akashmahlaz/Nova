@@ -208,43 +208,67 @@ async fn run(st: &AppState, ride: Uuid, notify: &Notify) -> Result<(), ApiError>
 /// Nearest eligible online driver within `km`, with their distance in metres.
 async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashSet<Uuid>) -> Result<Option<(Uuid, i32)>, ApiError> {
     let mut redis = st.redis.clone();
-    let nearby: Vec<(String, f64)> = redis::cmd("GEOSEARCH")
-        .arg(ONLINE_KEY)
-        .arg("FROMLONLAT").arg(job.pickup_lng).arg(job.pickup_lat)
-        .arg("BYRADIUS").arg(km).arg("km")
-        .arg("ASC").arg("COUNT").arg(MAX_CANDIDATES)
-        .arg("WITHDIST")
-        .query_async(&mut redis)
-        .await?;
-    let nearby: Vec<(Uuid, f64)> = nearby
-        .into_iter()
-        .filter_map(|(id, d)| Uuid::parse_str(&id).ok().map(|id| (id, d)))
-        .filter(|(id, _)| !skip.contains(id))
+    // H3 grid_disk around the pickup, then one SUNION: the candidate set costs a fixed number of
+    // cell lookups instead of a geohash range scan over every online driver in the city.
+    let keys = drivers::nearby_cell_keys(job.pickup_lat, job.pickup_lng, km)
+        .ok_or(ApiError::BadRequest("invalid_location"))?;
+    let mut members: Vec<String> = redis::cmd("SUNION").arg(&keys).query_async(&mut redis).await?;
+    // Safety net: a cold index (fresh deploy, flushed Redis) must never strand a ride, so fall back
+    // to the geohash index when no cell holds anyone.
+    if members.is_empty() {
+        members = redis::cmd("GEOSEARCH")
+            .arg(ONLINE_KEY)
+            .arg("FROMLONLAT").arg(job.pickup_lng).arg(job.pickup_lat)
+            .arg("BYRADIUS").arg(km).arg("km")
+            .arg("ASC").arg("COUNT").arg(MAX_CANDIDATES * 4)
+            .query_async(&mut redis)
+            .await?;
+    }
+    let candidates: Vec<Uuid> = members
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .filter(|id| !skip.contains(id))
         .collect();
-    if nearby.is_empty() {
+    if candidates.is_empty() {
         return Ok(None);
     }
 
-    // Drop drivers whose app stopped reporting (crash, no signal) from the search set.
+    // Drop drivers whose app stopped reporting (crash, no signal) from the search set, and keep
+    // only those really inside `km` — cells are blocks, so the ring edge overshoots.
     let mut check = redis::pipe();
-    for (id, _) in &nearby {
+    for id in &candidates {
         check.cmd("EXISTS").arg(drivers::seen_key(*id));
+        check.cmd("GET").arg(drivers::loc_key(*id));
     }
-    let alive: Vec<bool> = check.query_async(&mut redis).await?;
-    let mut ids = Vec::new();
+    let replies: Vec<redis::Value> = check.query_async(&mut redis).await?;
+    let mut nearby: Vec<(Uuid, f64)> = Vec::new();
     let mut stale = Vec::new();
-    for ((id, _), ok) in nearby.iter().zip(alive) {
-        if ok { ids.push(*id) } else { stale.push(id.to_string()) }
+    for (i, id) in candidates.iter().enumerate() {
+        let alive: bool = redis::from_redis_value(replies[i * 2].clone()).unwrap_or(false);
+        if !alive {
+            stale.push(id.to_string());
+            continue;
+        }
+        let raw: Option<String> = redis::from_redis_value(replies[i * 2 + 1].clone()).unwrap_or(None);
+        let Some((lat, lng)) = raw.as_deref().and_then(drivers::lat_lng_of) else { continue };
+        let metres = drivers::haversine_m((job.pickup_lat, job.pickup_lng), (lat, lng));
+        if metres <= km * 1000.0 {
+            nearby.push((*id, metres));
+        }
     }
     if !stale.is_empty() {
         let _: () = redis::cmd("ZREM").arg(ONLINE_KEY).arg(&stale).query_async(&mut redis).await?;
     }
-    if ids.is_empty() {
+    if nearby.is_empty() {
         return Ok(None);
     }
+    // Nearest first, and only the closest few are worth a database eligibility check.
+    nearby.sort_by(|a, b| a.1.total_cmp(&b.1));
+    nearby.truncate(MAX_CANDIDATES);
+    let ids: Vec<Uuid> = nearby.iter().map(|(id, _)| *id).collect();
 
     // Eligibility, keeping the distance order from Redis.
-    let chosen: Option<Uuid> = sqlx::query_scalar(&format!(
+    let chosen: Option<Uuid> = sqlx::query_scalar(
         "SELECT d.user_id
          FROM unnest($1::uuid[]) WITH ORDINALITY AS c(id, ord)
          JOIN drivers d ON d.user_id = c.id AND d.status = 'approved'
@@ -261,7 +285,7 @@ async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashS
                   AND ST_Distance(ST_SetSRID(ST_MakePoint(t.dropoff_lng, t.dropoff_lat), 4326)::geography, d.destination)
                       < ST_Distance(t.pickup, d.destination)))
          ORDER BY c.ord LIMIT 1"
-    ))
+    )
     .bind(&ids)
     .bind(&job.product_id)
     .bind(job.wheelchair)
@@ -269,7 +293,7 @@ async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashS
     .bind(job.rider_id)
     .fetch_optional(&st.pool)
     .await?;
-    Ok(chosen.and_then(|id| nearby.iter().find(|(n, _)| *n == id).map(|(_, km)| (id, (km * 1000.0).round() as i32))))
+    Ok(chosen.and_then(|id| nearby.iter().find(|(n, _)| *n == id).map(|(_, metres)| (id, metres.round() as i32))))
 }
 
 fn lock_key(driver: Uuid) -> String {
@@ -295,12 +319,36 @@ async fn unlock_driver(st: &AppState, driver: Uuid) {
     }
 }
 
+/// Road time from the driver's last position to the pickup, for the request card. Best effort:
+/// a slow or failed lookup must not hold up the offer, so it's capped at 3 s and `None` on error.
+async fn pickup_eta(st: &AppState, ride: Uuid, driver: Uuid) -> Option<i32> {
+    let key = st.cfg.google_maps_api_key.as_deref()?;
+    let (lat, lng, _) = drivers::last_fix(st, driver).await?;
+    let (plat, plng): (f64, f64) = sqlx::query_as("SELECT pickup_lat, pickup_lng FROM rides WHERE id = $1")
+        .bind(ride)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()??;
+    let route = crate::geo::google::compute_route(
+        &st.http,
+        key,
+        crate::geo::google::LatLng { lat, lng },
+        &[],
+        crate::geo::google::LatLng { lat: plat, lng: plng },
+    );
+    match tokio::time::timeout(std::time::Duration::from_secs(3), route).await {
+        Ok(Ok(r)) => i32::try_from(r.duration_seconds).ok(),
+        _ => None,
+    }
+}
+
 /// Offers the ride to one driver and waits for their answer or the deadline.
 async fn offer(st: &AppState, ride: Uuid, driver: Uuid, distance_m: i32, notify: &Notify) -> Result<(), ApiError> {
     let id = Uuid::now_v7();
+    let eta = pickup_eta(st, ride, driver).await;
     let created = sqlx::query(
-        "INSERT INTO ride_offers (id, ride_id, driver_id, distance_meters, expires_at)
-         VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
+        "INSERT INTO ride_offers (id, ride_id, driver_id, distance_meters, pickup_eta_seconds, expires_at)
+         VALUES ($1, $2, $3, $4, $6, now() + make_interval(secs => $5))
          ON CONFLICT (ride_id, driver_id) DO NOTHING",
     )
     .bind(id)
@@ -308,6 +356,7 @@ async fn offer(st: &AppState, ride: Uuid, driver: Uuid, distance_m: i32, notify:
     .bind(driver)
     .bind(distance_m)
     .bind(OFFER_TTL_SECS as f64)
+    .bind(eta)
     .execute(&st.pool)
     .await?;
     if created.rows_affected() == 0 {
@@ -360,6 +409,7 @@ async fn no_drivers(st: &AppState, ride: Uuid, job: &Job) -> Result<(), ApiError
     .await?;
     if ended.rows_affected() == 1 {
         tracing::info!(%ride, "no driver found");
+        crate::payments::spawn_settle(st, ride);
         tell_riders(st, ride, "no_drivers", Some(("no_drivers", format!("No {} driver found", job.product_name),
             format!("Your ride to {} wasn't matched. You haven't been charged.", job.dropoff_name)))).await;
     }

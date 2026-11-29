@@ -2,6 +2,7 @@ package com.nova.driver.feature.account
 
 import com.nova.driver.data.DriverStore
 import com.nova.driver.data.NavPrefs
+import com.nova.driver.data.Phones
 import com.nova.driver.data.formatKm
 import com.nova.driver.data.formatMoney
 import com.nova.driver.data.api.AppNotification
@@ -186,7 +187,7 @@ fun EarningsScreen(nav: Navigator) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(c.surfaceContainer).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column {
                 Text(cur.range, fontSize = 14.sp, color = c.onSurfaceVariant)
-                Text(if (data == null && error == null) "…" else money(data).takeIf { data?.currency != null } ?: "No trips yet", fontSize = 52.sp, lineHeight = 56.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp, maxLines = 1)
+                Text(if (data == null && error == null) "…" else money(data).takeIf { data?.currency != null } ?: "No trips yet", autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 26.sp, maxFontSize = 52.sp), fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp, maxLines = 1)
                 error?.let { Text(it, fontSize = 13.sp, color = c.error) }
             }
             Row(
@@ -209,6 +210,7 @@ fun EarningsScreen(nav: Navigator) {
             StatTile(hours(data?.onlineSeconds ?: 0), "Online", RoundedCornerShape(8.dp), c.surfaceContainerHigh, c.onSurface, null)
             StatTile(avg, "Per trip", RoundedCornerShape(8.dp, 24.dp, 24.dp, 8.dp), c.primaryContainer, c.onPrimaryContainer, null)
         }
+        PayoutCard()
         Text("Your pay from completed trips, after Nova's service fee. Trips repriced on the actual route count at their final amount.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
@@ -281,7 +283,7 @@ fun TripsScreen(nav: Navigator) {
                         Text(local(t.endedAt)?.format(DateTimeFormatter.ofPattern(if (day == 2) "EEE\nH:mm" else "H:mm")) ?: "", Modifier.width(48.dp), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = c.onSurfaceVariant)
                         Column(Modifier.weight(1f)) {
                             Text("${t.pickupName} → ${t.dropoffName}", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-                            Text(listOfNotNull(t.productName, formatKm(t.distanceMeters), t.riderName, if (!done) (if (t.cancelReason == "rider_no_show") "No-show" else "Cancelled") else null).joinToString(" · "), fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1)
+                            Text(listOfNotNull(t.productName, t.paymentMethod?.let { if (it == "cash") "Cash" else "Card" }, formatKm(t.distanceMeters), t.riderName, if (!done) (if (t.cancelReason == "rider_no_show") "No-show" else "Cancelled") else null).joinToString(" · "), fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1)
                             if (done && t.fareBasis == "actual") Text("Adjusted to actual trip", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.primary)
                         }
                         // The driver's own pay (cancel/no-show fees too, when the server paid one).
@@ -338,15 +340,12 @@ fun PayoutsScreen(nav: Navigator) {
             Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column {
                     Text("Earned this week", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = ink)
-                    Text(money(week).takeIf { week?.currency != null } ?: "No trips yet", fontSize = 48.sp, lineHeight = 52.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp, color = ink, maxLines = 1)
+                    Text(money(week).takeIf { week?.currency != null } ?: "No trips yet", autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 24.sp, maxFontSize = 48.sp), fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp, color = ink, maxLines = 1)
                     Text("${week?.trips ?: 0} trips · ${hours(week?.onlineSeconds ?: 0)} online", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ink)
-                }
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(ink.copy(alpha = 0.08f)).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(NovaIcons.Info, null, tint = ink)
-                    Text("Automatic bank payouts are being set up. Every trip is recorded and will be paid out.", fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = ink)
                 }
             }
         }
+        PayoutCard()
         Surface(onClick = { nav.go(Bank) }, shape = RoundedCornerShape(20.dp), color = c.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 IconTile(NovaIcons.Bank, c.surfaceContainerHigh, c.onSurface)
@@ -357,8 +356,65 @@ fun PayoutsScreen(nav: Navigator) {
                 Icon(NovaIcons.Chev, null)
             }
         }
-        Text("Recent payouts", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
-        Text("No payouts yet.", fontSize = 15.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
+        Text("Card trips and tips are sent to your Stripe account automatically. Cash fares stay with you.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
+    }
+}
+
+/**
+ * Stripe Connect payouts: not started → "Set up payouts"; started → "Finish payout setup";
+ * enabled → "Payouts on" with what has been sent. Stripe's hosted page collects identity and
+ * bank details; the status is re-read when the driver comes back to the app.
+ */
+@Composable
+fun PayoutCard(modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<com.nova.driver.data.api.PayoutStatus?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        val job = scope.launch {
+            runCatching { DriverApi.payoutStatus() }.onSuccess { status = it; error = null }.onFailure { error = errorMessage(it) }
+        }
+        onPauseOrDispose { job.cancel() }
+    }
+    val s = status
+    val enabled = s?.payoutsEnabled == true
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (enabled) c.primaryContainer else c.surfaceContainer).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            IconTile(if (enabled) NovaIcons.Check else NovaIcons.Wallet, if (enabled) NovaTheme.colors.cta else c.surfaceContainerHigh, if (enabled) NovaTheme.colors.onCta else c.onSurface)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when { s == null && error == null -> "Checking payouts…"; enabled -> "Payouts on"; s?.started == true -> "Payout setup isn't finished"; else -> "Get paid for card trips" },
+                    fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = if (enabled) c.onPrimaryContainer else c.onSurface,
+                )
+                Text(
+                    when {
+                        enabled -> s!!.totals.takeIf { it.isNotEmpty() }?.joinToString(" · ") { (cur, cents) -> "${formatMoney(cents, cur)} sent" } ?: "Nothing sent yet"
+                        s?.started == true -> "Stripe still needs a few details before it can pay you."
+                        else -> "Verify your identity and add a bank account with Stripe."
+                    },
+                    fontSize = 13.sp, color = if (enabled) c.onPrimaryContainer else c.onSurfaceVariant,
+                )
+            }
+        }
+        error?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.error) }
+        if (s != null && !enabled) NovaButton(
+            if (busy) "Opening Stripe…" else if (s.started) "Finish payout setup" else "Set up payouts", height = 56.dp, enabled = !busy,
+            onClick = {
+                scope.launch {
+                    busy = true; error = null
+                    runCatching { DriverApi.payoutOnboardUrl() }
+                        .onSuccess { url -> runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }
+                        .onFailure { error = errorMessage(it) }
+                    busy = false
+                }
+            },
+        )
     }
 }
 
@@ -450,7 +506,7 @@ fun ProfileScreen(nav: Navigator) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(Triple("Settings", NovaIcons.Sliders, Settings), Triple("Help", NovaIcons.Help, Help)).forEach { (t, icon, route) ->
-                Surface(onClick = { nav.go(route) }, shape = RoundedCornerShape(18.dp), color = c.surfaceContainerHigh, modifier = Modifier.weight(1f).height(56.dp)) {
+                Surface(onClick = { nav.go(route) }, shape = RoundedCornerShape(18.dp), color = c.surfaceContainerHigh, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
                     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(t, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
                     }
@@ -505,19 +561,43 @@ fun SettingsScreen(nav: Navigator) {
     var theme by rememberSaveable { mutableIntStateOf(0) }
     var chime by rememberSaveable { mutableStateOf(NavPrefs.chime(context)) }
     var loggingOut by remember { mutableStateOf(false) }
+    var passkeyNote by remember { mutableStateOf<String?>(null) }
+    var passkeyBusy by remember { mutableStateOf(false) }
     SubPage("Settings", onBack = { nav.back() }) {
         Group("Navigation app")
         ConnectedChoice(listOf("Google Maps", "Waze"), navApp, { navApp = it; NavPrefs.setApp(context, navApps[it]) })
         Group("Theme")
         ConnectedChoice(listOf("Auto", "Light", "Dark"), theme, { theme = it })
         Text("Auto switches to dark after sunset for night shifts.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp).offset(y = (-4).dp))
+        Group("Voice guidance language")
+        // Only languages this phone can speak (TextToSpeech voice data installed).
+        var voiceLangs by remember { mutableStateOf<Set<String>?>(null) }
+        LaunchedEffect(Unit) { com.nova.driver.data.Speech.availableLanguages(context) { voiceLangs = it } }
+        val langOptions = listOf("" to "Phone language") + listOf("en" to "English", "hi" to "हिन्दी", "pa" to "ਪੰਜਾਬੀ", "ta" to "Tamil", "as" to "Assamese").filter { voiceLangs?.contains(it.first) == true }
+        var voiceLang by remember { mutableStateOf(NavPrefs.voiceLanguage(context)) }
+        val langIndex = langOptions.indexOfFirst { it.first == voiceLang }.coerceAtLeast(0)
+        ConnectedChoice(langOptions.map { it.second }, langIndex, { i ->
+            voiceLang = langOptions[i].first
+            NavPrefs.setVoiceLanguage(context, voiceLang)
+            com.nova.driver.data.Speech.applyLanguage(context)
+        })
+        if ((voiceLangs?.size ?: 3) < 3) Text("Other languages show here once their voice is installed in your phone's text-to-speech settings.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp).offset(y = (-4).dp))
         Group("Sound")
         SegmentedColumn {
             SwitchRow(0, 1, NovaIcons.Bell, "Request chime", "Plays when a new request arrives", chime) { chime = it; NavPrefs.setChime(context, it) }
         }
         SegmentedColumn {
-            NovaListItem(0, 2, "Ride types", supporting = "Which requests you get", leading = { Icon(NovaIcons.Sliders, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { nav.go(Prefs) })
-            NovaListItem(1, 2, "Language", supporting = "Uses your phone's language", leading = { Icon(NovaIcons.Globe, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = {
+            NovaListItem(0, 3, "Ride types", supporting = "Which requests you get", leading = { Icon(NovaIcons.Sliders, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { nav.go(Prefs) })
+            NovaListItem(1, 3, "Add a passkey", supporting = passkeyNote ?: "Log in with your fingerprint or face, no code", leading = { Icon(NovaIcons.Finger, null) }, trailing = { if (passkeyBusy) LoadingIndicator(Modifier.size(24.dp)) else Icon(NovaIcons.Chev, null) }, onClick = {
+                if (!passkeyBusy) scope.launch {
+                    passkeyBusy = true
+                    runCatching { com.nova.driver.data.auth.Passkeys.create(context) }
+                        .onSuccess { saved -> if (saved) passkeyNote = "Passkey saved. Use it next time you log in." }
+                        .onFailure { passkeyNote = errorMessage(it) }
+                    passkeyBusy = false
+                }
+            })
+            NovaListItem(2, 3, "Language", supporting = "Uses your phone's language", leading = { Icon(NovaIcons.Globe, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = {
                 val intent = if (android.os.Build.VERSION.SDK_INT >= 33)
                     android.content.Intent(android.provider.Settings.ACTION_APP_LOCALE_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
                 else android.content.Intent(android.provider.Settings.ACTION_LOCALE_SETTINGS)
@@ -564,17 +644,18 @@ fun HelpScreen(nav: Navigator) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 IconTile(NovaIcons.Shield, c.error, Color.White, size = 48.dp, radius = 16.dp, iconSize = 22.dp)
                 Column(Modifier.weight(1f)) {
-                    Text("In danger? Call 111", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Opens your dialer with 111", fontSize = 14.sp)
+                    val sos = Phones.emergencyNumber(context)
+                    Text("In danger? Call $sos", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Opens your dialer with $sos", fontSize = 14.sp)
                 }
                 Icon(NovaIcons.Chev, null)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(onClick = { dial(context, "0800668200") }, shape = RoundedCornerShape(28.dp), color = NovaTheme.colors.cta, contentColor = NovaTheme.colors.onCta, modifier = Modifier.weight(1f).height(96.dp)) {
+            Surface(onClick = { com.nova.driver.data.AppConfigStore.supportPhone?.let { phone -> dial(context, phone) } }, shape = RoundedCornerShape(28.dp), color = NovaTheme.colors.cta, contentColor = NovaTheme.colors.onCta, modifier = Modifier.weight(1f).heightIn(min = 96.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) { Icon(NovaIcons.Phone, null); Text("Call support · 24/7", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
             }
-            Surface(onClick = { nav.go(Inbox) }, shape = RoundedCornerShape(28.dp), color = c.surfaceContainerHigh, modifier = Modifier.weight(1f).height(96.dp)) {
+            Surface(onClick = { nav.go(Inbox) }, shape = RoundedCornerShape(28.dp), color = c.surfaceContainerHigh, modifier = Modifier.weight(1f).heightIn(min = 96.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) { Icon(NovaIcons.Msg, null); Text("Your inbox", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
             }
         }

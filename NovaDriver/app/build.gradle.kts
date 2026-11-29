@@ -52,12 +52,23 @@ android {
         buildConfigField("boolean", "MAPS_ENABLED", mapsApiKey.isNotBlank().toString())
     }
 
+    signingConfigs {
+        create("release") {
+            // One shared upload key (same developer account) for the driver's Play App Signing.
+            storeFile = file("release-key.jks")
+            storePassword = riderProps.getProperty("keystore.password")
+            keyAlias = riderProps.getProperty("key.alias")
+            keyPassword = riderProps.getProperty("key.password")
+        }
+    }
+
     buildTypes {
         debug {
             buildConfigField("String", "API_BASE_URL", "\"$devApiBaseUrl\"")
         }
         release {
             buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+            signingConfig = signingConfigs.getByName("release")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -99,6 +110,9 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.google.play.services.location)
     implementation(libs.google.maps.compose)
+    implementation(libs.androidx.credentials)
+    implementation(libs.stream.webrtc.android)
+    implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.libphonenumber)
     implementation(libs.camerax.camera2)
     implementation(libs.camerax.lifecycle)

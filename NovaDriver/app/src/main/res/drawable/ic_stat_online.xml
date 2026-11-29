@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon while the driver is online: a steering wheel, white on transparent. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2A10,10 0,1 0,22 12A10,10 0,0 0,12 2ZM12,4a8,8 0,0 1,7.75 6H15.4a3.5,3.5 0,0 0,-6.8 0H4.25A8,8 0,0 1,12 4ZM4.06,12h4.6l2.34,2.4V19.94A8,8 0,0 1,4.06 12ZM13,19.94V14.4L15.34,12h4.6A8,8 0,0 1,13 19.94ZM12,13a1,1 0,1 1,1 -1A1,1 0,0 1,12 13Z" />
+</vector>

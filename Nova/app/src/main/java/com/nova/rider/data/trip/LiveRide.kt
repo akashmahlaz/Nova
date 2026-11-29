@@ -33,6 +33,8 @@ data class DriverFix(
     val point: GeoPoint,
     /** Degrees clockwise from north, when the phone knows its course. */
     val heading: Float?,
+    /** Metres per second, when the phone knows it; lets the map coast between late fixes. */
+    val speedMps: Double? = null,
     /** To the pickup before the trip starts, to the drop-off during it. */
     val etaSeconds: Long?,
     /** Road metres left on that same leg, when the server routed it. */
@@ -62,6 +64,12 @@ object LiveRide {
             .build()
     }
 
+    /** The open socket, for the few messages the app sends (call signalling). */
+    @Volatile private var open: WebSocket? = null
+
+    /** Sends one JSON message on the live socket. False when it isn't connected. */
+    fun send(message: kotlinx.serialization.json.JsonObject): Boolean = open?.send(message.toString()) ?: false
+
     /** The current fix if it belongs to [rideId]. */
     fun fixFor(rideId: String?): DriverFix? = fix?.takeIf { rideId != null && it.rideId == rideId }
 
@@ -78,7 +86,7 @@ object LiveRide {
             val wsUrl = NovaApi.baseUrl.replaceFirst("http", "ws").trimEnd('/') + "/v1/ws"
             val request = Request.Builder().url(wsUrl).header("Authorization", "Bearer $token").build()
             val socket = client.newWebSocket(request, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) { connected = true }
+                override fun onOpen(webSocket: WebSocket, response: Response) { open = webSocket; connected = true }
                 override fun onMessage(webSocket: WebSocket, text: String) { inbox.trySend(text) }
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { closed.complete(null) }
@@ -90,6 +98,7 @@ object LiveRide {
                 if (failedWith == 401) withContext(Dispatchers.IO) { NovaApi.refreshAccessToken() }
                 if (connected) backoff = 1_000L
             } finally {
+                open = null
                 connected = false
                 socket.cancel()
                 inbox.close()
@@ -106,6 +115,8 @@ object LiveRide {
         val current = TripStore.ride
         when (str("type")) {
             "hello" -> TripStore.refreshRide()
+            "call" -> com.nova.rider.data.calls.RideCall.onSignal(event)
+            "error" -> com.nova.rider.data.calls.RideCall.onServerError(str("code"))
             "ride_update" -> if (str("ride_id") == current?.id) TripStore.refreshRide()
             "chat_message" -> {
                 val rideId = str("ride_id") ?: return
@@ -127,6 +138,7 @@ object LiveRide {
                     status = status,
                     point = GeoPoint(lat, lng),
                     heading = event["heading"]?.jsonPrimitive?.doubleOrNull?.toFloat(),
+                    speedMps = event["speed"]?.jsonPrimitive?.doubleOrNull,
                     etaSeconds = event["eta_seconds"]?.jsonPrimitive?.longOrNull,
                     remainingMeters = event["remaining_meters"]?.jsonPrimitive?.longOrNull,
                     receivedAt = System.currentTimeMillis(),

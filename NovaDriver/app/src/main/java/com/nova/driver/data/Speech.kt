@@ -23,14 +23,55 @@ object Speech {
         speak(engine, text, flush)
     }
 
+    /** The language the voice speaks: the driver's choice in Settings, else the phone's language. */
+    fun locale(context: Context): Locale = when (NavPrefs.voiceLanguage(context)) {
+        "en" -> Locale.ENGLISH
+        "hi" -> Locale.forLanguageTag("hi-IN")
+        "pa" -> Locale.forLanguageTag("pa-IN")
+        "ta" -> Locale.forLanguageTag("ta-IN")
+        "as" -> Locale.forLanguageTag("as-IN")
+        else -> Locale.getDefault()
+    }
+
+    private val waiting = mutableListOf<(TextToSpeech?) -> Unit>()
+
+    /**
+     * Which of English, Hindi, Punjabi, Tamil and Assamese this phone's TextToSpeech can speak (voice data installed),
+     * for the Settings choice. Starts the engine if needed; [onResult] runs on the main thread.
+     */
+    fun availableLanguages(context: Context, onResult: (Set<String>) -> Unit) {
+        val check: (TextToSpeech?) -> Unit = { engine ->
+            val found = if (engine == null) emptySet() else
+                mapOf(
+                    "en" to Locale.ENGLISH, "hi" to Locale.forLanguageTag("hi-IN"), "pa" to Locale.forLanguageTag("pa-IN"),
+                    "ta" to Locale.forLanguageTag("ta-IN"), "as" to Locale.forLanguageTag("as-IN"),
+                )
+                    .filterValues { runCatching { engine.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false) }.keys
+            android.os.Handler(android.os.Looper.getMainLooper()).post { onResult(found) }
+        }
+        val engine = tts
+        if (engine != null && ready) check(engine) else { waiting += check; if (engine == null) start(context) }
+    }
+
+    /** Applies a changed language at once (Settings). */
+    fun applyLanguage(context: Context) { tts?.takeIf { ready }?.let { setLanguage(it, context) } }
+
+    private fun setLanguage(engine: TextToSpeech, context: Context) {
+        val wanted = locale(context)
+        engine.language = if (engine.isLanguageAvailable(wanted) >= TextToSpeech.LANG_AVAILABLE) wanted else Locale.getDefault()
+    }
+
     fun stop() { tts?.stop() }
 
     private fun start(context: Context): TextToSpeech {
         lateinit var engine: TextToSpeech
         engine = TextToSpeech(context.applicationContext) { status ->
-            if (status != TextToSpeech.SUCCESS) { tts = null; pending.clear(); return@TextToSpeech }
-            val lang = engine.isLanguageAvailable(Locale.getDefault())
-            engine.language = if (lang >= TextToSpeech.LANG_AVAILABLE) Locale.getDefault() else Locale.ENGLISH
+            if (status != TextToSpeech.SUCCESS) {
+                tts = null; pending.clear()
+                waiting.toList().also { waiting.clear() }.forEach { it(null) }
+                return@TextToSpeech
+            }
+            setLanguage(engine, context)
             engine.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
@@ -38,6 +79,7 @@ object Speech {
                     .build(),
             )
             ready = true
+            waiting.toList().also { waiting.clear() }.forEach { it(engine) }
             pending.toList().also { pending.clear() }.forEach { (t, f) -> speak(engine, t, f) }
         }
         tts = engine

@@ -35,8 +35,13 @@ use crate::{
 };
 
 pub(crate) const ONLINE_KEY: &str = "nova:drivers:online";
-/// Heartbeat lifetime. The app reports every ~5 s, so this survives a few missed reports.
+/// Heartbeat lifetime: how long a driver stays in the dispatch search set after their last GPS
+/// report. The app reports every ~5 s, so this survives a few missed reports.
 const SEEN_TTL_SECS: u64 = 45;
+/// Being online is the driver's choice (an open row in `driver_shifts`), not the heartbeat: a
+/// phone that loses signal or sleeps for a while stays online and is back in dispatch with its
+/// next report. Only this long without any report ends the shift (never during a trip).
+pub(crate) const QUIET_OFFLINE_MINS: i32 = 10;
 /// How long a last-known position is shown to a rider after the driver's app goes quiet.
 const LOC_TTL_SECS: u64 = 120;
 const ACTIVE: &str = "('accepted', 'arriving', 'in_progress')";
@@ -48,8 +53,54 @@ const SPEED_CHECK_MIN_METERS: f64 = 500.0;
 pub(crate) fn seen_key(driver: Uuid) -> String {
     format!("nova:driver:{driver}:seen")
 }
-fn loc_key(driver: Uuid) -> String {
+pub(crate) fn loc_key(driver: Uuid) -> String {
     format!("nova:driver:{driver}:loc")
+}
+
+// ---------- live driver index (H3) ----------
+//
+// Redis GEO can answer "who is near", but every query is a geohash range scan over all online
+// drivers. Dispatch and the rider's nearby-cars map ask that question constantly, so online
+// drivers are also indexed into H3 cells: a search is a `grid_disk` around the point plus one
+// `SUNION` over a few hundred cell sets — O(cells) with a fixed, small cell count, independent of
+// how many drivers are online in the city.
+
+/// Res 8 cells are ~0.8 km across (edge ~531 m): the 5 km rider search is 11 rings, and a
+/// dispatch ring (0.8–10 km) needs 2–19. Res 9 would need 29+ rings for the same area.
+pub(crate) const INDEX_RES: h3o::Resolution = h3o::Resolution::Eight;
+/// Average edge length of a res-8 cell in metres, for turning a radius into ring counts.
+pub(crate) const CELL_EDGE_M: f64 = 531.0;
+/// Cell sets expire: a driver who moves on leaves their old cells behind for at most this long,
+/// and every query still checks the driver's real position, so stale entries cost nothing but a
+/// candidate slot.
+const CELL_TTL_SECS: u64 = 900;
+
+/// The H3 cell holding a position at the index resolution.
+pub(crate) fn cell_of(lat: f64, lng: f64) -> Option<h3o::CellIndex> {
+    h3o::LatLng::new(lat, lng).ok().map(|p| p.to_cell(INDEX_RES))
+}
+
+/// Redis set key for a cell: the drivers last seen inside it.
+pub(crate) fn cell_key(cell: impl std::fmt::Display) -> String {
+    format!("nova:h3:{cell}")
+}
+
+/// The cell a driver is currently indexed in, so moving on can remove them from the old one.
+pub(crate) fn driver_cell_key(driver: Uuid) -> String {
+    format!("nova:driver:{driver}:h3")
+}
+
+/// Rings needed to cover `km` from a cell centre (at least 1, so a tiny radius still checks the
+/// driver's own cell).
+pub(crate) fn rings_for(km: f64) -> u32 {
+    ((km * 1000.0 / CELL_EDGE_M).ceil() as u32).max(1)
+}
+
+/// Cell set keys covering `km` around a point, for a `SUNION` nearby query.
+pub(crate) fn nearby_cell_keys(lat: f64, lng: f64, km: f64) -> Option<Vec<String>> {
+    let centre = cell_of(lat, lng)?;
+    let cells: Vec<h3o::CellIndex> = centre.grid_disk(rings_for(km));
+    Some(cells.into_iter().map(cell_key).collect())
 }
 
 pub fn router() -> Router<AppState> {
@@ -202,6 +253,8 @@ pub struct Offer {
     earnings_cents: i64,
     /// Straight-line distance from the driver to the pickup when offered.
     pickup_distance_meters: i32,
+    /// Road time to the pickup (Google, with traffic) when offered; null if the lookup failed.
+    pickup_eta_seconds: Option<i32>,
     distance_meters: i64,
     duration_seconds: i64,
     polyline: String,
@@ -222,6 +275,7 @@ struct OfferRow {
     fare_cents: i64,
     earnings_cents: Option<i64>,
     pickup_distance_meters: i32,
+    pickup_eta_seconds: Option<i32>,
     distance_meters: i64,
     duration_seconds: i64,
     polyline: String,
@@ -249,6 +303,7 @@ impl From<OfferRow> for Offer {
             fare_cents: r.fare_cents,
             earnings_cents: r.earnings_cents.unwrap_or(r.fare_cents),
             pickup_distance_meters: r.pickup_distance_meters,
+            pickup_eta_seconds: r.pickup_eta_seconds,
             distance_meters: r.distance_meters,
             duration_seconds: r.duration_seconds,
             polyline: r.polyline,
@@ -390,8 +445,80 @@ async fn products(st: &AppState, user: Uuid) -> Result<Vec<DriverProduct>, ApiEr
 
 async fn is_online(st: &AppState, user: Uuid) -> Result<bool, ApiError> {
     let mut redis = st.redis.clone();
-    let alive: bool = redis::cmd("EXISTS").arg(seen_key(user)).query_async(&mut redis).await?;
-    Ok(alive)
+    // Reporting right now: online for sure (the common case, no database read).
+    if redis::cmd("EXISTS").arg(seen_key(user)).query_async::<bool>(&mut redis).await? {
+        return Ok(true);
+    }
+    // Quiet for a moment (no signal, phone asleep): still online while the shift is open and the
+    // last report is recent, or a trip is under way.
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id = $1 AND s.ended_at IS NULL
+           AND (s.last_seen_at > now() - make_interval(mins => $2)
+                OR EXISTS (SELECT 1 FROM rides r WHERE r.driver_id = $1 AND r.status IN {ACTIVE})))"
+    ))
+    .bind(user)
+    .bind(QUIET_OFFLINE_MINS)
+    .fetch_one(&st.pool)
+    .await?)
+}
+
+/// Ends shifts whose app has been silent for `QUIET_OFFLINE_MINS` (phone off, app killed) and
+/// tells the driver, so nobody believes they're online while getting no trips. Runs every minute.
+pub(crate) fn spawn_quiet_offline_job(st: AppState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            let ended: Result<Vec<Uuid>, _> = sqlx::query_scalar(&format!(
+                "UPDATE driver_shifts s SET ended_at = s.last_seen_at
+                 WHERE s.ended_at IS NULL AND s.last_seen_at < now() - make_interval(mins => $1)
+                   AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id = s.driver_id AND r.status IN {ACTIVE})
+                 RETURNING s.driver_id"
+            ))
+            .bind(QUIET_OFFLINE_MINS)
+            .fetch_all(&st.pool)
+            .await;
+            let ended = match ended {
+                Ok(ids) => ids,
+                Err(err) => {
+                    tracing::warn!(error = ?err, "quiet-offline sweep failed");
+                    continue;
+                }
+            };
+            for driver in ended {
+                drop_presence(&st, driver).await;
+                tracing::info!(%driver, "driver offline: app quiet");
+                crate::account::notify(&st, driver, "account", "driver_auto_offline", "You're offline",
+                    &format!("We didn't hear from your phone for {QUIET_OFFLINE_MINS} minutes, so we took you offline. Go online again when you're ready."), None).await;
+                st.hub.send(driver, json!({ "type": "driver_status", "status": "offline" }));
+            }
+        }
+    });
+}
+
+/// Takes a driver out of the dispatch search set at once.
+pub(crate) async fn drop_presence(st: &AppState, driver: Uuid) {
+    let mut redis = st.redis.clone();
+    // Also drop their H3 cell entry, so a parked car doesn't linger on riders' maps.
+    let indexed: Option<String> = redis::cmd("GET").arg(driver_cell_key(driver)).query_async(&mut redis).await.ok().flatten();
+    let cell = match indexed {
+        Some(cell) => Some(cell),
+        None => last_location(st, driver).await.and_then(|(lat, lng)| cell_of(lat, lng)).map(|c| c.to_string()),
+    };
+    let mut pipe = redis::pipe();
+    pipe.cmd("ZREM").arg(ONLINE_KEY).arg(driver.to_string()).ignore()
+        .cmd("DEL").arg(seen_key(driver)).ignore()
+        .cmd("DEL").arg(driver_cell_key(driver)).ignore();
+    if let Some(cell) = cell {
+        pipe.cmd("SREM").arg(cell_key(cell)).arg(driver.to_string()).ignore();
+    }
+    let _: Result<(), _> = pipe.query_async(&mut redis).await;
+}
+
+/// Ends a driver's open shift (offline, suspended, signed out of the driver role).
+pub(crate) async fn end_shift(st: &AppState, driver: Uuid) {
+    drop_presence(st, driver).await;
+    shift_ended(st, driver).await;
 }
 
 /// One account, one role: only accounts with `users.role = 'driver'` use the driver API. A rider
@@ -432,7 +559,7 @@ async fn open_offer(st: &AppState, driver: Uuid) -> Result<Option<Offer>, ApiErr
     let row = sqlx::query_as::<_, OfferRow>(
         "SELECT o.id AS offer_id, o.ride_id,
                 (extract(epoch FROM o.expires_at - now()) * 1000)::bigint AS expires_in_ms,
-                p.name AS product_name, r.currency, r.fare_cents, o.distance_meters AS pickup_distance_meters,
+                p.name AS product_name, r.currency, r.fare_cents, o.distance_meters AS pickup_distance_meters, o.pickup_eta_seconds,
                 (SELECT round(greatest(r.fare_cents - c.booking_fee_cents, 0) * (10000 - c.service_fee_bps) / 10000.0)::bigint
                  FROM ride_rate_cards c WHERE c.ride_id = r.id) AS earnings_cents,
                 r.distance_meters, r.duration_seconds, r.polyline,
@@ -554,7 +681,7 @@ pub(crate) async fn last_location(st: &AppState, driver: Uuid) -> Option<(f64, f
 }
 
 /// Last fix with its time in unix milliseconds (older values have no time).
-async fn last_fix(st: &AppState, driver: Uuid) -> Option<(f64, f64, Option<i64>)> {
+pub(crate) async fn last_fix(st: &AppState, driver: Uuid) -> Option<(f64, f64, Option<i64>)> {
     let mut redis = st.redis.clone();
     let raw: Option<String> = redis::cmd("GET").arg(loc_key(driver)).query_async(&mut redis).await.ok()?;
     let raw = raw?;
@@ -564,8 +691,22 @@ async fn last_fix(st: &AppState, driver: Uuid) -> Option<(f64, f64, Option<i64>)
     Some((lat, lng, parts.next().and_then(|t| t.parse().ok())))
 }
 
-/// Great-circle distance in metres (for the speed check only; trip distances use PostGIS).
-fn haversine_m(a: (f64, f64), b: (f64, f64)) -> f64 {
+/// The heading stored with a position ("lat,lng,ms,heading"), if the phone sent one.
+pub(crate) fn heading_of(raw: &str) -> Option<f64> {
+    raw.split(',').nth(3).and_then(|h| h.parse().ok())
+}
+
+/// The coordinates in a stored position ("lat,lng,ms[,heading]").
+pub(crate) fn lat_lng_of(raw: &str) -> Option<(f64, f64)> {
+    let mut parts = raw.split(',');
+    let lat = parts.next()?.parse().ok()?;
+    let lng = parts.next()?.parse().ok()?;
+    Some((lat, lng))
+}
+
+/// Great-circle distance in metres (for the speed check and nearby searches; trip distances use
+/// PostGIS).
+pub(crate) fn haversine_m(a: (f64, f64), b: (f64, f64)) -> f64 {
     let (la1, lo1, la2, lo2) = (a.0.to_radians(), a.1.to_radians(), b.0.to_radians(), b.1.to_radians());
     let h = ((la2 - la1) / 2.0).sin().powi(2) + la1.cos() * la2.cos() * ((lo2 - lo1) / 2.0).sin().powi(2);
     2.0 * 6_371_000.0 * h.sqrt().asin()
@@ -597,8 +738,14 @@ pub(crate) async fn count_free(st: &AppState, ids: &[String]) -> Result<i64, Api
 
 /// The driver's current position, or `location_required` when the app hasn't reported one in
 /// the last two minutes. Arrived, no-show and drop-off are checked against it.
+/// Where the driver is now, for checks that money depends on (arrived, no-show, drop-off). The
+/// fix must be recent: an old one could be from anywhere, so the app is asked for a fresh one.
 async fn current_position(st: &AppState, driver: Uuid) -> Result<(f64, f64), ApiError> {
-    last_location(st, driver).await.ok_or(ApiError::Conflict("location_required"))
+    const MAX_AGE_MS: i64 = 60_000;
+    match last_fix(st, driver).await {
+        Some((lat, lng, Some(at_ms))) if Utc::now().timestamp_millis() - at_ms <= MAX_AGE_MS => Ok((lat, lng)),
+        _ => Err(ApiError::Conflict("location_required")),
+    }
 }
 
 // ---------- applying and the car ----------
@@ -873,14 +1020,15 @@ async fn shift_started(st: &AppState, driver: Uuid) {
     let res = sqlx::query(
         "WITH stale AS (
             UPDATE driver_shifts SET ended_at = last_seen_at
-            WHERE driver_id = $1 AND ended_at IS NULL AND last_seen_at < now() - interval '2 minutes'
+            WHERE driver_id = $1 AND ended_at IS NULL AND last_seen_at < now() - make_interval(mins => $3)
          )
          INSERT INTO driver_shifts (id, driver_id) SELECT $2, $1
-         WHERE NOT EXISTS (SELECT 1 FROM driver_shifts WHERE driver_id = $1 AND ended_at IS NULL AND last_seen_at >= now() - interval '2 minutes')
+         WHERE NOT EXISTS (SELECT 1 FROM driver_shifts WHERE driver_id = $1 AND ended_at IS NULL AND last_seen_at >= now() - make_interval(mins => $3))
          ON CONFLICT DO NOTHING",
     )
     .bind(driver)
     .bind(Uuid::now_v7())
+    .bind(QUIET_OFFLINE_MINS)
     .execute(&st.pool)
     .await;
     if let Err(err) = res {
@@ -1061,10 +1209,26 @@ async fn record_position(st: &AppState, driver: Uuid, at: &LatLng, available: bo
     let mut redis = st.redis.clone();
     let mut pipe = redis::pipe();
     let now_ms = Utc::now().timestamp_millis();
-    pipe.cmd("SET").arg(loc_key(driver)).arg(format!("{},{},{now_ms}", at.lat, at.lng)).arg("EX").arg(LOC_TTL_SECS).ignore();
+    // "lat,lng,ms[,heading]": the heading turns the car icon on riders' maps.
+    let heading = at.heading.filter(|h| h.is_finite() && (0.0..=360.0).contains(h)).map(|h| format!(",{h:.0}")).unwrap_or_default();
+    pipe.cmd("SET").arg(loc_key(driver)).arg(format!("{},{},{now_ms}{heading}", at.lat, at.lng)).arg("EX").arg(LOC_TTL_SECS).ignore();
     if available {
         pipe.cmd("GEOADD").arg(ONLINE_KEY).arg(at.lng).arg(at.lat).arg(driver.to_string()).ignore();
         pipe.cmd("SET").arg(seen_key(driver)).arg("1").arg("EX").arg(SEEN_TTL_SECS).ignore();
+        // H3 index for O(1) nearby queries (nearby.rs, dispatch.rs). A driver sits in exactly one
+        // cell set: crossing into a new cell removes them from the old one, so the candidate set
+        // stays one entry per driver instead of one per cell driven through today.
+        if let Some(cell) = cell_of(at.lat, at.lng) {
+            let cell = cell.to_string();
+            let previous: Option<String> = redis::cmd("GET").arg(driver_cell_key(driver)).query_async(&mut redis).await.ok().flatten();
+            let key = cell_key(&cell);
+            pipe.cmd("SADD").arg(&key).arg(driver.to_string()).ignore();
+            pipe.cmd("EXPIRE").arg(&key).arg(CELL_TTL_SECS).ignore();
+            pipe.cmd("SET").arg(driver_cell_key(driver)).arg(&cell).arg("EX").arg(CELL_TTL_SECS).ignore();
+            if let Some(prev) = previous.filter(|p| *p != cell) {
+                pipe.cmd("SREM").arg(cell_key(prev)).arg(driver.to_string()).ignore();
+            }
+        }
     }
     let _: () = pipe.query_async(&mut redis).await?;
     Ok(())
@@ -1096,12 +1260,7 @@ async fn go_online(State(st): State<AppState>, headers: HeaderMap, Json(at): Jso
 
 async fn go_offline(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<DriverState>, ApiError> {
     let driver = require_driver(&st, &headers).await?;
-    let mut redis = st.redis.clone();
-    let _: () = redis::pipe()
-        .cmd("ZREM").arg(ONLINE_KEY).arg(driver.to_string()).ignore()
-        .cmd("DEL").arg(seen_key(driver)).ignore()
-        .query_async(&mut redis)
-        .await?;
+    drop_presence(&st, driver).await;
     // An offer they can no longer see is declined now, so the rider isn't left waiting on it.
     let declined: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE ride_offers SET response = 'declined', responded_at = now()
@@ -1150,26 +1309,15 @@ pub(crate) async fn ingest_location(st: &AppState, driver: Uuid, at: LatLng) -> 
     Ok(online)
 }
 
+/// The ride a driver is working: id, rider, optional co-passenger, status.
+type ActiveRide = (Uuid, Uuid, Option<Uuid>, String);
+
 /// Adds a fix to the trail of the ride the driver is working and sends it to the rider.
+///
+/// The fix is map-matched onto the live route first (see `geo::matcher`): riders see the car on
+/// the road it is driving, not wherever the phone's GPS drifted to. Off-route fixes (a car park,
+/// a wrong turn) are kept where they really are, so the map never lies about the car's position.
 async fn track(st: &AppState, driver: Uuid, at: &LatLng) {
-    let ride: Result<Option<(Uuid, Uuid, Option<Uuid>, String)>, _> = sqlx::query_as(&format!(
-        "WITH r AS (
-            SELECT id, rider_id, passenger_user_id, status FROM rides
-            WHERE driver_id = $1 AND status IN {ACTIVE} LIMIT 1
-         ), ins AS (
-            INSERT INTO ride_track_points (ride_id, phase, location)
-            SELECT id, CASE WHEN status = 'in_progress' THEN 'on_trip' ELSE 'to_pickup' END,
-                   ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography
-            FROM r
-            ON CONFLICT DO NOTHING
-         )
-         SELECT id, rider_id, passenger_user_id, status FROM r"
-    ))
-    .bind(driver)
-    .bind(at.lat)
-    .bind(at.lng)
-    .fetch_optional(&st.pool)
-    .await;
     // Reaching the destination ends the destination filter, as on Uber.
     let _ = sqlx::query(
         "UPDATE drivers SET destination = NULL, destination_name = NULL, destination_set_at = NULL
@@ -1181,22 +1329,62 @@ async fn track(st: &AppState, driver: Uuid, at: &LatLng) {
     .bind(at.lng)
     .execute(&st.pool)
     .await;
-    match ride {
-        Ok(Some((ride, rider, passenger, status))) => {
-            let eta = cached_eta(st, ride, driver, at, &status).await;
-            let heading = at.heading.filter(|h| h.is_finite());
-            let event = json!({
-                "type": "driver_location", "ride_id": ride, "status": status, "lat": at.lat, "lng": at.lng,
-                "heading": heading, "speed": at.speed.filter(|v| v.is_finite() && *v >= 0.0),
-                "eta_seconds": eta.map(|e| e.0), "remaining_meters": eta.map(|e| e.1),
-            });
-            for user in std::iter::once(rider).chain(passenger) {
-                st.hub.send(user, event.clone());
-            }
+
+    let ride: Result<Option<ActiveRide>, _> = sqlx::query_as(&format!(
+        "SELECT id, rider_id, passenger_user_id, status FROM rides
+         WHERE driver_id = $1 AND status IN {ACTIVE} LIMIT 1"
+    ))
+    .bind(driver)
+    .fetch_optional(&st.pool)
+    .await;
+    let (ride, rider, passenger, status) = match ride {
+        Ok(Some(row)) => row,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(error = ?err, %driver, "could not load the active ride for a location ping");
+            return;
         }
-        Ok(None) => {}
-        Err(err) => tracing::warn!(error = ?err, %driver, "could not record trail point"),
+    };
+
+    let (lat, lng) = matched_fix(st, ride, at).await;
+    let phase = if status == "in_progress" { "on_trip" } else { "to_pickup" };
+    if let Err(err) = sqlx::query(
+        "INSERT INTO ride_track_points (ride_id, phase, location)
+         VALUES ($1, $2, ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(ride)
+    .bind(phase)
+    .bind(lat)
+    .bind(lng)
+    .execute(&st.pool)
+    .await
+    {
+        tracing::warn!(error = ?err, %driver, "could not record trail point");
     }
+
+    let eta = cached_eta(st, ride, driver, at, &status).await;
+    let heading = at.heading.filter(|h| h.is_finite());
+    let event = json!({
+        "type": "driver_location", "ride_id": ride, "status": status, "lat": lat, "lng": lng,
+        "heading": heading, "speed": at.speed.filter(|v| v.is_finite() && *v >= 0.0),
+        "eta_seconds": eta.map(|e| e.0), "remaining_meters": eta.map(|e| e.1),
+    });
+    for user in std::iter::once(rider).chain(passenger) {
+        st.hub.send(user, event.clone());
+    }
+}
+
+/// The fix pulled onto the live route to the next stop, when one is cached and the car is within
+/// [MATCH_RADIUS_M] of it. Falls back to the raw fix.
+const MATCH_RADIUS_M: f64 = 60.0;
+
+async fn matched_fix(st: &AppState, ride: Uuid, at: &LatLng) -> (f64, f64) {
+    let mut redis = st.redis.clone();
+    let encoded: Option<String> = redis::cmd("GET").arg(route_key(ride)).query_async(&mut redis).await.ok().flatten();
+    let Some(encoded) = encoded.filter(|e| !e.is_empty()) else { return (at.lat, at.lng) };
+    let route = crate::geo::matcher::geometry(&encoded);
+    crate::geo::matcher::snap((at.lat, at.lng), &route, MATCH_RADIUS_M).unwrap_or((at.lat, at.lng))
 }
 
 // ---------- live ETA, route, surge map, destination ----------
@@ -1206,6 +1394,12 @@ const ETA_TTL_SECS: u64 = 30;
 
 fn eta_key(ride: Uuid) -> String {
     format!("nova:ride:{ride}:eta")
+}
+
+/// The live route polyline to the ride's next stop, cached so every GPS ping can be map-matched
+/// without another Google call. Refreshed with the ETA (see [refresh_eta]).
+fn route_key(ride: Uuid) -> String {
+    format!("nova:ride:{ride}:route")
 }
 
 /// Where the driver is heading next: the pickup until the trip starts, then the destination.
@@ -1245,8 +1439,14 @@ async fn refresh_eta(st: &AppState, ride: Uuid, _driver: Uuid, origin: crate::ge
     let (_, lat, lng) = next_stop(st, ride).await?;
     let nav = crate::geo::google::navigation_route(&st.http, key, origin, crate::geo::google::LatLng { lat, lng }).await?;
     let mut redis = st.redis.clone();
-    let _: () = redis::cmd("SET").arg(eta_key(ride)).arg(format!("{},{}", nav.route.duration_seconds, nav.route.distance_meters))
-        .arg("EX").arg(ETA_TTL_SECS * 2).query_async(&mut redis).await?;
+    let _: () = redis::pipe()
+        .cmd("SET").arg(eta_key(ride)).arg(format!("{},{}", nav.route.duration_seconds, nav.route.distance_meters))
+            .arg("EX").arg(ETA_TTL_SECS * 2).ignore()
+        // Keep the route geometry too: pings are map-matched onto it before riders see them.
+        .cmd("SET").arg(route_key(ride)).arg(&nav.route.encoded_polyline)
+            .arg("EX").arg(ETA_TTL_SECS * 2).ignore()
+        .query_async(&mut redis)
+        .await?;
     Ok(nav)
 }
 
@@ -1603,10 +1803,34 @@ struct TripFacts {
 /// destination as planned, and is recomputed on actual time and distance when it ends away from
 /// the destination or runs much longer (Uber's rule). Wait time is added; the driver's
 /// earnings and the service fee are fixed here.
-async fn complete(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<DriverRide>, ApiError> {
+#[derive(Deserialize, Default)]
+pub struct CompleteReq {
+    /// Why the trip ends away from the destination; required then (see `early_end_reason`).
+    reason: Option<String>,
+}
+
+/// What a driver may give for ending a trip before the destination.
+fn early_end_reason(reason: Option<&str>) -> Option<&'static str> {
+    match reason? {
+        "rider_requested" => Some("rider_requested"),
+        "rider_left" => Some("rider_left"),
+        "safety" => Some("safety"),
+        "vehicle_issue" => Some("vehicle_issue"),
+        "road_closed" => Some("road_closed"),
+        _ => None,
+    }
+}
+
+async fn complete(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    body: Option<Json<CompleteReq>>,
+) -> Result<Json<DriverRide>, ApiError> {
     let driver = require_driver(&st, &headers).await?;
     let at = current_position(&st, driver).await?;
     let card = fare::card(&st.pool, id).await?;
+    let reason = early_end_reason(body.as_ref().and_then(|Json(b)| b.reason.as_deref()));
     // The end point closes the trail, so the measured line reaches where the trip ended.
     track(&st, driver, &LatLng { lat: at.0, lng: at.1, heading: None, speed: None }).await;
     let facts = sqlx::query_as::<_, TripFacts>(
@@ -1637,6 +1861,13 @@ async fn complete(State(st): State<AppState>, headers: HeaderMap, Path(id): Path
         let current = driver_ride(&st, driver, Some(id)).await?.ok_or(ApiError::NotFound("ride_not_found"))?;
         return Err(ApiError::Conflict(if current.status == "cancelled" { "ride_cancelled" } else { "invalid_ride_state" }));
     };
+    // Verified by GPS: at the destination the trip just ends. Away from it the driver must say
+    // why (the app asks), the rider is told, and the fare follows the distance actually driven.
+    let away = f.dropoff_meters > card.dropoff_radius_m as i64;
+    if away && reason.is_none() {
+        return Err(ApiError::Conflict("end_reason_required"));
+    }
+    let reason = if away { reason } else { None };
     // A sparse trail (app in the background, no signal) under-measures, so never use less than
     // the straight line from pickup to where the trip ended.
     let actual_meters = if f.trail_points >= 2 { f.trail_meters.max(f.straight_meters) } else { f.straight_meters };
@@ -1658,7 +1889,8 @@ async fn complete(State(st): State<AppState>, headers: HeaderMap, Path(id): Path
                 fare_cents = $3, fare_basis = $4, fare_change_reason = $5,
                 actual_distance_meters = $6, actual_duration_seconds = $7, wait_seconds = $8,
                 wait_fee_cents = $9, long_pickup_cents = $10, service_fee_cents = $11, driver_earnings_cents = $12,
-                dropoff_distance_m = $13, ended_at_point = ST_SetSRID(ST_MakePoint($15, $14), 4326)::geography
+                dropoff_distance_m = $13, ended_at_point = ST_SetSRID(ST_MakePoint($15, $14), 4326)::geography,
+                early_end_reason = $16
          WHERE id = $1 AND driver_id = $2 AND status = 'in_progress'",
     )
     .bind(id)
@@ -1676,6 +1908,7 @@ async fn complete(State(st): State<AppState>, headers: HeaderMap, Path(id): Path
     .bind(f.dropoff_meters.min(i32::MAX as i64) as i32)
     .bind(at.0)
     .bind(at.1)
+    .bind(reason)
     .execute(&st.pool)
     .await?
     .rows_affected() == 1;
@@ -1683,9 +1916,20 @@ async fn complete(State(st): State<AppState>, headers: HeaderMap, Path(id): Path
     if !moved {
         return Err(ApiError::Conflict("invalid_ride_state"));
     }
+    crate::payments::spawn_settle(&st, id);
     let name = first_name(&st, driver).await;
     let body = match money.reason {
-        Some("ended_away") => format!("{} with {name}. The trip ended before {}, so the fare is for the distance and time travelled.", ride.product_name, ride.dropoff.name),
+        Some("ended_away") => {
+            let why = match reason {
+                Some("rider_requested") => " at your request",
+                Some("rider_left") => " when you got out",
+                Some("safety") => " for safety",
+                Some("vehicle_issue") => " because of a problem with the car",
+                Some("road_closed") => " because the road was closed",
+                _ => "",
+            };
+            format!("{} with {name}. The trip ended before {}{why}, so the fare is for the distance and time travelled. Not right? Report it from the trip in Activity.", ride.product_name, ride.dropoff.name)
+        }
         Some(_) => format!("{} to {} with {name}. The trip took much longer than planned, so the fare is for the actual distance and time.", ride.product_name, ride.dropoff.name),
         None => format!("{} to {} with {name}", ride.product_name, ride.dropoff.name),
     };
@@ -1744,6 +1988,7 @@ async fn cancel(
             return Err(ApiError::Conflict("no_show_too_early"));
         };
         tracing::info!(ride = %id, %driver, "rider no-show");
+        crate::payments::spawn_settle(&st, id);
         let name = first_name(&st, driver).await;
         dispatch::tell_riders(&st, id, "cancelled", Some(("rider_no_show", "Your driver couldn't find you".into(),
             format!("{name} waited {} min at {pickup}, so the trip was cancelled and a no-show fee applies.", card.no_show_wait_secs / 60)))).await;

@@ -1,5 +1,7 @@
 package com.nova.rider.feature.trip
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -41,6 +43,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -111,8 +115,8 @@ private fun FollowRide(nav: Navigator, here: Set<String>) {
             val ride = TripStore.ride ?: run { nav.reset(Home); return@LaunchedEffect }
             if (ride.status !in here) {
                 when (ride.status) {
-                    // The driver dropped out: dispatch is already finding another one.
-                    "requested" -> nav.replaceTop(FindingDriver)
+                    // The driver dropped out after accepting: say so; dispatch is already re-matching.
+                    "requested" -> nav.replaceTop(if (here.any { it == "accepted" || it == "arriving" }) com.nova.rider.navigation.DriverCancelled else FindingDriver)
                     "accepted", "arriving" -> nav.replaceTop(DriverEnRoute)
                     "in_progress" -> nav.replaceTop(OnTrip)
                     "completed" -> nav.reset(TripComplete)
@@ -180,7 +184,15 @@ private fun LiveRideMap(ride: Ride, toDropoff: Boolean, bottomPadding: androidx.
         } else {
             PickupMarker(ride.pickup.point)
         }
-        car?.let { DriverCarMarker(it, fix?.heading) }
+        car?.let {
+            DriverCarMarker(
+                at = it,
+                heading = fix?.heading,
+                speedMps = fix?.speedMps,
+                // Only the on-trip leg follows the booked route; the pickup leg is re-routed live.
+                routeEncoded = if (toDropoff) ride.polyline else null,
+            )
+        }
     }
 }
 
@@ -188,6 +200,12 @@ private fun LiveRideMap(ride: Ride, toDropoff: Boolean, bottomPadding: androidx.
 @Composable
 fun EnRouteMap(dimmed: Boolean = false) {
     val c = MaterialTheme.colorScheme
+    // The live map of the followed ride; the drawn backdrop only without a ride (or a Maps key).
+    val ride = TripStore.ride
+    if (ride != null && com.nova.rider.BuildConfig.MAPS_ENABLED) {
+        LiveRideMap(ride, toDropoff = ride.status == "in_progress", bottomPadding = 0.dp)
+        return
+    }
     MapBackdrop(dimmed = dimmed) {
         route("M296 166 L 140 158 L 133 352", c.primary, 6f)
         halo(133f, 352f, 30f, c.primary)
@@ -220,7 +238,7 @@ fun DriverEnRouteScreen(nav: Navigator) {
                 shape = RoundedCornerShape(18.dp),
                 color = c.errorContainer, contentColor = c.onErrorContainer,
                 shadowElevation = 3.dp,
-                modifier = Modifier.height(56.dp),
+                modifier = Modifier.heightIn(min = 56.dp),
             ) {
                 Row(Modifier.padding(start = 16.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(NovaIcons.Shield, null, Modifier.size(22.dp)); Text("Safety", fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -276,7 +294,7 @@ fun DriverEnRouteScreen(nav: Navigator) {
             colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(toolbarContainerColor = c.primary, toolbarContentColor = Color.White),
         ) {
             FilledIconButton(
-                onClick = { driver?.phone?.let { callDriver(context, it) } ?: nav.go(Call) },
+                onClick = { nav.go(Call) }, // in-app call: numbers stay hidden
                 shapes = IconButtonDefaults.shapes(CircleShape, RoundedCornerShape(14.dp)),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.primaryContainer, contentColor = c.onPrimaryContainer),
             ) { Icon(NovaIcons.Phone, "Call driver") }
@@ -317,7 +335,7 @@ fun OnTripScreen(nav: Navigator) {
             car(104f, 466f)
         }
         Row(
-            Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp).fillMaxWidth().height(72.dp)
+            Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp).fillMaxWidth().heightIn(min = 72.dp)
                 .clip(RoundedCornerShape(24.dp)).background(c.onSurface).padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -325,7 +343,7 @@ fun OnTripScreen(nav: Navigator) {
                 Text("ARRIVE BY", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.outlineVariant)
                 Text(arriveBy, fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
             }
-            Box(Modifier.width(1.dp).height(36.dp).background(Color.White.copy(alpha = 0.2f)))
+            Box(Modifier.width(1.dp).heightIn(min = 36.dp).background(Color.White.copy(alpha = 0.2f)))
             Column {
                 Text("${(left + 59) / 60} min", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                 Text(kmLeft, fontSize = 13.sp, color = c.outlineVariant)
@@ -366,7 +384,7 @@ private fun androidx.compose.foundation.layout.RowScope.ConnectedAction(
     text: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, shape: RoundedCornerShape,
     container: Color, content: Color, weight: Float, onClick: () -> Unit,
 ) {
-    Surface(onClick = onClick, modifier = Modifier.weight(weight).height(56.dp), shape = shape, color = container, contentColor = content) {
+    Surface(onClick = onClick, modifier = Modifier.weight(weight).heightIn(min = 56.dp), shape = shape, color = container, contentColor = content) {
         Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) { Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
             Text(text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -391,19 +409,37 @@ fun TripCompleteScreen(nav: Navigator) {
     val minutes = remember(ride?.id) {
         runCatching { java.time.Duration.between(java.time.Instant.parse(ride?.startedAt), java.time.Instant.parse(ride?.endedAt)).toMinutes().coerceAtLeast(1) }.getOrNull()
     }
-    val payment = when (ride?.paymentMethod) { "card" -> "card"; "credit" -> "Nova credit"; else -> "Google Pay" }
+    val payment = when (ride?.paymentMethod) {
+        "card" -> com.nova.rider.data.payments.Payments.chargedCard?.let { com.nova.rider.data.payments.Payments.label(it) } ?: "card"
+        "cash" -> "cash"
+        null -> null
+        else -> ride.paymentMethod
+    }
     var rating by rememberSaveable { mutableIntStateOf(5) }
-    var tip by rememberSaveable { mutableIntStateOf(1) }
-    val tags = remember { mutableStateListOf("Smooth driving", "Clean car") }
-    val tipAmounts = listOf(0, 2, 3, 5)
-    Column(Modifier.fillMaxSize().background(c.primary)) {
+    // Nothing pre-selected: a tip and compliments are the rider's own choice.
+    var tip by rememberSaveable { mutableIntStateOf(0) }
+    val tags = remember { mutableStateListOf<String>() }
+    // Tips as 10/15/20% of the fare, rounded up to a whole unit of the currency.
+    val tipAmounts: List<Long> = remember(ride?.fareCents, unit) {
+        val fare = ride?.fareCents ?: 0L
+        listOf(0L) + listOf(10, 15, 20).map { pct -> ((fare * pct / 100 + unit - 1) / unit).coerceAtLeast(1) * unit }.distinct()
+    }
+    val scope = rememberCoroutineScope()
+    var sending by remember { mutableStateOf(false) }
+    var sendError by remember { mutableStateOf<String?>(null) }
+    // Already rated (app reopened on this screen): skip straight home.
+    LaunchedEffect(ride?.id) {
+        val id = ride?.id ?: return@LaunchedEffect
+        if (runCatching { com.nova.rider.data.auth.NovaApi.myTripRating(id) }.getOrNull() != null) { TripStore.forgetRide(); nav.reset(Home) }
+    }
+    Column(Modifier.fillMaxSize().background(c.primary).readableWidth()) {
         Box(Modifier.fillMaxWidth().statusBarsPadding()) {
             ShapeBadge(NovaShape.Burst, 220.dp, Color.White.copy(alpha = 0.08f), Modifier.align(Alignment.TopEnd).offset(x = 60.dp, y = (-40).dp))
             Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(listOfNotNull("You've arrived", arrivedAt).joinToString(" · "), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.primaryContainer)
                 Text(ride?.let { TripFormat.money(it.fareCents, it.currency) } ?: "", style = MaterialTheme.typography.displayLarge, color = Color.White, maxLines = 1)
                 Text(
-                    listOfNotNull("Paid with $payment", ride?.let { TripFormat.distance(it.distanceMeters) }, minutes?.let { "$it min" }).joinToString(" · "),
+                    listOfNotNull(payment?.let { "Paid with $it" }, ride?.let { TripFormat.distance(it.distanceMeters) }, minutes?.let { "$it min" }).joinToString(" · "),
                     fontSize = 15.sp, color = c.primaryContainer,
                 )
                 ride?.let { com.nova.rider.data.trip.FareSummary.explanation(it) }?.let { why ->
@@ -450,20 +486,45 @@ fun TripCompleteScreen(nav: Navigator) {
                     )
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Tips are charged to the saved card, so they only show when card payments are on
+            // and the rider has one.
+            LaunchedEffect(Unit) { com.nova.rider.data.payments.Payments.refreshIfNeeded() }
+            val canTip = com.nova.rider.data.payments.Payments.cardsEnabled && com.nova.rider.data.payments.Payments.cards.isNotEmpty()
+            LaunchedEffect(canTip) { if (!canTip) tip = 0 }
+            if (canTip) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Add a tip · 100% goes to $driverName", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 com.nova.designsystem.components.NovaConnectedGroup(
-                    options = listOf("No tip") + tipAmounts.drop(1).map { TripFormat.money(it * unit, currency) }, selectedIndex = tip, onSelect = { tip = it }, height = 56.dp,
+                    options = listOf("No tip") + tipAmounts.drop(1).map { TripFormat.money(it, currency) }, selectedIndex = tip, onSelect = { tip = it }, height = 56.dp,
                     checkedContainer = c.tertiaryContainer, checkedContent = c.onTertiaryContainer,
                 )
             }
             Spacer(Modifier.weight(1f))
+            sendError?.let { Text(it, color = c.error, fontSize = 14.sp) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NovaOutlinedButton("Receipt", onClick = { ride?.let { nav.go(Receipt(it.id)) } }, height = 64.dp)
-                val amt = tipAmounts[tip]
+                val amt = tipAmounts.getOrElse(tip) { 0L }
                 NovaButton(
-                    if (amt > 0) "Submit & tip ${TripFormat.money(amt * unit, currency)}" else "Submit rating",
-                    onClick = { TripStore.forgetRide(); nav.reset(Home) }, modifier = Modifier.weight(1f),
+                    when { sending -> "Sending…"; amt > 0 -> "Submit & tip ${TripFormat.money(amt, currency)}"; else -> "Submit rating" },
+                    onClick = {
+                        val id = ride?.id
+                        if (id == null) { TripStore.forgetRide(); nav.reset(Home); return@NovaButton }
+                        if (sending) return@NovaButton
+                        sending = true; sendError = null
+                        scope.launch {
+                            val result = runCatching { com.nova.rider.data.auth.NovaApi.rateTrip(id, rating, tags.toList(), null, amt) }
+                            sending = false
+                            val code = (result.exceptionOrNull() as? com.nova.rider.data.auth.ApiException)?.code
+                            if (result.isSuccess || code == "already_rated") { TripStore.forgetRide(); nav.reset(Home) }
+                            else sendError = when (code) {
+                                "tip_closed" -> "Tips can be added up to 72 hours after a trip."
+                                "rating_closed" -> "This trip is too old to rate."
+                                "payments_unavailable", "no_saved_card", "card_declined", "card_needs_authentication", "payments_failed", "payment_method_not_found" ->
+                                    com.nova.rider.data.trip.tripErrorMessage(code)
+                                else -> "Couldn't send your rating. Check your connection and try again."
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }

@@ -32,6 +32,7 @@
 //! hexagons for surge (see `pricing.rs`); Redis holds locked quotes and rate-limit counters.
 
 pub mod google;
+pub mod matcher;
 pub mod pricing;
 
 use std::{
@@ -74,6 +75,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/geo/reverse", get(reverse))
         .route("/v1/geo/nearby", get(nearby))
         .route("/v1/geo/area", get(area))
+        .route("/v1/geo/onboarding-preview", get(onboarding_preview))
         .route("/v1/rides/quote", post(quote))
 }
 
@@ -747,4 +749,124 @@ async fn quote(
         .await?;
 
     Ok(Json(stored.response(quote_id, QUOTE_TTL_SECS)))
+}
+
+// ---------- onboarding preview ----------
+
+#[derive(Deserialize)]
+pub struct OnboardingPreviewQuery {
+    country: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct OnboardingPreviewRes {
+    country: Option<String>,
+    currency: Option<String>,
+    options: Vec<FareOption>,
+}
+
+#[derive(FromRow)]
+struct PreviewRateRow {
+    currency: String,
+    product_id: String,
+    name: String,
+    seats: i32,
+    description: String,
+    base_cents: i32,
+    per_km_cents: i32,
+    per_min_cents: i32,
+    minimum_cents: i32,
+    booking_fee_cents: i32,
+    rounding_minor: i32,
+}
+
+/// Public sample-fare preview for onboarding, computed from live PostgreSQL pricing rules
+/// for the requested ISO-2 country (5 km, 12 min base trip, 1.0x surge).
+async fn onboarding_preview(
+    State(st): State<AppState>,
+    Query(q): Query<OnboardingPreviewQuery>,
+) -> Result<Json<OnboardingPreviewRes>, ApiError> {
+    let country = q
+        .country
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic()))
+        .map(|c| c.to_ascii_uppercase());
+
+    let Some(iso) = country.as_deref() else {
+        return Ok(Json(OnboardingPreviewRes { country: None, currency: None, options: vec![] }));
+    };
+
+    // 1. Prefer the country-level (or shallowest active) rule in `geo_pricing_rules`.
+    let mut rows = sqlx::query_as::<_, PreviewRateRow>(
+        "WITH target_rule AS (
+             SELECT id, currency, fare_rounding_minor
+             FROM geo_pricing_rules
+             WHERE active AND country_iso = $1
+             ORDER BY CASE scope_level WHEN 'country' THEN 0 WHEN 'state' THEN 1 WHEN 'city' THEN 2 ELSE 3 END,
+                      updated_at DESC
+             LIMIT 1
+         )
+         SELECT tr.currency, p.id AS product_id, p.name, p.seats, p.description,
+                f.base_cents, f.per_km_cents, f.per_min_cents, f.minimum_cents, f.booking_fee_cents,
+                tr.fare_rounding_minor AS rounding_minor
+         FROM target_rule tr
+         JOIN geo_fare_rates f ON f.rule_id = tr.id AND f.active
+         JOIN ride_products p ON p.id = f.product_id
+         ORDER BY p.sort_order",
+    )
+    .bind(iso)
+    .fetch_all(&st.pool)
+    .await?;
+
+    // 2. Fallback to active `service_areas` in that country.
+    if rows.is_empty() {
+        rows = sqlx::query_as::<_, PreviewRateRow>(
+            "WITH target_area AS (
+                 SELECT id, currency, fare_rounding_minor
+                 FROM service_areas
+                 WHERE active AND upper(region_code) = $1
+                 ORDER BY created_at ASC
+                 LIMIT 1
+             )
+             SELECT ta.currency, p.id AS product_id, p.name, p.seats, p.description,
+                    r.base_cents, r.per_km_cents, r.per_min_cents, r.minimum_cents, r.booking_fee_cents,
+                    ta.fare_rounding_minor AS rounding_minor
+             FROM target_area ta
+             JOIN fare_rates r ON r.service_area_id = ta.id AND r.active
+             JOIN ride_products p ON p.id = r.product_id
+             ORDER BY p.sort_order",
+        )
+        .bind(iso)
+        .fetch_all(&st.pool)
+        .await?;
+    }
+
+    let currency = rows.first().map(|r| r.currency.clone());
+    let options = rows
+        .into_iter()
+        .map(|r| {
+            let rate = FareRate {
+                product_id: r.product_id.clone(),
+                name: r.name.clone(),
+                seats: r.seats,
+                description: r.description.clone(),
+                base_cents: r.base_cents,
+                per_km_cents: r.per_km_cents,
+                per_min_cents: r.per_min_cents,
+                minimum_cents: r.minimum_cents,
+                booking_fee_cents: r.booking_fee_cents,
+                rounding_minor: r.rounding_minor,
+            };
+            FareOption {
+                product_id: r.product_id,
+                name: r.name,
+                seats: r.seats,
+                description: r.description,
+                fare_cents: pricing::fare_cents(&rate, 5_000, 12 * 60, 1.0),
+            }
+        })
+        .collect();
+
+    Ok(Json(OnboardingPreviewRes { country, currency, options }))
 }

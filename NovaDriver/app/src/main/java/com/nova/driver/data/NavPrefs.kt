@@ -17,4 +17,7 @@ object NavPrefs {
     /** Spoken turn-by-turn instructions on the pickup and trip maps. */
     fun voice(context: Context): Boolean = prefs(context).getBoolean("voice_guidance", true)
     fun setVoice(context: Context, value: Boolean) = prefs(context).edit().putBoolean("voice_guidance", value).apply()
+    /** Voice guidance language: "" = the phone's language (default), or "en", "hi", "pa". */
+    fun voiceLanguage(context: Context): String = prefs(context).getString("voice_language", "") ?: ""
+    fun setVoiceLanguage(context: Context, value: String) = prefs(context).edit().putString("voice_language", value).apply()
 }

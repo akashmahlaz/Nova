@@ -8,6 +8,8 @@
     <!-- "Who's riding?": pick a contact to book for. Asked only after an in-app explanation;
          numbers are hashed on the phone before matching (see ContactsStore). -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Safety: trip audio is recorded only when the rider turns it on, and stays on the phone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:allowBackup="true"

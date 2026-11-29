@@ -60,6 +60,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -429,7 +430,7 @@ fun SignUpScreen(nav: Navigator) {
         NovaButton(if (busy) "Sending code…" else "Continue", onClick = continueSignUp, enabled = !busy && first.isNotBlank() && city.isNotBlank() && phone.count(Char::isDigit) >= 6)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Text("Already driving with Nova? ", fontSize = 15.sp, color = c.onSurfaceVariant)
-            Text("Log in", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.primary, modifier = Modifier.clickable { nav.go(Login) })
+            Text("Log in", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.primary, modifier = Modifier.minimumInteractiveComponentSize().clickable { nav.go(Login) })
         }
     }) {
         Text("Let's get you\non the road", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, lineHeight = 38.sp), modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp))
@@ -522,7 +523,7 @@ fun LoginScreen(nav: Navigator) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             Text("New driver? ", fontSize = 15.sp, color = c.onSurfaceVariant)
-            Text("Sign up to drive", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.primary, modifier = Modifier.clickable { nav.go(SignUp) })
+            Text("Sign up to drive", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.primary, modifier = Modifier.minimumInteractiveComponentSize().clickable { nav.go(SignUp) })
         }
     }) {
         Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -549,8 +550,26 @@ fun LoginScreen(nav: Navigator) {
             }
             error?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.error) }
             NovaButton(if (busy) "Sending code…" else "Send code", onClick = sendCode, enabled = !busy && phone.count(Char::isDigit) >= 6)
-            // Passkeys need this app registered with the passkey server; until then, say so plainly.
-            Surface(onClick = { error = "Passkey sign-in for drivers is coming soon. Use your mobile number for now." }, shape = RoundedCornerShape(20.dp), color = c.primaryContainer, contentColor = c.onPrimaryContainer, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+            // Passkey (Credential Manager) against the shared Nova passkey server.
+            Surface(onClick = {
+                if (!busy) scope.launch {
+                    busy = true; error = null
+                    try {
+                        val session = com.nova.driver.data.auth.Passkeys.signIn(context)
+                        if (session != null) {
+                            AuthStore.saveSession(session)
+                            when (val route = DriverStore.entryRoute() ?: Vehicle) {
+                                Home -> if (DriverStore.state.online) nav.goOnline() else nav.reset(Home)
+                                ToPickup, Arrived, OnTrip -> { nav.reset(Home); nav.go(route) }
+                                else -> nav.reset(route)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if ((e as? ApiException)?.code == "not_driver_account") AuthStore.clearSession()
+                        error = errorMessage(e)
+                    } finally { busy = false }
+                }
+            }, enabled = !busy, shape = RoundedCornerShape(20.dp), color = c.primaryContainer, contentColor = c.onPrimaryContainer, modifier = Modifier.fillMaxWidth().height(64.dp)) {
                 Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Icon(NovaIcons.Finger, null)
                     Column(Modifier.weight(1f)) {
@@ -613,7 +632,7 @@ fun OtpScreen(nav: Navigator) {
                 Row {
                     Text("Sent to ${draft.destinationHint.ifBlank { draft.phone }} · ", fontSize = 15.sp, color = c.onSurfaceVariant)
                     if (seconds > 0) Text("resend in %d:%02d".format(seconds / 60, seconds % 60), fontSize = 15.sp, color = c.onSurfaceVariant)
-                    else Text("Resend", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.primary, modifier = Modifier.clickable { resend() })
+                    else Text("Resend", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.primary, modifier = Modifier.minimumInteractiveComponentSize().clickable { resend() })
                 }
                 error?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.error) }
             }

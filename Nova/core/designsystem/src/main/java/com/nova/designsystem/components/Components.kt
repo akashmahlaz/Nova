@@ -1,5 +1,9 @@
 package com.nova.designsystem.components
 
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.foundation.layout.widthIn
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -204,13 +208,17 @@ fun MapSheet(
     contentPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Responsive: on foldables and tablets the sheet stops at Material's bottom-sheet max width
+    // (640 dp) and centres, instead of stretching edge to edge. When it's taller than the window
+    // (landscape, large font scale) its content scrolls instead of being cut off at the top.
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.widthIn(max = BottomSheetDefaults.SheetMaxWidth).fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         color = color,
         shadowElevation = 6.dp,
     ) {
-        Column(Modifier.padding(contentPadding)) {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(contentPadding)) {
             if (showHandle) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { BottomSheetDefaults.DragHandle() }
             } else {
@@ -218,6 +226,7 @@ fun MapSheet(
             }
             content()
         }
+    }
     }
 }
 
@@ -235,7 +244,7 @@ fun Pill(
 ) {
     Row(
         modifier
-            .height(height)
+            .heightIn(min = height)
             .clip(shape)
             .background(container)
             .padding(horizontal = 12.dp),

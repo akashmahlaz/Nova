@@ -140,6 +140,27 @@ data class RideRoute(
     val steps: List<RouteStep> = emptyList(),
 )
 
+/** Stripe Connect payouts: [transferred] is a list of [currency, minor units] sent so far. */
+@Serializable
+data class PayoutStatus(
+    @SerialName("payouts_enabled") val payoutsEnabled: Boolean = false,
+    val started: Boolean = false,
+    val transferred: List<kotlinx.serialization.json.JsonArray> = emptyList(),
+) {
+    val totals: List<Pair<String, Long>> get() = transferred.mapNotNull { row ->
+        val cur = row.getOrNull(0)?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val cents = row.getOrNull(1)?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return@mapNotNull null
+        cur to cents
+    }
+}
+
+/** One STUN/TURN server for in-app calls. */
+@Serializable
+data class IceServerDto(val urls: List<String> = emptyList(), val username: String? = null, val credential: String? = null)
+
+@Serializable
+private data class IceRes(@SerialName("ice_servers") val iceServers: List<IceServerDto> = emptyList())
+
 /** One chat message on a ride; [from] is "rider" or "driver". */
 @Serializable
 data class RideMessage(
@@ -173,6 +194,8 @@ data class DriverTrip(
     @SerialName("driver_earnings_cents") val driverEarningsCents: Long? = null,
     /** "actual" when the fare was repriced on the real trip instead of the upfront quote. */
     @SerialName("fare_basis") val fareBasis: String? = null,
+    /** "cash" or "card"; null when the server doesn't send it. */
+    @SerialName("payment_method") val paymentMethod: String? = null,
     @SerialName("distance_meters") val distanceMeters: Long,
     @SerialName("pickup_name") val pickupName: String,
     @SerialName("dropoff_name") val dropoffName: String,
@@ -241,6 +264,8 @@ data class Offer(
     @SerialName("fare_cents") val fareCents: Long,
     /** What the driver will be paid for this trip (Uber shows drivers their own pay, not the fare). */
     @SerialName("earnings_cents") val earningsCents: Long? = null,
+    /** Routed drive time to the pickup, when the server sends it (else only the straight-line distance). */
+    @SerialName("pickup_eta_seconds") val pickupEtaSeconds: Long? = null,
     @SerialName("pickup_distance_meters") val pickupDistanceMeters: Int,
     @SerialName("distance_meters") val distanceMeters: Long,
     @SerialName("duration_seconds") val durationSeconds: Long,
@@ -325,6 +350,30 @@ object DriverApi {
     suspend fun logout(refreshToken: String) = io {
         request("POST", "/v1/auth/logout", buildJsonObject { put("refresh_token", refreshToken) }, auth = false)
         Unit
+    }
+
+    // ---------- passkeys (same server and accounts as the rider app) ----------
+
+    /** Signed in: the WebAuthn creation options (the `publicKey` part) for Credential Manager. */
+    suspend fun passkeyRegisterOptions(): String = io {
+        val res = request("POST", "/v1/auth/passkey/register/options").jsonObject
+        (res["publicKey"]?.jsonObject ?: res).toString()
+    }
+
+    suspend fun passkeyRegisterVerify(credential: String) = io {
+        request("POST", "/v1/auth/passkey/register/verify", buildJsonObject { put("credential", credential) }); Unit
+    }
+
+    /** The assertion options plus the state token to echo back. */
+    suspend fun passkeyLoginOptions(): Pair<String, String> = io {
+        val res = request("POST", "/v1/auth/passkey/login/options", auth = false).jsonObject
+        val raw = res.getValue("options").jsonObject
+        (raw["publicKey"]?.jsonObject ?: raw).toString() to res.str("state_token")
+    }
+
+    suspend fun passkeyLoginVerify(credential: String, stateToken: String): Session = io {
+        request("POST", "/v1/auth/passkey/login/verify", buildJsonObject { put("credential", credential); put("state_token", stateToken) }, auth = false)
+            .decode(Session.serializer())
     }
 
     // ---------- driver account ----------
@@ -485,6 +534,14 @@ object DriverApi {
     /** Live route from the driver's last GPS fix to the ride's next stop. */
     suspend fun rideRoute(rideId: String): RideRoute = io { request("GET", "/v1/driver/rides/$rideId/route").decode(RideRoute.serializer()) }
 
+    /** Stripe-hosted onboarding link (identity + bank), opened in the browser. */
+    suspend fun payoutOnboardUrl(): String = io { request("POST", "/v1/driver/payouts/onboard").jsonObject.str("url") }
+
+    suspend fun payoutStatus(): PayoutStatus = io { request("GET", "/v1/driver/payouts/status").decode(PayoutStatus.serializer()) }
+
+    /** STUN/TURN servers for a WebRTC call. */
+    suspend fun iceServers(): List<IceServerDto> = io { request("GET", "/v1/calls/ice-servers").decode(IceRes.serializer()).iceServers }
+
     /** Chat history, oldest first (also marks the rider's messages read). */
     suspend fun messages(rideId: String): List<RideMessage> = io {
         json.decodeFromJsonElement(ListSerializer(RideMessage.serializer()), request("GET", "/v1/rides/$rideId/messages"))
@@ -493,6 +550,18 @@ object DriverApi {
     suspend fun sendMessage(rideId: String, text: String): RideMessage = io {
         request("POST", "/v1/rides/$rideId/messages", buildJsonObject { put("text", text) }).decode(RideMessage.serializer())
     }
+
+    /** Rates the rider after a completed trip (once per trip). */
+    suspend fun rateRider(rideId: String, stars: Int, tags: List<String>) = io {
+        request("POST", "/v1/rides/$rideId/rating", buildJsonObject {
+            put("stars", stars)
+            put("tags", kotlinx.serialization.json.JsonArray(tags.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        })
+        Unit
+    }
+
+    /** The driver's own average over their last 500 rated trips; null average before the first. */
+    suspend fun myRating(): MyRating = io { request("GET", "/v1/me/rating").decode(MyRating.serializer()) }
 
     /** One call per debounced keystroke; reuse [sessionToken] for the whole search. */
     suspend fun autocomplete(input: String, sessionToken: String, lat: Double?, lng: Double?): List<PlaceSuggestion> = io {
@@ -517,11 +586,27 @@ object DriverApi {
         request("POST", "/v1/driver/rides/$rideId/start", buildJsonObject { put("pin", pin) }).decode(DriverRide.serializer())
     }
 
-    suspend fun complete(rideId: String): DriverRide = io { request("POST", "/v1/driver/rides/$rideId/complete").decode(DriverRide.serializer()) }
+    /** [reason] is required when the trip ends away from the destination (see EndEarlySheet). */
+    suspend fun complete(rideId: String, reason: String? = null): DriverRide = io {
+        request("POST", "/v1/driver/rides/$rideId/complete", buildJsonObject { reason?.let { put("reason", it) } }).decode(DriverRide.serializer())
+    }
 
     suspend fun cancel(rideId: String, reason: String): DriverState = io {
         request("POST", "/v1/driver/rides/$rideId/cancel", buildJsonObject { put("reason", reason) }).decode(DriverState.serializer())
     }
+
+    /** Emergency services contact + incident for an SOS on a trip. Returns the incident id. */
+    suspend fun sos(rideId: String?, lat: Double?, lng: Double?): String = io {
+        val body = buildJsonObject {
+            rideId?.let { put("ride_id", it) }
+            if (lat != null) put("lat", lat)
+            if (lng != null) put("lng", lng)
+        }
+        val res = request("POST", "/v1/safety/sos", body).jsonObject
+        res["id"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+    }
+
+    suspend fun sosSafe(id: String) = io { request("POST", "/v1/safety/sos/$id/safe", buildJsonObject {}) }
 
     // ---------- signed S3 media ----------
 
@@ -586,6 +671,20 @@ object DriverApi {
     suspend fun listMyMedia(): List<MediaItem> = io {
         json.decodeFromJsonElement(ListSerializer(MediaItem.serializer()), request("GET", "/v1/media/mine"))
     }
+
+    // ---------- public app config ----------
+
+    @Serializable
+    data class AppConfig(
+        @SerialName("support_phone") val supportPhone: String = "",
+        @SerialName("support_email") val supportEmail: String = "",
+        @SerialName("privacy_url") val privacyUrl: String = "",
+        @SerialName("terms_url") val termsUrl: String = "",
+        @SerialName("min_rider_version") val minRiderVersion: String = "",
+        @SerialName("min_driver_version") val minDriverVersion: String = "",
+    )
+
+    suspend fun appConfig(): DriverApi.AppConfig = io { request("GET", "/v1/config", null).decode(AppConfig.serializer()) }
 
     // ---------- plumbing ----------
 
@@ -693,6 +792,12 @@ fun errorMessage(error: Throwable): String = when ((error as? ApiException)?.cod
     "not_at_pickup" -> "You're not at the pickup yet. Get within a few hundred metres, then try again."
     "location_required" -> "We can't see your location. Turn on location and wait a moment, then try again."
     "implausible_location" -> "Your GPS jumped. Wait for a steady signal."
+    "passkey_challenge_expired" -> "That took too long. Try the passkey again."
+    "passkey_invalid", "passkey_options_failed" -> "That passkey didn't work. Log in with your number instead."
+    "no_passkey" -> "No Nova passkey on this phone yet. Log in with your number, then add one in Settings."
+    "passkey_unavailable" -> "Passkeys aren't available on this phone right now. Log in with your number."
+    "payments_unavailable" -> "Payouts aren't available yet."
+    "payments_failed" -> "Stripe couldn't be reached. Try again in a moment."
     "chat_closed" -> "Chat is closed for this trip."
     "empty_message" -> "Type a message first."
     "destination_limit" -> "You've used both destination filters for today. They reset at midnight."
@@ -705,8 +810,12 @@ fun errorMessage(error: Throwable): String = when ((error as? ApiException)?.cod
     "invalid_content_type" -> "Use a photo (JPG or PNG) or a PDF."
     "upload_failed" -> "The upload didn't finish. Try again."
     "s3_unavailable" -> "Document uploads are unavailable right now. Try again shortly."
+    "end_reason_required" -> "You're not at the drop-off yet. Choose why the trip is ending here."
     "wrong_pin" -> "That PIN doesn't match. Ask the rider to check their app."
     "unauthorized" -> "Please sign in again."
     "network_error" -> "No connection. Check your internet and try again."
     else -> "Something went wrong. Try again."
 }
+
+@kotlinx.serialization.Serializable
+data class MyRating(val average: Double? = null, val count: Long = 0)

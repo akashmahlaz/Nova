@@ -339,6 +339,7 @@ async fn expire_unmatched(st: &AppState, rider: Uuid) -> Result<(), ApiError> {
     .fetch_all(&st.pool)
     .await?;
     for (id, product, dropoff) in expired {
+        crate::payments::spawn_settle(st, id);
         notify(st, rider, "trip", "no_drivers", &format!("No {product} driver found"),
             &format!("Your ride to {dropoff} wasn't matched. You haven't been charged."), Some(id)).await;
     }
@@ -386,8 +387,13 @@ async fn book(
     let rider = require_user_id(&st, &headers)?;
     rate_limit(&st, "book", rider, 10, 60).await?;
 
-    if !matches!(req.payment_method.as_str(), "gpay" | "card" | "credit") {
+    // Cash is paid to the driver; card is charged through Stripe (see payments.rs).
+    if !matches!(req.payment_method.as_str(), "cash" | "card") {
         return Err(ApiError::BadRequest("invalid_payment_method"));
+    }
+    // A trip whose card was declined is paid first (Uber's rule); the app opens Payment failed.
+    if st.cfg.stripe.is_some() && !crate::payments::owed(&st, rider).await?.is_empty() {
+        return Err(ApiError::Conflict("payment_due"));
     }
     let pickup_name = clean(&req.pickup_name, 200);
     let dropoff_name = clean(&req.dropoff_name, 200);
@@ -441,6 +447,17 @@ async fn book(
     let id = Uuid::now_v7();
     let share_token = Uuid::new_v4().simple().to_string();
     let status = if req.scheduled_at.is_some() { "scheduled" } else { "requested" };
+    if req.payment_method == "card" && !crate::payments::takes_cards(&st, &quote.currency) {
+        return Err(ApiError::BadRequest("card_unavailable_here"));
+    }
+    // A card ride holds the upfront fare before a driver is asked, like Uber. Scheduled rides are
+    // charged when they end, because a hold only lasts about a week.
+    let hold = if req.payment_method == "card" && status == "requested" {
+        Some(crate::payments::hold(&st, rider, id, option.fare_cents, &quote.currency).await?)
+    } else {
+        None
+    };
+    let booked: Result<(), ApiError> = async {
     let mut tx = st.pool.begin().await?;
     let inserted = sqlx::query(
         "INSERT INTO rides (
@@ -517,7 +534,19 @@ async fn book(
         .execute(&mut *tx)
         .await?;
     }
+    if let Some(h) = &hold {
+        crate::payments::record_hold(&mut *tx, id, h, option.fare_cents, &quote.currency).await?;
+    }
     tx.commit().await?;
+    Ok(())
+    }
+    .await;
+    if let Err(e) = booked {
+        if let Some(h) = hold {
+            crate::payments::release(&st, h).await;
+        }
+        return Err(e);
+    }
     consume_quote(&st, req.quote_id).await?;
 
     tracing::info!(ride = %id, %rider, status, "ride booked");
@@ -638,6 +667,9 @@ async fn cancel(
     let ride = fetch_ride(&st, rider, id).await?.ok_or(ApiError::NotFound("ride_not_found"))?;
     if updated.is_none() && ride.status != "cancelled" {
         return Err(ApiError::Conflict("ride_not_cancellable"));
+    }
+    if updated.is_some() {
+        crate::payments::spawn_settle(&st, id);
     }
     if let Some(driver) = updated {
         dispatch::rider_cancelled(&st, id, driver).await;

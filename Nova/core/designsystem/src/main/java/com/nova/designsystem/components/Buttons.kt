@@ -1,5 +1,6 @@
 package com.nova.designsystem.components
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -50,7 +51,7 @@ fun NovaButton(
     Button(
         onClick = onClick,
         shapes = ButtonDefaults.shapesFor(height),
-        modifier = modifier.fillMaxWidth().height(height),
+        modifier = modifier.fillMaxWidth().heightIn(min = height),
         enabled = enabled,
         colors = colors,
         contentPadding = ButtonDefaults.contentPaddingFor(height),
@@ -72,7 +73,7 @@ fun NovaTonalButton(
     FilledTonalButton(
         onClick = onClick,
         shapes = ButtonDefaults.shapesFor(height),
-        modifier = modifier.height(height),
+        modifier = modifier.heightIn(min = height),
         colors = ButtonDefaults.filledTonalButtonColors(containerColor = containerColor, contentColor = contentColor),
         contentPadding = ButtonDefaults.contentPaddingFor(height),
     ) {
@@ -92,7 +93,7 @@ fun NovaOutlinedButton(
     OutlinedButton(
         onClick = onClick,
         shapes = ButtonDefaults.shapesFor(height),
-        modifier = modifier.height(height),
+        modifier = modifier.heightIn(min = height),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
         contentPadding = ButtonDefaults.contentPaddingFor(height),
@@ -144,7 +145,7 @@ fun NovaConnectedGroup(
                 onCheckedChange = { onSelect(index) },
                 modifier = Modifier
                     .weight(weights?.getOrNull(index) ?: 1f)
-                    .height(height)
+                    .heightIn(min = height)
                     .semantics { role = Role.RadioButton },
                 shapes = when (index) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()

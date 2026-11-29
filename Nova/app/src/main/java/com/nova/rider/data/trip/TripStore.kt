@@ -284,8 +284,8 @@ object TripStore {
     /** Ride type chosen on Ride options (a FareOption.productId). Null = the first option. */
     var productId: String? by mutableStateOf(null)
 
-    /** "gpay", "card" or "credit" (server values). */
-    var paymentMethod: String by mutableStateOf("gpay")
+    /** "cash" (the default) or "card" (server values). */
+    var paymentMethod: String by mutableStateOf("cash")
 
     /** Set when booking for someone else; null = the rider is riding. Change it with [rideFor]. */
     var passenger: Passenger? by mutableStateOf(null)

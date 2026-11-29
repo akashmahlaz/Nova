@@ -1,5 +1,10 @@
 package com.nova.rider.feature.trip
 
+import com.nova.designsystem.components.NovaOutlinedButton
+import com.nova.designsystem.theme.NovaTheme
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -129,7 +134,7 @@ fun ChatScreen(nav: Navigator) {
     }
     val eta = com.nova.rider.data.trip.LiveRide.fixFor(ride?.id)?.etaSeconds
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size) }
-    Column(Modifier.fillMaxSize().background(c.surface).imePadding()) {
+    Column(Modifier.fillMaxSize().background(c.surface).readableWidth().imePadding()) {
         Row(
             Modifier.fillMaxWidth().background(c.surfaceContainerLow).statusBarsPadding().padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -196,7 +201,7 @@ fun ChatScreen(nav: Navigator) {
         error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.error) }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("On my way", "Can you wait 2 min?", "I’m at the entrance").forEach { q ->
-                Surface(onClick = { send(q) }, enabled = canSend, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, c.outline), color = Color.Transparent, modifier = Modifier.height(40.dp)) {
+                Surface(onClick = { send(q) }, enabled = canSend, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, c.outline), color = Color.Transparent, modifier = Modifier.heightIn(min = 40.dp)) {
                     Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) { Text(q, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
                 }
             }
@@ -205,7 +210,7 @@ fun ChatScreen(nav: Navigator) {
             Modifier.fillMaxWidth().background(c.surfaceContainerLow).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.weight(1f).height(56.dp).clip(CircleShape).background(c.surfaceContainerHighest).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 56.dp).clip(CircleShape).background(c.surfaceContainerHighest).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) Text("Message $driverName", fontSize = 16.sp, color = c.onSurfaceVariant)
                 BasicTextField(
                     draft, { draft = it.take(1000) }, Modifier.fillMaxWidth(), singleLine = true, enabled = canSend,
@@ -233,53 +238,126 @@ private fun clockTime(iso: String): String =
 fun CallScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
     val context = androidx.compose.ui.platform.LocalContext.current
-    val driver = TripStore.ride?.driver
-    // Calls go through the phone's dialer (it owns mute, speaker and the call itself). This screen
-    // only stays up when there's no number to call yet.
-    LaunchedEffect(driver?.phone) {
-        driver?.phone?.let { phone ->
-            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:$phone"))) }
-            nav.back()
+    val call = com.nova.rider.data.calls.RideCall
+    val ride = TripStore.ride
+    val driver = ride?.driver
+    val name = driver?.firstName ?: "your driver"
+    val callable = ride != null && ride.status in setOf("accepted", "arriving", "in_progress")
+    // The microphone is asked for at the first call (placing or answering one).
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val askMic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+        val action = pendingAction
+        pendingAction = null
+        if (ok) action?.invoke() else if (call.phase == com.nova.rider.data.calls.RideCall.Phase.Incoming) call.decline()
+    }
+    fun withMic(action: () -> Unit) {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) action()
+        else { pendingAction = action; askMic.launch(android.Manifest.permission.RECORD_AUDIO) }
+    }
+    // Opening this screen with no call going places one.
+    LaunchedEffect(Unit) {
+        if (call.phase == com.nova.rider.data.calls.RideCall.Phase.Ended) call.dismiss()
+        if (call.phase == com.nova.rider.data.calls.RideCall.Phase.Idle && callable && ride != null) withMic { call.start(ride.id) }
+    }
+    // After a call ends: show why for a moment, then go back (not when there's something to read).
+    LaunchedEffect(call.phase, call.endReason) {
+        if (call.phase == com.nova.rider.data.calls.RideCall.Phase.Ended && call.endReason !in setOf("unavailable", "busy", "failed", "closed")) {
+            delay(1_500); call.dismiss(); nav.back()
         }
+    }
+    androidx.activity.compose.BackHandler(enabled = call.busy) { /* hang up with the button, not by accident */ }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(call.connectedAt) { while (call.connectedAt != null) { now = System.currentTimeMillis(); delay(1_000) } }
+    val phase = call.phase
+    val ringing = phase == com.nova.rider.data.calls.RideCall.Phase.Outgoing || phase == com.nova.rider.data.calls.RideCall.Phase.Incoming
+    val status = when (phase) {
+        com.nova.rider.data.calls.RideCall.Phase.Outgoing -> "Calling $name…"
+        com.nova.rider.data.calls.RideCall.Phase.Incoming -> "$name is calling"
+        com.nova.rider.data.calls.RideCall.Phase.Connecting -> "Connecting…"
+        com.nova.rider.data.calls.RideCall.Phase.Active -> call.connectedAt?.let { val s = (now - it) / 1000; "%d:%02d".format(s / 60, s % 60) } ?: ""
+        com.nova.rider.data.calls.RideCall.Phase.Ended -> when (call.endReason) {
+            "unavailable" -> "${driver?.firstName ?: "Your driver"} can't take calls right now. Send a message instead."
+            "busy" -> "${driver?.firstName ?: "Your driver"} is on another call. Send a message instead."
+            "declined" -> if (call.endedHere) "Call declined" else "${driver?.firstName ?: "Your driver"} declined the call"
+            "missed" -> if (call.endedHere) "No answer" else "Missed call"
+            "failed" -> "The call couldn't connect. Try again or send a message."
+            "closed" -> "Calls are only open while your driver is assigned."
+            else -> "Call ended"
+        }
+        com.nova.rider.data.calls.RideCall.Phase.Idle -> if (!callable) "You can call once a driver accepts" else ""
     }
     val ring = rememberInfiniteTransition(label = "ring")
     val t by ring.animateFloat(0f, 1f, infiniteRepeatable(tween(2000, easing = LinearEasing), RepeatMode.Restart), label = "t")
     val ink = c.onPrimaryContainer
     Column(
-        Modifier.fillMaxSize().background(c.primaryContainer).statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 40.dp),
+        Modifier.fillMaxSize().background(c.primaryContainer).readableWidth().statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(
-            Modifier.height(32.dp).clip(CircleShape).background(ink.copy(alpha = 0.1f)).padding(horizontal = 12.dp),
+            Modifier.heightIn(min = 32.dp).clip(CircleShape).background(ink.copy(alpha = 0.1f)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(NovaIcons.Lock, null, Modifier.size(14.dp), tint = ink)
-            Text("Calls use your phone's dialer", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ink)
+            Text("Calling via Nova · numbers hidden", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ink)
         }
         Box(Modifier.padding(top = 24.dp).size(220.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(220.dp).graphicsLayer { val s = 0.7f + 0.4f * t; scaleX = s; scaleY = s; alpha = 0.25f * (1f - t) }.clip(CircleShape).background(c.primary))
+            if (ringing) Box(Modifier.size(220.dp).graphicsLayer { val s = 0.7f + 0.4f * t; scaleX = s; scaleY = s; alpha = 0.25f * (1f - t) }.clip(CircleShape).background(c.primary))
             ShapeBadge(NovaShape.Cookie, 160.dp, Color.White) { Text(driver?.initials ?: "", fontSize = 52.sp, fontWeight = FontWeight.ExtraBold, color = ink) }
         }
         Text(driver?.firstName ?: "Your driver", style = MaterialTheme.typography.headlineLarge, color = ink, modifier = Modifier.padding(top = 12.dp))
-        Text(if (driver == null) "You can call once a driver accepts" else "Opening your dialer…", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = ink)
+        Text(status, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilledIconButton(
-                    onClick = { nav.replaceTop(Chat) },
-                    shapes = IconButtonDefaults.shapes(CircleShape, RoundedCornerShape(28.dp)),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = ink.copy(alpha = 0.1f), contentColor = ink),
-                    modifier = Modifier.size(80.dp),
-                ) { Icon(NovaIcons.Msg, "Message", Modifier.size(28.dp)) }
-                Text("Message", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ink)
+        if (phase == com.nova.rider.data.calls.RideCall.Phase.Incoming) {
+            // Full-screen ring: Decline / Accept.
+            Row(horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledIconButton(
+                        onClick = { call.decline() },
+                        shapes = IconButtonDefaults.shapes(CircleShape, RoundedCornerShape(28.dp)),
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.error, contentColor = Color.White),
+                        modifier = Modifier.size(80.dp),
+                    ) { Icon(NovaIcons.Endcall, "Decline", Modifier.size(32.dp)) }
+                    Text("Decline", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ink)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledIconButton(
+                        onClick = { withMic { call.accept() } },
+                        shapes = IconButtonDefaults.shapes(CircleShape, RoundedCornerShape(28.dp)),
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = NovaTheme.colors.success, contentColor = Color.White),
+                        modifier = Modifier.size(80.dp),
+                    ) { Icon(NovaIcons.Phone, "Accept", Modifier.size(32.dp)) }
+                    Text("Accept", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ink)
+                }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                if (call.busy) {
+                    CallToggle("Mute", if (call.muted) NovaIcons.Micoff else NovaIcons.Mic, call.muted) { call.toggleMute() }
+                    CallToggle("Speaker", NovaIcons.Speaker, call.speaker) { call.toggleSpeaker() }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledIconButton(
+                        onClick = { if (!call.busy) { call.dismiss(); nav.replaceTop(Chat) } else nav.go(Chat) },
+                        shapes = IconButtonDefaults.shapes(CircleShape, RoundedCornerShape(28.dp)),
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = ink.copy(alpha = 0.1f), contentColor = ink),
+                        modifier = Modifier.size(80.dp),
+                    ) { Icon(NovaIcons.Msg, "Message", Modifier.size(28.dp)) }
+                    Text("Message", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ink)
+                }
+            }
+            if (call.busy) FilledIconButton(
+                onClick = { call.hangup() },
+                shapes = IconButtonDefaults.shapes(CircleShape, RoundedCornerShape(28.dp)),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.error, contentColor = Color.White),
+                modifier = Modifier.padding(top = 18.dp).size(width = 200.dp, height = 80.dp),
+            ) { Icon(NovaIcons.Endcall, "End call", Modifier.size(32.dp)) }
+            else Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NovaOutlinedButton("Close", onClick = { call.dismiss(); nav.back() }, modifier = Modifier.weight(1f))
+                if (callable && ride != null && phase != com.nova.rider.data.calls.RideCall.Phase.Idle) NovaButton(
+                    "Call again", onClick = { call.dismiss(); withMic { call.start(ride.id) } }, modifier = Modifier.weight(1f), height = 56.dp,
+                )
             }
         }
-        FilledIconButton(
-            onClick = { nav.back() },
-            shapes = IconButtonDefaults.shapes(CircleShape, RoundedCornerShape(28.dp)),
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.error, contentColor = Color.White),
-            modifier = Modifier.padding(top = 18.dp).size(width = 200.dp, height = 80.dp),
-        ) { Icon(NovaIcons.Endcall, "End call", Modifier.size(32.dp)) }
     }
 }
 
@@ -331,7 +409,7 @@ fun ShareTripScreen(nav: Navigator) {
     Box(Modifier.fillMaxSize()) {
         EnRouteMap()
         ModalBottomSheet(onDismissRequest = { nav.back() }, sheetState = sheet, containerColor = c.surface) {
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Share your trip", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 32.sp))
                     Text("They'll see your live location, car and ETA until you arrive.", fontSize = 15.sp, color = c.onSurfaceVariant)
@@ -380,7 +458,7 @@ fun ShareTripScreen(nav: Navigator) {
                             }
                         },
                         enabled = link.isNotBlank(),
-                        shape = CircleShape, color = c.secondaryContainer, contentColor = c.onSecondaryContainer, modifier = Modifier.height(40.dp),
+                        shape = CircleShape, color = c.secondaryContainer, contentColor = c.onSecondaryContainer, modifier = Modifier.heightIn(min = 40.dp),
                     ) {
                         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(if (copied) NovaIcons.Check else NovaIcons.Copy, null, Modifier.size(16.dp))
@@ -436,12 +514,12 @@ fun CancelRideScreen(nav: Navigator) {
     Box(Modifier.fillMaxSize()) {
         EnRouteMap()
         ModalBottomSheet(onDismissRequest = { nav.back() }, sheetState = sheet, containerColor = c.surface) {
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Cancel this ride?", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 32.sp))
                     val free = fee == 0L
                     Row(
-                        Modifier.height(32.dp).clip(RoundedCornerShape(10.dp)).background(if (free) NovaPalette.Mint else c.errorContainer).padding(horizontal = 12.dp),
+                        Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(10.dp)).background(if (free) NovaPalette.Mint else c.errorContainer).padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val fg = if (free) NovaPalette.OnMint else c.onErrorContainer
@@ -475,7 +553,7 @@ fun CancelRideScreen(nav: Navigator) {
                             else -> RoundedCornerShape(4.dp)
                         }
                         Row(
-                            Modifier.fillMaxWidth().height(56.dp).clip(shape).background(if (on) c.errorContainer else c.surfaceContainer)
+                            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(if (on) c.errorContainer else c.surfaceContainer)
                                 .selectable(on, onClick = { reason = i }, role = Role.RadioButton).padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {

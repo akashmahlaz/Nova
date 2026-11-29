@@ -1,5 +1,7 @@
 package com.nova.rider.feature.auth
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -73,7 +76,7 @@ internal fun CountryCodeButton(country: Country?, onClick: () -> Unit, modifier:
     val c = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        modifier = modifier.height(56.dp),
+        modifier = modifier.heightIn(min = 56.dp),
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, c.outline),
         color = c.surface,
@@ -114,7 +117,7 @@ internal fun PhoneRow(country: Country?, value: String, onCountryClick: () -> Un
         OutlinedTextField(
             value = value,
             onValueChange = { v -> onValue(v.filter { it.isDigit() || it == ' ' }.take(13)) },
-            modifier = Modifier.weight(1f).height(56.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 56.dp),
             placeholder = { Text("Mobile number", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant) },
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
             singleLine = true,
@@ -133,6 +136,7 @@ internal fun PhoneRow(country: Country?, value: String, onCountryClick: () -> Un
 @Composable
 internal fun TermsText() {
     val c = MaterialTheme.colorScheme
+    val context = LocalContext.current
     Text(
         buildAnnotatedString {
             append("By continuing you agree to Nova's ")
@@ -144,7 +148,13 @@ internal fun TermsText() {
         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
         color = c.onSurfaceVariant,
         textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                com.nova.rider.data.AppConfigStore.termsUrl?.let { url ->
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                }
+            },
     )
 }
 
@@ -172,6 +182,7 @@ fun SignUpPhoneScreen(nav: Navigator) {
         Column(
             Modifier
                 .fillMaxSize()
+                .readableWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
             NovaTopBar(onBack = { nav.back() })
@@ -299,6 +310,7 @@ fun LoginScreen(nav: Navigator) {
         Column(
             Modifier
                 .fillMaxSize()
+                .readableWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
             NovaTopBar(onBack = { nav.back() })
@@ -385,7 +397,7 @@ fun LoginScreen(nav: Navigator) {
                         shape = RoundedCornerShape(20.dp),
                         color = c.secondaryContainer,
                         contentColor = c.onSecondaryContainer,
-                        modifier = Modifier.fillMaxWidth().height(68.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp),
                     ) {
                         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             ShapeBadge(NovaShape.Cookie, 42.dp, c.primaryContainer) {

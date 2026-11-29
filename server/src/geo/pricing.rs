@@ -167,12 +167,14 @@ async fn update_surge(st: &AppState) -> Result<(), ApiError> {
         let requests: i64 = counts.into_iter().flatten().sum();
 
         let centre = LatLng::from(cell);
-        let nearby: Vec<String> = redis::cmd("GEOSEARCH")
-            .arg(crate::drivers::ONLINE_KEY)
-            .arg("FROMLONLAT").arg(centre.lng()).arg(centre.lat())
-            .arg("BYRADIUS").arg(SUPPLY_RADIUS_KM).arg("km")
-            .query_async(&mut redis)
-            .await?;
+        // Supply around the hexagon from the live H3 index (same grid_disk query dispatch uses),
+        // so surge and dispatch agree on who counts as "nearby" without a geohash scan.
+        let keys = crate::drivers::nearby_cell_keys(centre.lat(), centre.lng(), SUPPLY_RADIUS_KM).unwrap_or_default();
+        let nearby: Vec<String> = if keys.is_empty() {
+            Vec::new()
+        } else {
+            redis::cmd("SUNION").arg(&keys).query_async(&mut redis).await?
+        };
         let free = crate::drivers::count_free(st, &nearby).await?;
 
         let cap = match super::area_at(st, super::LatLng { lat: centre.lat(), lng: centre.lng() }).await? {

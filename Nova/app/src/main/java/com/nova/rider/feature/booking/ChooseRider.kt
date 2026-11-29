@@ -1,5 +1,7 @@
 package com.nova.rider.feature.booking
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -155,7 +157,7 @@ fun ChooseRiderScreen(nav: Navigator, then: String) {
     val others = contacts.filter { it.onNova != true && it.phone !in recentPhones && matches(it.name, it.phone) }
     val onNovaOf = contacts.associate { it.phone to it.onNova }
 
-    Column(Modifier.fillMaxSize().background(c.surface).imePadding()) {
+    Column(Modifier.fillMaxSize().background(c.surface).readableWidth().imePadding()) {
         NovaTopBar(onBack = { nav.back() })
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
@@ -307,7 +309,7 @@ private fun ContactsPermissionCard(blocked: Boolean, onAllow: () -> Unit, onOpen
 private fun SearchPill(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     Row(
-        modifier.fillMaxWidth().height(52.dp).clip(CircleShape).background(c.surfaceContainerHigh).padding(horizontal = 16.dp),
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(CircleShape).background(c.surfaceContainerHigh).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(NovaIcons.Search, null, tint = c.onSurfaceVariant)

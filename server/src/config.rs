@@ -27,11 +27,54 @@ pub struct Config {
     /// Public web origin for shareable links (ride tracking: `{public_web_url}/track/<token>`).
     /// Must match the App Link host in the Android manifest so links open the app when installed.
     pub public_web_url: String,
+    /// Human support line shown in both apps (empty = the call action is hidden, never a
+    /// placeholder number). Set `SUPPORT_PHONE` in production.
+    pub support_phone: String,
+    /// Support email for people who can't call (empty = hidden).
+    pub support_email: String,
+    /// Firebase Cloud Messaging server key (legacy `key=…` or the project id for v1). Empty =
+    /// pushes are disabled until the operator configures it.
+    pub fcm_server_key: Option<String>,
+    /// Firebase project id (used with the v1 send API once the server key is set up properly).
+    pub fcm_project_id: Option<String>,
+    /// Legal pages opened from sign-up and Settings. Default to the public site.
+    pub privacy_url: String,
+    pub terms_url: String,
     /// Development only: new driver applications are approved at once instead of waiting for
     /// an admin (`PATCH /v1/admin/drivers/{id}`). Never enable in production.
     pub driver_auto_approve: bool,
     /// Private AWS S3 bucket for signed media uploads/downloads across Rider, Driver, and Admin.
     pub s3: Option<S3Config>,
+    /// Card payments and driver payouts. `None` = cash only (card booking returns 503).
+    pub stripe: Option<StripeConfig>,
+    /// In-app voice calls: STUN/TURN servers handed to both apps for WebRTC.
+    pub ice: IceConfig,
+}
+
+#[derive(Clone)]
+pub struct StripeConfig {
+    /// `sk_test_...` in development, `sk_live_...` in production. Server only.
+    pub secret_key: String,
+    /// `pk_test_...` / `pk_live_...`, sent to the apps for PaymentSheet.
+    pub publishable_key: String,
+    /// `whsec_...`, verifies `POST /v1/payments/webhook`.
+    pub webhook_secret: Option<String>,
+    /// Lowercase ISO currencies cards are taken in (the Stripe account's markets), e.g. ["nzd"].
+    /// Areas in other currencies stay cash only.
+    pub currencies: Vec<String>,
+    /// Country new driver payout accounts are created in (Stripe Connect), e.g. "NZ".
+    pub connect_country: String,
+}
+
+#[derive(Clone)]
+pub struct IceConfig {
+    /// STUN URLs, e.g. `stun:stun.l.google.com:19302`.
+    pub stun_urls: Vec<String>,
+    /// TURN relay (coturn) for networks that block direct calls. Without it calls still work on
+    /// most Wi-Fi but often fail on mobile data behind carrier NAT.
+    pub turn_urls: Vec<String>,
+    pub turn_username: Option<String>,
+    pub turn_password: Option<String>,
 }
 
 #[derive(Clone)]
@@ -88,6 +131,12 @@ impl Config {
             _ => None,
         };
 
+        // One canonical origin for share links and the legal pages.
+        let public_web_url = optional("PUBLIC_WEB_URL")
+            .unwrap_or_else(|| "https://nova-web-production.punjab.fireclaw.in".into())
+            .trim_end_matches('/')
+            .to_string();
+
         Ok(Self {
             database_url: required("DATABASE_URL")?,
             redis_url: optional("REDIS_URL").unwrap_or_else(|| "redis://127.0.0.1:6379".into()),
@@ -104,10 +153,11 @@ impl Config {
             passkey_assetlinks_fingerprint: optional("PASSKEY_ASSETLINKS_FINGERPRINT")
                 .unwrap_or_default(),
             google_maps_api_key: optional("GOOGLE_MAPS_API_KEY"),
-            public_web_url: optional("PUBLIC_WEB_URL")
-                .unwrap_or_else(|| "https://nova-web-production.punjab.fireclaw.in".into())
-                .trim_end_matches('/')
-                .to_string(),
+            public_web_url: public_web_url.clone(),
+            support_phone: optional("SUPPORT_PHONE").unwrap_or_default(),
+            support_email: optional("SUPPORT_EMAIL").unwrap_or_default(),
+            privacy_url: optional("PRIVACY_URL").unwrap_or_else(|| format!("{public_web_url}/privacy")),
+            terms_url: optional("TERMS_URL").unwrap_or_else(|| format!("{public_web_url}/terms")),
             driver_auto_approve: optional("DRIVER_AUTO_APPROVE").is_some_and(|v| v == "true"),
             s3: match (
                 optional("AWS_S3_BUCKET"),
@@ -120,6 +170,31 @@ impl Config {
                 }
                 _ => None,
             },
+            stripe: match (optional("STRIPE_SECRET_KEY"), optional("STRIPE_PUBLISHABLE_KEY")) {
+                (Some(secret_key), Some(publishable_key)) => Some(StripeConfig {
+                    secret_key,
+                    publishable_key,
+                    webhook_secret: optional("STRIPE_WEBHOOK_SECRET"),
+                    currencies: optional("STRIPE_CURRENCIES")
+                        .unwrap_or_else(|| "nzd".into())
+                        .split(',')
+                        .map(|c| c.trim().to_ascii_lowercase())
+                        .filter(|c| c.len() == 3)
+                        .collect(),
+                    connect_country: optional("STRIPE_CONNECT_COUNTRY").unwrap_or_else(|| "NZ".into()),
+                }),
+                _ => None,
+            },
+            ice: IceConfig {
+                stun_urls: list(optional("STUN_URLS").unwrap_or_else(|| "stun:stun.l.google.com:19302".into())),
+                turn_urls: list(optional("TURN_URLS").unwrap_or_default()),
+                turn_username: optional("TURN_USERNAME"),
+                turn_password: optional("TURN_PASSWORD"),
+            },
         })
     }
+}
+
+fn list(raw: String) -> Vec<String> {
+    raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }

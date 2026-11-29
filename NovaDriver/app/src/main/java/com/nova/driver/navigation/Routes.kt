@@ -29,6 +29,8 @@ import kotlinx.serialization.Serializable
 @Serializable data object Arrived : Route
 @Serializable data object OnTrip : Route
 @Serializable data object Complete : Route
+/** In-app voice call with the rider (outgoing, incoming ring, in call). */
+@Serializable data object Call : Route
 
 // Earnings, account & support
 @Serializable data object Earnings : Route

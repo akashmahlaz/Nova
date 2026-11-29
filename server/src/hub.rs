@@ -4,7 +4,11 @@
 //! `GET /v1/ws` with `Authorization: Bearer <access token>` (header only, so tokens never land in
 //! URL logs). The server pushes events; the one thing apps send is the driver's GPS, as
 //! `{"type":"location","lat":..,"lng":..}` every few seconds, which is cheaper than an HTTP
-//! request per fix. Every other action goes through the normal HTTP endpoints, which keeps
+//! request per fix. Pings go through `drivers::ingest_location`, which validates the jump, stores
+//! the position for dispatch, map-matches it onto the live route, and then broadcasts it to the
+//! rider here — so riders see the car on the road, not the raw GPS drift. In-app voice calls are
+//! signalled here too (`{"type":"call",..}`, see calls.rs), because they need to reach the other
+//! phone at once. Every other action goes through the normal HTTP endpoints, which keeps
 //! writes validated and idempotent in one place. Riders get `driver_location` events back. If the socket drops, nothing is lost: each
 //! app re-reads its state over HTTP when it reconnects (the server sends `hello` on connect).
 //!
@@ -141,7 +145,11 @@ async fn serve(st: AppState, user: Uuid, mut socket: WebSocket) {
 
 /// Handles one message from an app. Replies only with errors, so a ping costs no downstream bytes.
 async fn handle(st: &AppState, user: Uuid, is_driver: &mut Option<bool>, text: &str) -> Option<Value> {
-    let msg: Inbound = serde_json::from_str(text).ok()?;
+    let raw: Value = serde_json::from_str(text).ok()?;
+    if raw["type"] == "call" {
+        return crate::calls::relay(st, user, &raw).await;
+    }
+    let msg: Inbound = serde_json::from_value(raw).ok()?;
     if msg.kind != "location" {
         return None;
     }

@@ -1,5 +1,7 @@
 package com.nova.rider.feature.booking
 
+import androidx.compose.foundation.layout.heightIn
+import com.nova.rider.feature.common.readableWidth
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -135,6 +137,15 @@ fun RideOptionsScreen(nav: Navigator) {
         TripStore.dropExpiredQuote()
         if (TripStore.quote == null) TripStore.requestQuote()
     }
+    // Minutes for the nearest free car of each type, refreshed while this screen is open.
+    var etaSeconds by remember { mutableStateOf<Map<String, Long>?>(null) }
+    LaunchedEffect(pickupPlace) {
+        val at = pickupPlace?.point ?: return@LaunchedEffect
+        while (true) {
+            runCatching { com.nova.rider.data.auth.NovaApi.nearbyCars(at) }.onSuccess { etaSeconds = it.etaSeconds }
+            kotlinx.coroutines.delay(15_000)
+        }
+    }
     val options = quote?.options.orEmpty()
     // The chosen ride type lives in TripStore so Schedule books the same one.
     val selected = options.firstOrNull { it.productId == TripStore.productId } ?: options.firstOrNull()
@@ -145,9 +156,13 @@ fun RideOptionsScreen(nav: Navigator) {
         position = CameraPosition.fromLatLngZoom((pickupPlace?.point ?: GeoPoint(0.0, 0.0)).toLatLng(), if (pickupPlace != null) 13f else 2f)
     }
     val route = remember(quote?.polyline) { decodeRoute(quote?.polyline.orEmpty()) }
-    LaunchedEffect(route, sheetHeightPx) {
+    // Fit the route once the sheet has a size. Keyed on "measured", not the height itself:
+    // selecting a ride type animates the sheet, and re-fitting the camera every frame of that
+    // animation raced the map and could crash it.
+    val sheetMeasured = sheetHeightPx > 0
+    LaunchedEffect(route, sheetMeasured) {
         val points = route.ifEmpty { listOfNotNull(pickupPlace?.point?.toLatLng(), dropoffPlace?.point?.toLatLng()) }
-        if (sheetHeightPx > 0) camera.fitTo(points, paddingPx = with(density) { 48.dp.roundToPx() })
+        if (sheetMeasured) camera.fitTo(points, paddingPx = with(density) { 48.dp.roundToPx() })
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -185,6 +200,20 @@ fun RideOptionsScreen(nav: Navigator) {
                     }
                     Text(subtitle, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.onSurfaceVariant)
                 }
+                // Uber-style demand notice: prices already include it; tap for the usual price.
+                quote?.surgeMultiplier?.takeIf { it > 1.0 }?.let { surge ->
+                    Surface(
+                        onClick = { nav.go(com.nova.rider.navigation.Surge) },
+                        shape = RoundedCornerShape(16.dp), color = c.tertiaryContainer, contentColor = c.onTertiaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(NovaIcons.TrendUp, null, Modifier.size(18.dp))
+                            Text("Fares are higher due to demand · ${"%.1f".format(surge)}×", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Icon(NovaIcons.Chev, null, Modifier.size(18.dp))
+                        }
+                    }
+                }
                 when {
                     TripStore.quoting && quote == null -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                         ContainedLoadingIndicator()
@@ -203,21 +232,40 @@ fun RideOptionsScreen(nav: Navigator) {
                     else -> Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         options.forEachIndexed { i, r ->
                             RideRow(
-                                // Driver ETAs ("3 min away") need live drivers (phase 3); until then
-                                // the row shows the product's description from the server.
-                                name = r.name, seats = r.seats, meta = r.description, price = price(r.fareCents),
+                                // "4 min away" from the nearest free car of this type (an estimate
+                                // from its distance); scheduled rides don't need one.
+                                name = r.name, seats = r.seats,
+                                meta = when {
+                                    scheduling || etaSeconds == null -> r.description
+                                    else -> etaSeconds?.get(r.productId)?.let { "${((it + 59) / 60).coerceAtLeast(1)} min away · ${r.description}" }
+                                        ?: "No cars nearby right now"
+                                },
+                                price = price(r.fareCents),
                                 selected = r.productId == selected?.productId, first = i == 0, last = i == options.lastIndex,
                                 onClick = { TripStore.productId = r.productId },
                             )
                         }
                     }
                 }
+                // Cash always; Card only where the server charges cards in this currency and the
+                // rider has saved one (the server charges the newest card).
+                LaunchedEffect(Unit) { com.nova.rider.data.payments.Payments.refreshIfNeeded() }
+                val cardOk = com.nova.rider.data.payments.Payments.cardAvailable(quote?.currency)
+                val methods = if (cardOk) PAYMENT_METHODS else PAYMENT_METHODS.filter { it.first == "cash" }
+                LaunchedEffect(cardOk) { if (!cardOk && TripStore.paymentMethod != "cash") TripStore.paymentMethod = "cash" }
                 NovaConnectedGroup(
-                    options = PAYMENT_METHODS.map { it.second },
-                    selectedIndex = PAYMENT_METHODS.indexOfFirst { it.first == TripStore.paymentMethod }.coerceAtLeast(0),
-                    onSelect = { TripStore.paymentMethod = PAYMENT_METHODS[it].first }, height = 40.dp,
+                    options = methods.map { (id, label) ->
+                        if (id == "card") com.nova.rider.data.payments.Payments.chargedCard?.let { "•••• ${it.last4}" } ?: label else label
+                    },
+                    selectedIndex = methods.indexOfFirst { it.first == TripStore.paymentMethod }.coerceAtLeast(0),
+                    onSelect = { TripStore.paymentMethod = methods[it].first }, height = 40.dp,
                     checkedContainer = c.secondaryContainer, checkedContent = c.onSecondaryContainer,
                 )
+                if (!cardOk && com.nova.rider.data.payments.Payments.takesCardsIn(quote?.currency)) {
+                    androidx.compose.material3.TextButton(onClick = { nav.go(com.nova.rider.navigation.Wallet) }) {
+                        Text("Add a card to pay by card", fontWeight = FontWeight.Bold)
+                    }
+                }
                 TripStore.passenger?.let { p ->
                     InputChip(
                         selected = true,
@@ -254,7 +302,7 @@ fun RideOptionsScreen(nav: Navigator) {
                                     }
                                 },
                                 enabled = selected != null && !TripStore.booking,
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
                                 shapes = SplitButtonDefaults.leadingButtonShapesFor(64.dp),
                                 contentPadding = SplitButtonDefaults.leadingButtonContentPaddingFor(64.dp),
                             ) {
@@ -292,7 +340,7 @@ fun RideOptionsScreen(nav: Navigator) {
 }
 
 /** Server payment values with their labels, in the order shown. */
-private val PAYMENT_METHODS = listOf("gpay" to "GPay", "card" to "Card", "credit" to "Credit")
+private val PAYMENT_METHODS = listOf("cash" to "Cash", "card" to "Card")
 
 fun paymentLabel(method: String): String = PAYMENT_METHODS.firstOrNull { it.first == method }?.second ?: method
 
@@ -307,9 +355,11 @@ private fun RideRow(name: String, seats: Int, meta: String, price: String, selec
     val content = if (selected) c.onPrimaryContainer else c.onSurface
     Row(
         Modifier
-            .padding(vertical = margin)
+            // The spatial spring overshoots: unclamped, the row losing selection animates its
+            // margin and corners below 0 dp and Compose throws (tapping Go/Comfort crashed).
+            .padding(vertical = margin.coerceAtLeast(0.dp))
             .fillMaxWidth()
-            .clip(RoundedCornerShape(top, top, bottom, bottom))
+            .clip(RoundedCornerShape(top.coerceAtLeast(0.dp), top.coerceAtLeast(0.dp), bottom.coerceAtLeast(0.dp), bottom.coerceAtLeast(0.dp)))
             .background(container)
             .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
             .padding(start = 10.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
@@ -368,7 +418,7 @@ fun ScheduleScreen(nav: Navigator) {
     val option = quote?.options?.let { o -> o.firstOrNull { it.productId == TripStore.productId } ?: o.firstOrNull() }
     val fare = option?.let { TripFormat.money(it.fareCents, quote.currency) }
     Column(
-        Modifier.fillMaxSize().background(c.surface).statusBarsPadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        Modifier.fillMaxSize().background(c.surface).readableWidth().statusBarsPadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         IconButton(onClick = { nav.back() }) { Icon(NovaIcons.Close, "Close") }
@@ -386,7 +436,7 @@ fun ScheduleScreen(nav: Navigator) {
                 val radius by animateDpAsState(if (on) 40.dp else 20.dp, MaterialTheme.motionScheme.fastSpatialSpec())
                 val bg by animateColorAsState(if (on) c.primary else c.surfaceContainerHigh, MaterialTheme.motionScheme.defaultEffectsSpec())
                 Column(
-                    Modifier.weight(1f).height(80.dp).clip(RoundedCornerShape(radius)).background(bg)
+                    Modifier.weight(1f).heightIn(min = 80.dp).clip(RoundedCornerShape(radius)).background(bg)
                         .selectable(on, onClick = { day = i }, role = Role.RadioButton),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
@@ -461,7 +511,7 @@ fun ScheduleScreen(nav: Navigator) {
 private fun AmPm(text: String, on: Boolean, shape: RoundedCornerShape, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Box(
-        Modifier.fillMaxWidth().height(43.dp).clip(shape).background(if (on) c.tertiaryContainer else c.surfaceContainerHighest)
+        Modifier.fillMaxWidth().heightIn(min = 43.dp).clip(shape).background(if (on) c.tertiaryContainer else c.surfaceContainerHighest)
             .selectable(on, onClick = onClick, role = Role.RadioButton),
         contentAlignment = Alignment.Center,
     ) { Text(text, fontSize = 15.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Bold, color = if (on) c.onTertiaryContainer else c.onSurfaceVariant) }
@@ -469,7 +519,7 @@ private fun AmPm(text: String, on: Boolean, shape: RoundedCornerShape, onClick: 
 
 @Composable
 private fun SmallOutlined(text: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), color = Color.Transparent, modifier = Modifier.height(36.dp)) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), color = Color.Transparent, modifier = Modifier.heightIn(min = 36.dp)) {
         Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(text, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
     }
 }

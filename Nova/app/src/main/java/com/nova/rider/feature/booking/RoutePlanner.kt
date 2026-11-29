@@ -1,5 +1,6 @@
 package com.nova.rider.feature.booking
 
+import androidx.compose.foundation.layout.heightIn
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -288,7 +289,7 @@ private fun RouteFieldRow(
     // Focus follows the planner (e.g. after a pick it jumps to the next empty field).
     LaunchedEffect(active) { if (active) focus.requestFocus() }
     Row(
-        Modifier.fillMaxWidth().height(56.dp).clip(shape).background(container)
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(container)
             .then(if (active) Modifier.border(2.dp, c.primary, shape) else Modifier)
             .padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
