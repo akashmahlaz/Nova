@@ -1427,17 +1427,23 @@ async fn cached_eta(st: &AppState, ride: Uuid, driver: Uuid, at: &LatLng, status
             let st = st.clone();
             let origin = crate::geo::google::LatLng { lat: at.lat, lng: at.lng };
             tokio::spawn(async move {
-                let _ = refresh_eta(&st, ride, driver, origin).await;
+                let _ = refresh_eta(&st, ride, driver, origin, None).await;
             });
         }
     }
     parsed
 }
 
-async fn refresh_eta(st: &AppState, ride: Uuid, _driver: Uuid, origin: crate::geo::google::LatLng) -> Result<crate::geo::google::Navigation, ApiError> {
+async fn refresh_eta(
+    st: &AppState,
+    ride: Uuid,
+    _driver: Uuid,
+    origin: crate::geo::google::LatLng,
+    language: Option<&str>,
+) -> Result<crate::geo::google::Navigation, ApiError> {
     let key = crate::geo::maps_key(st)?;
     let (_, lat, lng) = next_stop(st, ride).await?;
-    let nav = crate::geo::google::navigation_route(&st.http, key, origin, crate::geo::google::LatLng { lat, lng }).await?;
+    let nav = crate::geo::google::navigation_route(&st.http, key, origin, crate::geo::google::LatLng { lat, lng }, language).await?;
     let mut redis = st.redis.clone();
     let _: () = redis::pipe()
         .cmd("SET").arg(eta_key(ride)).arg(format!("{},{}", nav.route.duration_seconds, nav.route.distance_meters))
@@ -1473,7 +1479,14 @@ async fn ride_route(State(st): State<AppState>, headers: HeaderMap, Path(id): Pa
     }
     let (lat, lng) = current_position(&st, driver).await?;
     let (target, _, _) = next_stop(&st, id).await?;
-    let nav = refresh_eta(&st, id, driver, crate::geo::google::LatLng { lat, lng }).await?;
+    let lang = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .and_then(|s| s.split(';').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let nav = refresh_eta(&st, id, driver, crate::geo::google::LatLng { lat, lng }, lang).await?;
     Ok(Json(RideRoute {
         target,
         eta_seconds: nav.route.duration_seconds,

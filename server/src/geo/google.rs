@@ -596,8 +596,14 @@ pub struct Navigation {
 
 /// Routes API computeRoutes for a driver heading to the next stop: traffic-aware, with
 /// navigation instructions for the turn card.
-pub async fn navigation_route(http: &reqwest::Client, key: &str, origin: LatLng, destination: LatLng) -> Result<Navigation, ApiError> {
-    let body = json!({
+pub async fn navigation_route(
+    http: &reqwest::Client,
+    key: &str,
+    origin: LatLng,
+    destination: LatLng,
+    language_code: Option<&str>,
+) -> Result<Navigation, ApiError> {
+    let mut body = json!({
         "origin": origin.waypoint(),
         "destination": destination.waypoint(),
         "travelMode": "DRIVE",
@@ -605,6 +611,9 @@ pub async fn navigation_route(http: &reqwest::Client, key: &str, origin: LatLng,
         "computeAlternativeRoutes": false,
         "units": "METRIC",
     });
+    if let Some(lang) = language_code.filter(|l| !l.trim().is_empty()) {
+        body["languageCode"] = json!(lang.trim());
+    }
     let res = http
         .post(ROUTES_URL)
         .timeout(TIMEOUT)

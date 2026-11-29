@@ -156,6 +156,8 @@ impl Config {
             public_web_url: public_web_url.clone(),
             support_phone: optional("SUPPORT_PHONE").unwrap_or_default(),
             support_email: optional("SUPPORT_EMAIL").unwrap_or_default(),
+            fcm_server_key: optional("FCM_SERVER_KEY"),
+            fcm_project_id: optional("FCM_PROJECT_ID"),
             privacy_url: optional("PRIVACY_URL").unwrap_or_else(|| format!("{public_web_url}/privacy")),
             terms_url: optional("TERMS_URL").unwrap_or_else(|| format!("{public_web_url}/terms")),
             driver_auto_approve: optional("DRIVER_AUTO_APPROVE").is_some_and(|v| v == "true"),

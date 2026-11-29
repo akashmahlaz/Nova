@@ -734,6 +734,7 @@ object DriverApi {
             connectTimeout = 10_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Accept-Language", java.util.Locale.getDefault().toLanguageTag())
             if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
         }
         try {

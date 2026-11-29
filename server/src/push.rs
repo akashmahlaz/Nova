@@ -37,7 +37,7 @@ async fn register_token(
     headers: HeaderMap,
     Json(req): Json<PushTokenReq>,
 ) -> Result<Json<PushTokenRes>, ApiError> {
-    let user = crate::auth::require_user_id(&st, &headers).await?;
+    let user = crate::auth::require_user_id(&st, &headers)?;
     let bucket = if req.kind == "driver" { format!("nova:push:driver:{user}") } else { format!("nova:push:user:{user}") };
     let mut redis = st.redis.clone();
     let _: () = redis::cmd("HSET").arg(&bucket).arg(&req.token).arg("fcm").query_async(&mut redis).await?;
@@ -59,8 +59,7 @@ pub async fn send(st: &AppState, user_id: &str, kind: &str, token: &str, payload
     let url = format!("https://fcm.googleapis.com/fcm/send?key={server_key}");
     let resp = st.http.post(&url).json(&serde_json::json!({ "registration_ids": [token], "data": payload, "priority": "high" })).send().await;
     let Ok(resp) = resp else { return false };
-    let Ok(status) = resp.status().try_into() else { return false };
-    if status.is_client_error() || status.is_server_error() { return false; }
+    if resp.status().is_client_error() || resp.status().is_server_error() { return false; }
     let body = resp.text().await.unwrap_or_default();
     let ok = serde_json::from_str::<serde_json::Value>(&body).map(|v| v.get("success").and_then(|s| s.as_i64()).unwrap_or(0) > 0).unwrap_or(false);
     ok

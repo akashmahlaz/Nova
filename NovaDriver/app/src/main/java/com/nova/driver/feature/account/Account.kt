@@ -569,19 +569,6 @@ fun SettingsScreen(nav: Navigator) {
         Group("Theme")
         ConnectedChoice(listOf("Auto", "Light", "Dark"), theme, { theme = it })
         Text("Auto switches to dark after sunset for night shifts.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp).offset(y = (-4).dp))
-        Group("Voice guidance language")
-        // Only languages this phone can speak (TextToSpeech voice data installed).
-        var voiceLangs by remember { mutableStateOf<Set<String>?>(null) }
-        LaunchedEffect(Unit) { com.nova.driver.data.Speech.availableLanguages(context) { voiceLangs = it } }
-        val langOptions = listOf("" to "Phone language") + listOf("en" to "English", "hi" to "हिन्दी", "pa" to "ਪੰਜਾਬੀ", "ta" to "Tamil", "as" to "Assamese").filter { voiceLangs?.contains(it.first) == true }
-        var voiceLang by remember { mutableStateOf(NavPrefs.voiceLanguage(context)) }
-        val langIndex = langOptions.indexOfFirst { it.first == voiceLang }.coerceAtLeast(0)
-        ConnectedChoice(langOptions.map { it.second }, langIndex, { i ->
-            voiceLang = langOptions[i].first
-            NavPrefs.setVoiceLanguage(context, voiceLang)
-            com.nova.driver.data.Speech.applyLanguage(context)
-        })
-        if ((voiceLangs?.size ?: 3) < 3) Text("Other languages show here once their voice is installed in your phone's text-to-speech settings.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp).offset(y = (-4).dp))
         Group("Sound")
         SegmentedColumn {
             SwitchRow(0, 1, NovaIcons.Bell, "Request chime", "Plays when a new request arrives", chime) { chime = it; NavPrefs.setChime(context, it) }

@@ -345,16 +345,16 @@ object DriverStore {
         if (NavPrefs.voice(appContext)) Speech.say(appContext, "${spokenDistance(stepLeftMeters)}, $instruction")
     }
 
-    /** "In 200 metres" in the voice's language (the instruction itself comes from the route). */
+    /** Distance formatted in the phone's current locale for TTS voice guidance worldwide. */
     private fun spokenDistance(meters: Long): String {
-        val m = (meters / 10 * 10).coerceAtLeast(10)
-        val km = "%.1f".format(meters / 1000.0)
-        return when (Speech.locale(appContext).language) {
-            "hi" -> if (meters < 1_000) "$m मीटर में" else "$km किलोमीटर में"
-            "pa" -> if (meters < 1_000) "$m ਮੀਟਰ ਵਿੱਚ" else "$km ਕਿਲੋਮੀਟਰ ਵਿੱਚ"
-            "ta" -> if (meters < 1_000) "$m மீட்டர் இடம்" else "$km கிலோமீட்டர் இடம்"
-            "as" -> if (meters < 1_000) "$m असमी मीटर" else "$km असमी किलोमीटर"
-            else -> if (meters < 1_000) "In $m metres" else "In $km kilometres"
+        val locale = java.util.Locale.getDefault()
+        val fmt = android.icu.text.MeasureFormat.getInstance(locale, android.icu.text.MeasureFormat.FormatWidth.WIDE)
+        return if (meters < 1_000) {
+            val m = (meters / 10 * 10).coerceAtLeast(10)
+            fmt.format(android.icu.util.Measure(m, android.icu.util.MeasureUnit.METER))
+        } else {
+            val km = ((meters / 100.0).toInt() / 10.0).coerceAtLeast(1.0)
+            fmt.format(android.icu.util.Measure(km, android.icu.util.MeasureUnit.KILOMETER))
         }
     }
 
