@@ -126,6 +126,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/driver/rides/{id}/cancel", post(cancel))
         .route("/v1/driver/rides/{id}/route", get(ride_route))
         .route("/v1/driver/surge", get(surge_map))
+        .route("/v1/driver/quests", get(quests))
         .route("/v1/driver/destination", put(set_destination).delete(clear_destination))
 }
 
@@ -1494,6 +1495,36 @@ async fn ride_route(State(st): State<AppState>, headers: HeaderMap, Path(id): Pa
         polyline: nav.route.encoded_polyline,
         steps: nav.steps,
     }))
+}
+
+#[derive(Serialize, FromRow)]
+pub struct DriverQuest {
+    id: Uuid,
+    title: String,
+    description: String,
+    target_trips: i32,
+    completed_trips: i64,
+    bonus_cents: i32,
+    currency: String,
+    ends_at: String,
+}
+
+async fn quests(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<DriverQuest>>, ApiError> {
+    let driver = require_driver(&st, &headers).await?;
+    let rows = sqlx::query_as::<_, DriverQuest>(
+        "SELECT q.id, q.title, q.description, q.target_trips,
+                (SELECT count(*) FROM rides r
+                 WHERE r.driver_id = $1 AND r.status = 'completed'
+                   AND r.completed_at >= q.starts_at AND r.completed_at <= q.ends_at) AS completed_trips,
+                q.bonus_cents, q.currency, q.ends_at::text
+         FROM quests q
+         WHERE q.active AND q.ends_at > now()
+         ORDER BY q.ends_at ASC",
+    )
+    .bind(driver)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(Json(rows))
 }
 
 #[derive(Deserialize)]

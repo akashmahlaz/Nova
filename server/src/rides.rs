@@ -387,8 +387,9 @@ async fn book(
     let rider = require_user_id(&st, &headers)?;
     rate_limit(&st, "book", rider, 10, 60).await?;
 
-    // Cash is paid to the driver; card is charged through Stripe (see payments.rs).
-    if !matches!(req.payment_method.as_str(), "cash" | "card") {
+    // Every trip is paid by card through Stripe (see payments.rs): the fare is held before a
+    // driver is asked, so a driver never drives for a rider who can't pay. No cash.
+    if req.payment_method != "card" {
         return Err(ApiError::BadRequest("invalid_payment_method"));
     }
     // A trip whose card was declined is paid first (Uber's rule); the app opens Payment failed.
@@ -450,11 +451,12 @@ async fn book(
     if req.payment_method == "card" && !crate::payments::takes_cards(&st, &quote.currency) {
         return Err(ApiError::BadRequest("card_unavailable_here"));
     }
-    // A card ride holds the upfront fare before a driver is asked, like Uber. Scheduled rides are
-    // charged when they end, because a hold only lasts about a week.
-    let hold = if req.payment_method == "card" && status == "requested" {
+    // A card ride holds the upfront fare before a driver is asked, like Uber. A scheduled ride
+    // needs a saved card now and is held when it comes due (a hold only lasts about a week).
+    let hold = if status == "requested" {
         Some(crate::payments::hold(&st, rider, id, option.fare_cents, &quote.currency).await?)
     } else {
+        crate::payments::require_card(&st, rider).await?;
         None
     };
     let booked: Result<(), ApiError> = async {

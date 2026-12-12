@@ -1,0 +1,50 @@
+# Runs on the EC2 host in /opt/nova. Copied there by the GitHub deploy job; see infra/README.md.
+# deploy.sh exports NOVA_IMAGE and writes .env (secrets from SSM Parameter Store).
+name: nova
+
+services:
+  api:
+    image: ${NOVA_IMAGE:?NOVA_IMAGE is set by deploy.sh}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      BIND_ADDR: 0.0.0.0:3000
+      REDIS_URL: redis://redis:6379
+    # Loopback only: the public entry point is Caddy below.
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - redis
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  redis:
+    # Required at startup by the server. Holds driver positions and presence, which are
+    # rebuilt by the apps, so no persistence.
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+
+  caddy:
+    # TLS termination and reverse proxy. API_DOMAIN comes from SSM (/nova/prod/API_DOMAIN).
+    # Until it is set, Caddy serves plain HTTP on port 80 for testing.
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
