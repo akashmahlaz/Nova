@@ -1,0 +1,29 @@
+variable "region" {
+  description = "AWS region for everything (VPC, RDS, EC2, ECR). The existing S3 media bucket is in ap-southeast-6."
+  type        = string
+  default     = "ap-southeast-6"
+}
+
+variable "instance_type" {
+  description = "EC2 type for the API host. x86 matches the linux/amd64 image built in CI."
+  type        = string
+  default     = "t3.small"
+}
+
+variable "db_instance_class" {
+  description = "RDS instance class for PostgreSQL (single-AZ)."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "db_engine_version" {
+  description = "PostgreSQL major version on RDS. PostGIS is available on RDS for this major version."
+  type        = string
+  default     = "16"
+}
+
+variable "github_repository" {
+  description = "owner/name of the GitHub repository allowed to deploy (OIDC subject)."
+  type        = string
+  default     = "akashmahlaz/Nova"
+}
