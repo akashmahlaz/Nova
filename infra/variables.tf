@@ -33,3 +33,9 @@ variable "github_repository" {
   type        = string
   default     = "akashmahlaz/Nova"
 }
+
+variable "github_repository_immutable" {
+  description = "The same repository as owner@owner_id/name@repo_id. GitHub puts this form in the OIDC subject when the repository uses immutable subjects (gh api repos/<owner>/<repo>/actions/oidc/customization/sub)."
+  type        = string
+  default     = "akashmahlaz@195631067/Nova@1457685659"
+}
