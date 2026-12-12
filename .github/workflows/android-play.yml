@@ -49,11 +49,6 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - name: List secret names (names only)
-        env:
-          ALL_SECRETS: ${{ toJSON(secrets) }}
-        run: echo "::notice title=Secret names::$(jq -r 'keys | join(", ")' <<<"$ALL_SECRETS")"
-
       - name: Check secrets (names only, values are never printed)
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
