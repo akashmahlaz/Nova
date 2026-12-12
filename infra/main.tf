@@ -113,7 +113,7 @@ resource "aws_route_table_association" "private" {
 
 resource "aws_security_group" "api" {
   name        = "${local.name}-api"
-  description = "HTTP/HTTPS in for Caddy; all outbound (SSM, ECR, Let's Encrypt, third-party APIs)"
+  description = "HTTP/HTTPS in for Caddy; all outbound (SSM, ECR, Lets Encrypt, third-party APIs)"
   vpc_id      = aws_vpc.nova.id
 
   ingress {
