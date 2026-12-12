@@ -2,7 +2,7 @@
 
 What runs where:
 
-- **EC2** (Ubuntu 24.04, one `t3.small`, Elastic IP): Caddy (TLS on 80/443) → `api` container → `redis` container. Managed over SSM Run Command; no SSH.
+- **EC2** (Ubuntu 24.04, one `t4g.small`, Elastic IP): Caddy (TLS on 80/443) → `api` container → `redis` container. Managed over SSM Run Command; no SSH.
 - **RDS PostgreSQL 16 + PostGIS** (single-AZ, private subnets, reachable only from the EC2 security group).
 - **ECR** `nova-server`: images tagged with the commit SHA.
 - **SSM Parameter Store** `/nova/prod/*`: all runtime secrets. `deploy.sh` turns them into `/opt/nova/.env` on each deploy.

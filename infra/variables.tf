@@ -5,9 +5,9 @@ variable "region" {
 }
 
 variable "instance_type" {
-  description = "EC2 type for the API host. x86 matches the linux/amd64 image built in CI."
+  description = "EC2 type for the API host. ARM (Graviton) matches the linux/arm64 image built in CI."
   type        = string
-  default     = "t3.small"
+  default     = "t4g.small"
 }
 
 variable "db_instance_class" {

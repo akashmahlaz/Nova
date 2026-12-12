@@ -39,9 +39,9 @@ data "aws_availability_zones" "available" {
   state = "available"
 }
 
-# Latest Ubuntu 24.04 LTS (amd64) from Canonical's public SSM parameter.
+# Latest Ubuntu 24.04 LTS (arm64) from Canonical's public SSM parameter.
 data "aws_ssm_parameter" "ubuntu_ami" {
-  name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+  name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
 }
 
 locals {
@@ -389,7 +389,7 @@ resource "aws_iam_instance_profile" "api" {
 }
 
 # ---------------------------------------------------------------------------
-# API host: small x86 instance (CI builds linux/amd64), 20 GB encrypted disk, Elastic IP.
+# API host: small ARM instance (CI builds linux/arm64), 20 GB encrypted disk, Elastic IP.
 # ---------------------------------------------------------------------------
 
 resource "aws_instance" "api" {

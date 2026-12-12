@@ -17,6 +17,6 @@ write_files:
       PARAM_PATH=/nova/prod
 
 runcmd:
-  - [bash, -c, "curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscliv2.zip && unzip -q /tmp/awscliv2.zip -d /tmp && /tmp/aws/install --update"]
+  - [bash, -c, "curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip -o /tmp/awscliv2.zip && unzip -q /tmp/awscliv2.zip -d /tmp && /tmp/aws/install --update"]
   - [systemctl, enable, --now, docker]
   - [systemctl, enable, --now, snap.amazon-ssm-agent.amazon-ssm-agent.service]
