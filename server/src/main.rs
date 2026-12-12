@@ -18,6 +18,8 @@ mod nearby;
 mod payments;
 mod calls;
 mod safety;
+mod admin_payments;
+mod support;
 mod ratings;
 mod rides;
 mod s3;
@@ -196,6 +198,8 @@ async fn main() {
         .merge(payments::router())
         .merge(calls::router())
         .merge(safety::router())
+        .merge(admin_payments::router())
+        .merge(support::router())
         .merge(profile::router())
         .merge(geo::router())
         .merge(rides::router())
