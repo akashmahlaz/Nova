@@ -432,3 +432,43 @@ resource "aws_eip_association" "api" {
   instance_id   = aws_instance.api.id
   allocation_id = aws_eip.api.id
 }
+
+# ---------------------------------------------------------------------------
+# Media uploads. The server presigns S3 URLs with static keys (server/src/config.rs),
+# so it gets its own IAM user that can only read and write objects in the media bucket.
+# The keys go straight into SSM; the secret is also held in the (encrypted) Terraform state.
+# ---------------------------------------------------------------------------
+
+resource "aws_iam_user" "media" {
+  name = "${local.name}-media"
+}
+
+data "aws_iam_policy_document" "media" {
+  statement {
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["arn:aws:s3:::${var.media_bucket}/*"]
+  }
+}
+
+resource "aws_iam_user_policy" "media" {
+  name   = "media-objects"
+  user   = aws_iam_user.media.name
+  policy = data.aws_iam_policy_document.media.json
+}
+
+resource "aws_iam_access_key" "media" {
+  user = aws_iam_user.media.name
+}
+
+resource "aws_ssm_parameter" "media" {
+  for_each = toset(["AWS_S3_BUCKET", "AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"])
+
+  name = "/nova/prod/${each.key}"
+  type = "SecureString"
+  value = {
+    AWS_S3_BUCKET         = var.media_bucket
+    AWS_REGION            = var.region
+    AWS_ACCESS_KEY_ID     = aws_iam_access_key.media.id
+    AWS_SECRET_ACCESS_KEY = aws_iam_access_key.media.secret
+  }[each.key]
+}

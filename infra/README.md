@@ -32,7 +32,7 @@ Every step marked **(paid)** creates a billable resource. Review the plan first.
    aws ssm put-parameter --name /nova/prod/JWT_SECRET --type SecureString --value "$(openssl rand -base64 48)"
    aws ssm put-parameter --name /nova/prod/OTP_HMAC_SECRET --type SecureString --value "$(openssl rand -base64 48)"
    ```
-   Add the rest the same way, copying values from the team's password manager: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`, `RESEND_API_KEY`, `RESEND_FROM`, `AWS_S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `PASSKEY_RP_ID`, `PASSKEY_RP_ORIGIN`, `PUBLIC_WEB_URL`, `SUPPORT_PHONE`, `SUPPORT_EMAIL`, and any Stripe, FCM, or Google Maps keys. Leave out `DATABASE_URL`, which Terraform wrote, and `OTP_DEV_LOG` and `DRIVER_AUTO_APPROVE`, which must stay unset in production.
+   Add the rest the same way, copying values from the team's password manager: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`, `RESEND_API_KEY`, `RESEND_FROM`, `PASSKEY_RP_ID`, `PASSKEY_RP_ORIGIN`, `PUBLIC_WEB_URL`, `SUPPORT_PHONE`, `SUPPORT_EMAIL`, and any Stripe, FCM, or Google Maps keys. Leave out `DATABASE_URL` and the four `AWS_*` media values, which Terraform writes, and `OTP_DEV_LOG` and `DRIVER_AUTO_APPROVE`, which must stay unset in production.
    Use `/nova/prod/API_DOMAIN` once the domain is known (step 6).
 
 5. **GitHub variables.** Repository settings → Variables, or with `gh`:

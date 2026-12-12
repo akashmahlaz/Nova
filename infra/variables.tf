@@ -22,6 +22,12 @@ variable "db_engine_version" {
   default     = "16"
 }
 
+variable "media_bucket" {
+  description = "Existing private S3 bucket for media uploads (not managed here)."
+  type        = string
+  default     = "nova-taxi-media-670604917402"
+}
+
 variable "github_repository" {
   description = "owner/name of the GitHub repository allowed to deploy (OIDC subject)."
   type        = string
