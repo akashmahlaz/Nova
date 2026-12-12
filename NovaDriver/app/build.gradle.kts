@@ -35,6 +35,11 @@ val riderProps = Properties().apply {
 }
 val mapsApiKey: String = localProps.getProperty("MAPS_API_KEY") ?: riderProps.getProperty("MAPS_API_KEY", "")
 
+// Play Store version. CI passes -Pnova.versionCode=<n> -Pnova.versionName=<name> so every upload
+// gets a higher versionCode; local builds keep 1 / "1.0".
+val novaVersionCode: Int = (findProperty("nova.versionCode") as String?)?.toInt() ?: 1
+val novaVersionName: String = (findProperty("nova.versionName") as String?) ?: "1.0"
+
 android {
     namespace = "com.nova.driver"
     compileSdk {
@@ -45,8 +50,8 @@ android {
         applicationId = "com.nova.driver"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = novaVersionCode
+        versionName = novaVersionName
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         // Without a key the app shows the drawn MapBackdrop instead of a blank grey map.
         buildConfigField("boolean", "MAPS_ENABLED", mapsApiKey.isNotBlank().toString())
