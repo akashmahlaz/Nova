@@ -93,6 +93,48 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Sync app settings from GitHub secrets to SSM
+        # Each listed GitHub secret that is set is written to /nova/prod/<NAME>; unset ones are
+        # skipped, so SSM keeps its value. deploy.sh turns SSM into the server's .env below.
+        # To change a setting: update the GitHub secret, then run this workflow (Run workflow).
+        # A new name must also be added to synced_settings in infra/main.tf (deploy role policy).
+        env:
+          SYNC_NAMES: TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN TWILIO_VERIFY_SERVICE_SID RESEND_API_KEY RESEND_FROM STRIPE_SECRET_KEY STRIPE_PUBLISHABLE_KEY STRIPE_WEBHOOK_SECRET STRIPE_CURRENCIES STRIPE_CONNECT_COUNTRY GOOGLE_MAPS_API_KEY FCM_SERVER_KEY FCM_PROJECT_ID PUBLIC_WEB_URL PRIVACY_URL TERMS_URL SUPPORT_PHONE SUPPORT_EMAIL PASSKEY_RP_ID PASSKEY_RP_ORIGIN PASSKEY_ASSETLINKS_FINGERPRINT STUN_URLS TURN_URLS TURN_USERNAME TURN_PASSWORD
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_VERIFY_SERVICE_SID: ${{ secrets.TWILIO_VERIFY_SERVICE_SID }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM: ${{ secrets.RESEND_FROM }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          STRIPE_CURRENCIES: ${{ secrets.STRIPE_CURRENCIES }}
+          STRIPE_CONNECT_COUNTRY: ${{ secrets.STRIPE_CONNECT_COUNTRY }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          FCM_SERVER_KEY: ${{ secrets.FCM_SERVER_KEY }}
+          FCM_PROJECT_ID: ${{ secrets.FCM_PROJECT_ID }}
+          PUBLIC_WEB_URL: ${{ secrets.PUBLIC_WEB_URL }}
+          PRIVACY_URL: ${{ secrets.PRIVACY_URL }}
+          TERMS_URL: ${{ secrets.TERMS_URL }}
+          SUPPORT_PHONE: ${{ secrets.SUPPORT_PHONE }}
+          SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
+          PASSKEY_RP_ID: ${{ secrets.PASSKEY_RP_ID }}
+          PASSKEY_RP_ORIGIN: ${{ secrets.PASSKEY_RP_ORIGIN }}
+          PASSKEY_ASSETLINKS_FINGERPRINT: ${{ secrets.PASSKEY_ASSETLINKS_FINGERPRINT }}
+          STUN_URLS: ${{ secrets.STUN_URLS }}
+          TURN_URLS: ${{ secrets.TURN_URLS }}
+          TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
+          TURN_PASSWORD: ${{ secrets.TURN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for n in $SYNC_NAMES; do
+            v="${!n:-}"
+            [ -n "$v" ] || continue
+            aws ssm put-parameter --name "/nova/prod/$n" --type SecureString --overwrite \
+              --value "$v" --output text >/dev/null
+            echo "synced $n"
+          done
+
       - name: Roll out on the API host over SSM
         env:
           IMAGE: ${{ steps.ecr.outputs.registry }}/nova-server:${{ github.sha }}

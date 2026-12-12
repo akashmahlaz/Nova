@@ -45,6 +45,38 @@ data "aws_ssm_parameter" "ubuntu_ami" {
 }
 
 locals {
+  # App settings the deploy job copies from GitHub secrets into SSM (/nova/prod/<NAME>).
+  # Keep in step with SYNC_NAMES in .github/workflows/server-deploy.yml. Not listed on
+  # purpose: DATABASE_URL, AWS_* (written by Terraform), JWT_SECRET and OTP_HMAC_SECRET
+  # (generated in SSM), OTP_DEV_LOG and DRIVER_AUTO_APPROVE (must stay unset in prod).
+  synced_settings = [
+    "TWILIO_ACCOUNT_SID",
+    "TWILIO_AUTH_TOKEN",
+    "TWILIO_VERIFY_SERVICE_SID",
+    "RESEND_API_KEY",
+    "RESEND_FROM",
+    "STRIPE_SECRET_KEY",
+    "STRIPE_PUBLISHABLE_KEY",
+    "STRIPE_WEBHOOK_SECRET",
+    "STRIPE_CURRENCIES",
+    "STRIPE_CONNECT_COUNTRY",
+    "GOOGLE_MAPS_API_KEY",
+    "FCM_SERVER_KEY",
+    "FCM_PROJECT_ID",
+    "PUBLIC_WEB_URL",
+    "PRIVACY_URL",
+    "TERMS_URL",
+    "SUPPORT_PHONE",
+    "SUPPORT_EMAIL",
+    "PASSKEY_RP_ID",
+    "PASSKEY_RP_ORIGIN",
+    "PASSKEY_ASSETLINKS_FINGERPRINT",
+    "STUN_URLS",
+    "TURN_URLS",
+    "TURN_USERNAME",
+    "TURN_PASSWORD",
+  ]
+
   name       = "nova-prod"
   account_id = data.aws_caller_identity.current.account_id
   azs        = slice(data.aws_availability_zones.available.names, 0, 2)
@@ -312,6 +344,14 @@ data "aws_iam_policy_document" "deploy" {
     resources = [
       aws_instance.api.arn,
       "arn:aws:ssm:${var.region}::document/AWS-RunShellScript",
+    ]
+  }
+
+  statement {
+    sid     = "SyncAppSettings"
+    actions = ["ssm:PutParameter"]
+    resources = [
+      for n in local.synced_settings : "arn:aws:ssm:${var.region}:${local.account_id}:parameter/nova/prod/${n}"
     ]
   }
 
