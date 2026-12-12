@@ -32,7 +32,7 @@ Every step marked **(paid)** creates a billable resource. Review the plan first.
    aws ssm put-parameter --name /nova/prod/JWT_SECRET --type SecureString --value "$(openssl rand -base64 48)"
    aws ssm put-parameter --name /nova/prod/OTP_HMAC_SECRET --type SecureString --value "$(openssl rand -base64 48)"
    ```
-   Add the rest the same way, copying values from the team's password manager: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`, `RESEND_API_KEY`, `RESEND_FROM`, `PASSKEY_RP_ID`, `PASSKEY_RP_ORIGIN`, `PUBLIC_WEB_URL`, `SUPPORT_PHONE`, `SUPPORT_EMAIL`, and any Stripe, FCM, or Google Maps keys. Leave out `DATABASE_URL` and the four `AWS_*` media values, which Terraform writes, and `OTP_DEV_LOG` and `DRIVER_AUTO_APPROVE`, which must stay unset in production.
+   The app settings (Twilio, Resend, Stripe, Maps, FCM, support contacts, passkeys, TURN) do not need this: set them as GitHub repository secrets and the deploy job copies them to SSM (see below). By hand, only if needed: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`, `RESEND_API_KEY`, `RESEND_FROM`, `PASSKEY_RP_ID`, `PASSKEY_RP_ORIGIN`, `PUBLIC_WEB_URL`, `SUPPORT_PHONE`, `SUPPORT_EMAIL`, and any Stripe, FCM, or Google Maps keys. Leave out `DATABASE_URL` and the four `AWS_*` media values, which Terraform writes, and `OTP_DEV_LOG` and `DRIVER_AUTO_APPROVE`, which must stay unset in production.
    Use `/nova/prod/API_DOMAIN` once the domain is known (step 6).
 
 5. **GitHub variables.** Repository settings → Variables, or with `gh`:
@@ -45,6 +45,10 @@ Every step marked **(paid)** creates a billable resource. Review the plan first.
 6. **Domain.** Create an `A` record `api.<domain>` → `terraform output -raw api_public_ip`. Then set `/nova/prod/API_DOMAIN` to `api.<domain>`, and run the workflow again (`workflow_dispatch`). Caddy gets the certificate on the first request. Also set the `NOVA_API_BASE_URL` GitHub secret used by the Play build to `https://api.<domain>`.
 
 7. **First deploy.** Push to `main`, or run **Server test and deploy** from the Actions tab. The first run also creates `/opt/nova/.env`.
+
+## Changing a setting (no local machine needed)
+
+Set or update the GitHub secret with the same name as the server's env var (for example `gh secret set TWILIO_AUTH_TOKEN`), then run **Server test and deploy** (Actions tab, or `gh workflow run server-deploy.yml`). The deploy job writes every listed secret that is set to `/nova/prod/<NAME>` and restarts the server with it. The list is `SYNC_NAMES` in the workflow and `synced_settings` in `infra/main.tf`; a new name goes in both, and the Terraform change must be applied. Deleting a GitHub secret does not delete the SSM value.
 
 ## Operating it
 
