@@ -40,6 +40,12 @@ pub struct Config {
     /// Legal pages opened from sign-up and Settings. Default to the public site.
     pub privacy_url: String,
     pub terms_url: String,
+    /// Google Play review access. When `REVIEW_LOGIN_CODE` is set and the phone matches one of
+    /// these numbers, the OTP endpoints accept that code without sending an SMS. Reviewers get
+    /// signed in; the accounts are provisioned on first use. Empty = disabled.
+    pub review_rider_phone: Option<String>,
+    pub review_driver_phone: Option<String>,
+    pub review_login_code: Option<String>,
     /// Development only: new driver applications are approved at once instead of waiting for
     /// an admin (`PATCH /v1/admin/drivers/{id}`). Never enable in production.
     pub driver_auto_approve: bool,
@@ -160,6 +166,9 @@ impl Config {
             fcm_project_id: optional("FCM_PROJECT_ID"),
             privacy_url: optional("PRIVACY_URL").unwrap_or_else(|| format!("{public_web_url}/privacy")),
             terms_url: optional("TERMS_URL").unwrap_or_else(|| format!("{public_web_url}/terms")),
+            review_rider_phone: optional("REVIEW_RIDER_PHONE"),
+            review_driver_phone: optional("REVIEW_DRIVER_PHONE"),
+            review_login_code: optional("REVIEW_LOGIN_CODE"),
             driver_auto_approve: optional("DRIVER_AUTO_APPROVE").is_some_and(|v| v == "true"),
             s3: match (
                 optional("AWS_S3_BUCKET"),

@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Inter'; src: local('Inter'); }
+  html,body{margin:0;padding:0;width:1024px;height:500px;overflow:hidden}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif;
+    background:#3549D6;
+    background-image:radial-gradient(120% 140% at 8% 15%, #5B6BFF 0%, rgba(91,107,255,0) 55%),
+                     radial-gradient(90% 120% at 100% 100%, #1E2AA0 0%, rgba(30,42,160,0) 60%);
+    color:#fff;
+    display:flex; align-items:center; gap:56px;
+    padding:0 84px; box-sizing:border-box;
+  }
+  .mark{width:232px;height:232px;flex:0 0 auto;filter:drop-shadow(0 18px 36px rgba(9,14,60,.32))}
+  .copy{display:flex;flex-direction:column;gap:6px}
+  .name{font-size:132px;font-weight:800;letter-spacing:-4px;line-height:.95}
+  .tag{margin-top:10px;font-size:34px;font-weight:500;color:#DDE2FF;letter-spacing:.2px}
+  .rule{width:76px;height:6px;border-radius:999px;background:#FFB59E;margin:16px 0 6px}
+  .ci{font-size:22px;font-weight:600;color:#AEB8FF;letter-spacing:2.4px;text-transform:uppercase}
+</style>
+</head>
+<body>
+  <svg class="mark" viewBox="0 0 108 108" xmlns="http://www.w3.org/2000/svg">
+    <rect width="108" height="108" rx="26" fill="#FFFFFF" opacity="0.10"/>
+    <g transform="translate(27 27) scale(0.5625)">
+      <path fill="#FFFFFF" d="M48 0L52 2L55 6L57 10L59 13L63 12L67 10L72 8L76 9L78 13L78 18L77 23L78 26L81 28L86 29L91 30L94 33L93 37L90 41L86 45L85 48L86 51L90 55L93 59L94 63L91 66L86 67L81 68L78 70L77 73L78 78L78 83L76 87L72 88L67 86L63 84L59 83L57 86L55 90L52 94L48 96L44 94L41 90L39 86L37 83L33 84L29 86L24 88L20 87L18 83L18 78L19 73L18 70L15 68L10 67L5 66L2 63L3 59L6 55L10 51L11 48L10 45L6 41L3 37L2 33L5 30L10 29L15 28L18 26L19 23L18 18L18 13L20 9L24 8L29 10L33 12L37 13L39 10L41 6L44 2Z"/>
+    </g>
+    <circle cx="54" cy="54" r="7" fill="#FFB59E"/>
+  </svg>
+  <div class="copy">
+    <div class="name">Nova</div>
+    <div class="rule"></div>
+    <div class="tag">Your ride, minutes away.</div>
+    <div class="ci">Invercargill · New Zealand</div>
+  </div>
+</body>
+</html>

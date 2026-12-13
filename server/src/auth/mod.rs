@@ -217,8 +217,75 @@ pub struct SendOtpRes {
     resend_in: u64,
 }
 
-async fn send_otp(State(st): State<AppState>, Json(req): Json<SendOtpReq>) -> Result<Json<SendOtpRes>, ApiError> {
-    req.validate_with(&req.channel).map_err(validation_error)?;
+/// Google Play review access. Returns the role of this phone number when `REVIEW_LOGIN_CODE`
+/// is configured and the number is one of the two review phones, otherwise `None`.
+fn review_role(st: &AppState, dest: &str) -> Option<&'static str> {
+    st.cfg.review_login_code.as_deref().filter(|c| !c.is_empty())?;
+    if st.cfg.review_rider_phone.as_deref() == Some(dest) {
+        Some("rider")
+    } else if st.cfg.review_driver_phone.as_deref() == Some(dest) {
+        Some("driver")
+    } else {
+        None
+    }
+}
+
+fn is_review_code(st: &AppState, dest: &str, code: &str) -> bool {
+    review_role(st, dest).is_some()
+        && st.cfg.review_login_code.as_deref().is_some_and(|c| c == code)
+}
+
+/// Provisions the Google Play review account the first time a reviewer signs in, so the
+/// credentials can be handed to Play without creating accounts by hand in production.
+async fn ensure_review_user(st: &AppState, phone: &str, role: &str) -> Result<User, ApiError> {
+    if let Some(user) = find_user_by(st, Channel::Phone, phone).await? {
+        ensure_review_driver_approved(st, user.id, role).await?;
+        return Ok(user);
+    }
+    let id = Uuid::now_v7();
+    let inserted = sqlx::query(
+        "INSERT INTO users (id, phone_e164, first_name, last_name, phone_verified_at, role)
+         VALUES ($1, $2, 'Google', 'Play Review', now(), $3)",
+    )
+    .bind(id)
+    .bind(phone)
+    .bind(role)
+    .execute(&st.pool)
+    .await;
+    match inserted {
+        Ok(_) => {}
+        Err(err) if is_unique_violation(&err) => {
+            let user = find_user_by(st, Channel::Phone, phone)
+                .await?
+                .ok_or(ApiError::Internal)?;
+            ensure_review_driver_approved(st, user.id, role).await?;
+            return Ok(user);
+        }
+        Err(err) => return Err(err.into()),
+    }
+    ensure_review_driver_approved(st, id, role).await?;
+    load_user(st, id).await
+}
+
+/// The driver app needs a `drivers` row to open; approve it so the reviewer reaches the app.
+/// Nobody is auto-approved except these review numbers, and a suspended row stays suspended.
+async fn ensure_review_driver_approved(st: &AppState, id: Uuid, role: &str) -> Result<(), ApiError> {
+    if role != "driver" {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO drivers (user_id, licence_number, city, country_code, has_passenger_licence, status, approved_at)
+         VALUES ($1, 'PLAY-REVIEW', 'Invercargill', 'NZ', false, 'approved', now())
+         ON CONFLICT (user_id) DO UPDATE SET status = 'approved', approved_at = COALESCE(drivers.approved_at, now())
+         WHERE drivers.status = 'pending'",
+    )
+    .bind(id)
+    .execute(&st.pool)
+    .await?;
+    Ok(())
+}
+
+async fn send_otp(State(st): State<AppState>, Json(req): Json<SendOtpReq>) -> Result<Json<SendOtpRes>, ApiError> {    req.validate_with(&req.channel).map_err(validation_error)?;
     let dest = match req.channel {
         Channel::Phone => canonical_phone(&req.destination),
         Channel::Email => canonical_email(&req.destination),
@@ -260,6 +327,17 @@ async fn send_otp(State(st): State<AppState>, Json(req): Json<SendOtpReq>) -> Re
         // Release the cooldown we just claimed, the hourly cap is what blocks this request.
         let _: () = redis.del(&cooldown_key).await?;
         return Err(ApiError::TooManyRequests(ttl.max(1)));
+    }
+
+    // Play reviewers cannot receive an SMS: their fixed code is accepted by verify_otp below.
+    if req.channel == Channel::Phone && review_role(&st, &dest).is_some() {
+        tracing::info!(dest = %otp::mask(ch, &dest), "review login code issued");
+        return Ok(Json(SendOtpRes {
+            channel: req.channel,
+            destination_hint: otp::mask(ch, &dest),
+            expires_in: OTP_TTL_SECS,
+            resend_in: OTP_RESEND_SECS,
+        }));
     }
 
     let delivery = match req.channel {
@@ -332,7 +410,9 @@ async fn verify_otp(State(st): State<AppState>, Json(req): Json<VerifyOtpReq>) -
 
     match req.channel {
         Channel::Phone => {
-            if !notify::check_phone_verification(&st, &dest, &req.code).await? {
+            if !is_review_code(&st, &dest, &req.code)
+                && !notify::check_phone_verification(&st, &dest, &req.code).await?
+            {
                 return Err(ApiError::BadRequest("invalid_code"));
             }
         }
@@ -372,9 +452,16 @@ async fn verify_otp(State(st): State<AppState>, Json(req): Json<VerifyOtpReq>) -
             Ok(Json(VerifyRes::Proof { otp_proof, channel: req.channel, destination: dest }))
         }
         Purpose::Login => {
-            let user = find_user_by(&st, req.channel, &dest)
-                .await?
-                .ok_or(ApiError::NotFound("account_not_found"))?;
+            let user = match find_user_by(&st, req.channel, &dest).await? {
+                Some(user) => user,
+                None => match (req.channel == Channel::Phone)
+                    .then(|| review_role(&st, &dest))
+                    .flatten()
+                {
+                    Some(role) => ensure_review_user(&st, &dest, role).await?,
+                    None => return Err(ApiError::NotFound("account_not_found")),
+                },
+            };
             Ok(Json(VerifyRes::Session(issue_session(&st, &user).await?)))
         }
     }
