@@ -9,13 +9,13 @@ plugins {
 }
 
 // Same API addresses as the rider app (see Nova/app/build.gradle.kts). In local.properties:
-//   nova.api.base.url=https://...   release builds (production)
+//   nova.api.base.url=https://...   release builds; default is production, https://api.novataxis.co.nz
 //   nova.api.dev.url=http://...     debug builds; default is this Mac's Wi-Fi IP, port 3000
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
-val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "http://10.0.2.2:3000")
+val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "https://api.novataxis.co.nz")
 fun lanIpv4(): String? = NetworkInterface.getNetworkInterfaces().toList()
     .filter { it.isUp && !it.isLoopback && !it.isVirtual }
     .sortedBy { if (it.name == "en0") 0 else 1 }

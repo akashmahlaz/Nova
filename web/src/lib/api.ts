@@ -6,7 +6,7 @@ const rawEnv =
 const API_BASE = (
   rawEnv?.SERVER_BASE_URL ||
   rawEnv?.VITE_API_BASE_URL ||
-  'https://nova-server-production.punjab.fireclaw.in'
+  'https://api.novataxis.co.nz'
 ).replace(/\/+$/, '')
 
 export interface User {

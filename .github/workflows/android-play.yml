@@ -10,7 +10,6 @@
 #   NOVA_KEYSTORE_PASSWORD        keystore.password
 #   NOVA_KEY_ALIAS                key.alias
 #   NOVA_KEY_PASSWORD             key.password
-#   NOVA_API_BASE_URL             production API, e.g. https://api.example.com (nova.api.base.url)
 #   MAPS_API_KEY                  optional, Maps SDK for Android key
 name: Android to Google Play
 
@@ -54,11 +53,10 @@ jobs:
           NOVA_KEYSTORE_PASSWORD: ${{ secrets.NOVA_KEYSTORE_PASSWORD }}
           NOVA_KEY_ALIAS: ${{ secrets.NOVA_KEY_ALIAS }}
           NOVA_KEY_PASSWORD: ${{ secrets.NOVA_KEY_PASSWORD }}
-          NOVA_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: |
           missing=0
-          for n in PLAY_SERVICE_ACCOUNT_JSON NOVA_UPLOAD_KEYSTORE_BASE64 NOVA_KEYSTORE_PASSWORD NOVA_KEY_ALIAS NOVA_KEY_PASSWORD NOVA_API_BASE_URL; do
+          for n in PLAY_SERVICE_ACCOUNT_JSON NOVA_UPLOAD_KEYSTORE_BASE64 NOVA_KEYSTORE_PASSWORD NOVA_KEY_ALIAS NOVA_KEY_PASSWORD; do
             if [ -z "${!n}" ]; then echo "::error title=Missing secret::$n"; missing=1; else echo "::notice title=Secret present::$n"; fi
           done
           if [ -z "$MAPS_API_KEY" ]; then echo "::warning title=Optional secret missing::MAPS_API_KEY (map shows the drawn backdrop)"; fi
@@ -114,7 +112,6 @@ jobs:
           NOVA_KEYSTORE_PASSWORD: ${{ secrets.NOVA_KEYSTORE_PASSWORD }}
           NOVA_KEY_ALIAS: ${{ secrets.NOVA_KEY_ALIAS }}
           NOVA_KEY_PASSWORD: ${{ secrets.NOVA_KEY_PASSWORD }}
-          NOVA_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: |
           echo "$NOVA_UPLOAD_KEYSTORE_BASE64" | base64 -d > "${{ matrix.dir }}/app/release-key.jks"
@@ -125,7 +122,8 @@ jobs:
               echo "keystore.password=$NOVA_KEYSTORE_PASSWORD"
               echo "key.alias=$NOVA_KEY_ALIAS"
               echo "key.password=$NOVA_KEY_PASSWORD"
-              echo "nova.api.base.url=$NOVA_API_BASE_URL"
+              # Production API, pinned here so release builds can never point at an old server.
+              echo "nova.api.base.url=https://api.novataxis.co.nz"
               if [ -n "$MAPS_API_KEY" ]; then echo "MAPS_API_KEY=$MAPS_API_KEY"; fi
             } > "$d/local.properties"
           done

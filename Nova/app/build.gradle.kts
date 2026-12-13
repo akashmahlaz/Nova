@@ -15,8 +15,8 @@ val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
-// Release builds talk to `nova.api.base.url` (production).
-val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "http://10.0.2.2:3000")
+// Release builds talk to production (api.novataxis.co.nz) unless `nova.api.base.url` overrides it.
+val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "https://api.novataxis.co.nz")
 
 // Debug builds talk to the server on this Mac. Priority:
 //   1. -Pnova.api.dev.url=...            (one-off, e.g. http://10.0.2.2:3000 for the emulator)
