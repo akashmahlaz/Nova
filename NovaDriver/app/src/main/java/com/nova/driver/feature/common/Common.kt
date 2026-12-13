@@ -96,6 +96,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -495,4 +496,57 @@ fun navigateTo(context: android.content.Context, lat: Double, lng: Double) {
     val nav = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
     val any = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("geo:$lat,$lng?q=$lat,$lng"))
     runCatching { context.startActivity(nav) }.recoverCatching { context.startActivity(any) }
+}
+
+/**
+ * For screens with a fixed dark or red background (document scanner, SOS): light status and
+ * navigation bar icons while the screen is open, back to the theme's own once it closes.
+ */
+@Composable
+fun SystemBarIcons(lightIcons: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val themeIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    androidx.compose.runtime.DisposableEffect(lightIcons, themeIsLight) {
+        val window = (view.context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        controller?.isAppearanceLightStatusBars = !lightIcons
+        controller?.isAppearanceLightNavigationBars = !lightIcons
+        onDispose {
+            controller?.isAppearanceLightStatusBars = themeIsLight
+            controller?.isAppearanceLightNavigationBars = themeIsLight
+        }
+    }
+}
+
+/**
+ * Ride request timer (Orbit canvas): the countdown ring sits on a slowly turning Material cookie
+ * shape. The ring sweeps smoothly between server ticks and turns to the error tones in the last
+ * five seconds, so the urgency reads from the corner of the eye without reading the number.
+ */
+@Composable
+fun OfferTimer(left: Int, total: Int, modifier: Modifier = Modifier, size: Dp = 96.dp) {
+    val c = MaterialTheme.colorScheme
+    val urgent = left in 1..5
+    val progress by animateFloatAsState(
+        targetValue = (left.coerceAtLeast(0) - 1).coerceAtLeast(0) / total.toFloat(),
+        animationSpec = tween(1000, easing = LinearEasing), label = "offer-progress",
+    )
+    val ring by animateColorAsState(if (urgent) c.error else c.primary, label = "offer-ring")
+    val blob by animateColorAsState(if (urgent) c.errorContainer else c.primaryContainer, label = "offer-blob")
+    val spin by rememberInfiniteTransition(label = "offer-spin").animateFloat(
+        0f, 360f, infiniteRepeatable(tween(14_000, easing = LinearEasing)), label = "offer-spin-angle",
+    )
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        com.nova.designsystem.components.ShapeBadge(
+            com.nova.designsystem.components.NovaShape.Cookie, size, blob,
+            Modifier.graphicsLayer { rotationZ = spin },
+        )
+        CountdownRing(progress, size * 0.74f, 6.dp, ring, ring.copy(alpha = 0.18f)) {
+            Text(
+                "$left", fontWeight = FontWeight.Black, color = if (urgent) c.onErrorContainer else c.onPrimaryContainer, maxLines = 1,
+                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 30.sp),
+                modifier = Modifier.semantics { contentDescription = "$left seconds to respond" },
+            )
+        }
+    }
 }

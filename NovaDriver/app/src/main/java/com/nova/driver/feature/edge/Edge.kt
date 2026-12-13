@@ -352,10 +352,11 @@ fun SosActiveScreen(nav: Navigator) {
     LaunchedEffect(Unit) {
         if (!dialled) { dialled = true; dial(context, sos) } // dialer opens with the number; the driver places the call
     }
+    SystemBarIcons(lightIcons = true)
     val pulse = rememberInfiniteTransition(label = "sos")
     val t by pulse.animateFloat(0f, 1f, infiniteRepeatable(tween(1600)), label = "t")
     AdaptiveScreen(
-        Modifier.background(c.error).statusBarsPadding().navigationBarsPadding(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 36.dp),
+        Modifier.background(NovaTheme.colors.sos).statusBarsPadding().navigationBarsPadding(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(Modifier.height(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -364,14 +365,14 @@ fun SosActiveScreen(nav: Navigator) {
         }
         Box(Modifier.padding(top = 16.dp).size(220.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.size(220.dp).graphicsLayer { val s = 0.8f + 0.4f * t; scaleX = s; scaleY = s; alpha = 0.35f * (1f - t) }.clip(CircleShape).background(Color.White))
-            ShapeBadge(NovaShape.Sunny, 168.dp, Color.White) { Icon(NovaIcons.Phone, null, tint = c.error, modifier = Modifier.size(64.dp)) }
+            ShapeBadge(NovaShape.Sunny, 168.dp, Color.White) { Icon(NovaIcons.Phone, null, tint = NovaTheme.colors.sos, modifier = Modifier.size(64.dp)) }
         }
         Text("Calling $sos", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 34.sp, lineHeight = 38.sp), color = Color.White, modifier = Modifier.padding(top = 8.dp))
         Text("Your phone's dialer is open with $sos. Tap call, stay on the line and tell them where you are.", fontSize = 16.sp, lineHeight = 23.sp, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 300.dp))
-        if (where != null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.errorContainer).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(NovaIcons.Pin, null, tint = c.onErrorContainer); Text(where, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.onErrorContainer)
+        if (where != null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(NovaPalette.ErrorContainer).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(NovaIcons.Pin, null, tint = NovaPalette.OnErrorContainer); Text(where, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NovaPalette.OnErrorContainer)
         }
-        Surface(onClick = { dial(context, sos) }, shape = CircleShape, color = Color.White, contentColor = c.error, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
+        Surface(onClick = { dial(context, sos) }, shape = CircleShape, color = Color.White, contentColor = NovaTheme.colors.sos, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
             Box(contentAlignment = Alignment.Center) { Text("Open dialer again", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold) }
         }
         Spacer(Modifier.weight(1f))
