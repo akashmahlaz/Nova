@@ -46,8 +46,6 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - name: Check secrets (names only, values are never printed)
         env:
@@ -66,6 +64,14 @@ jobs:
           if [ -z "$MAPS_API_KEY" ]; then echo "::warning title=Optional secret missing::MAPS_API_KEY (map shows the drawn backdrop)"; fi
           exit $missing
 
+  # Separate from the secret check on purpose: a job that reads secrets has their values
+  # masked, and GitHub drops any job output that contains one (the key alias can match
+  # "nova" in the package names), which left the build matrix empty.
+  pick-apps:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
       - name: Pick apps
         id: matrix
         env:
@@ -81,11 +87,11 @@ jobs:
           echo "matrix={\"include\":$list}" >> "$GITHUB_OUTPUT"
 
   build-and-upload:
-    needs: prepare
+    needs: [prepare, pick-apps]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.pick-apps.outputs.matrix) }}
     name: ${{ matrix.app }}
     env:
       TRACK: ${{ inputs.track || 'internal' }}
