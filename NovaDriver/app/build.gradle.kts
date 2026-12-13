@@ -9,14 +9,13 @@ plugins {
 }
 
 // Same API addresses as the rider app (see Nova/app/build.gradle.kts). In local.properties:
-//   nova.api.base.url=https://...   required for release builds (production)
+//   nova.api.base.url=https://...   release builds; default is production, https://api.novataxis.co.nz
 //   nova.api.dev.url=http://...     debug builds; default is this Mac's Wi-Fi IP, port 3000
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
-val apiBaseUrl: String = localProps.getProperty("nova.api.base.url")?.trim()?.takeIf { it.isNotEmpty() }
-    ?: "https://api.novataxis.co.nz"
+val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "https://api.novataxis.co.nz")
 val isReleaseTaskRequested: Boolean = gradle.startParameter.taskNames.any { task ->
     task.contains("release", ignoreCase = true)
 }
@@ -32,12 +31,17 @@ val devApiBaseUrl: String = (findProperty("nova.api.dev.url") as String?)
 
 // Android Maps SDK key (map tiles only). Put MAPS_API_KEY=... in local.properties; when it is missing
 // the rider app's local.properties is used (same Google Cloud project). In Google Cloud the key must
-// allow this app's package (com.nova.driver) + signing SHA-1 under "Android apps".
+// allow this app's package (com.nova.drivers) + signing SHA-1 under "Android apps".
 val riderProps = Properties().apply {
     val file = rootProject.file("../Nova/local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
 val mapsApiKey: String = localProps.getProperty("MAPS_API_KEY") ?: riderProps.getProperty("MAPS_API_KEY", "")
+
+// Play Store version. CI passes -Pnova.versionCode=<n> -Pnova.versionName=<name> so every upload
+// gets a higher versionCode; local builds keep 1 / "1.0".
+val novaVersionCode: Int = (findProperty("nova.versionCode") as String?)?.toInt() ?: 1
+val novaVersionName: String = (findProperty("nova.versionName") as String?) ?: "1.0"
 
 android {
     namespace = "com.nova.driver"
@@ -46,11 +50,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.nova.driver"
+        applicationId = "com.nova.drivers"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = novaVersionCode
+        versionName = novaVersionName
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         // Without a key the app shows the drawn MapBackdrop instead of a blank grey map.
         buildConfigField("boolean", "MAPS_ENABLED", mapsApiKey.isNotBlank().toString())

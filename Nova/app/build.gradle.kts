@@ -15,7 +15,7 @@ val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
-// Release builds talk to `nova.api.base.url` (production).
+// Release builds talk to production (api.novataxis.co.nz) unless `nova.api.base.url` overrides it.
 val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "https://api.novataxis.co.nz")
 
 // Debug builds talk to the server on this Mac. Priority:
@@ -38,6 +38,11 @@ val devApiBaseUrl: String = (findProperty("nova.api.dev.url") as String?)
 // It is a different key from the server's GOOGLE_MAPS_API_KEY (Places/Routes/Geocoding).
 val mapsApiKey: String = localProps.getProperty("MAPS_API_KEY", "")
 
+// Play Store version. CI passes -Pnova.versionCode=<n> -Pnova.versionName=<name> so every upload
+// gets a higher versionCode; local builds keep 1 / "1.0".
+val novaVersionCode: Int = (findProperty("nova.versionCode") as String?)?.toInt() ?: 1
+val novaVersionName: String = (findProperty("nova.versionName") as String?) ?: "1.0"
+
 android {
     namespace = "com.nova.rider"
     compileSdk {
@@ -48,8 +53,8 @@ android {
         applicationId = "com.nova.kiwiriders"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = novaVersionCode
+        versionName = novaVersionName
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         // Without a key the app falls back to the drawn MapBackdrop instead of a blank grey map.
         buildConfigField("boolean", "MAPS_ENABLED", mapsApiKey.isNotBlank().toString())

@@ -1,0 +1,167 @@
+# Nova Rust API: test on every change to server/, and on push to main build the image,
+# push it to ECR and roll it out on the EC2 host. Migrations run when the new server starts
+# (sqlx migrations in server/migrations), before it listens, so the health check covers them.
+#
+# AWS access is keyless: GitHub's OIDC token is exchanged for the role in AWS_DEPLOY_ROLE_ARN.
+# Nothing AWS-related is stored as a GitHub secret.
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables), printed by
+# `terraform output` in infra/:
+#   AWS_DEPLOY_ROLE_ARN        deploy_role_arn
+#   AWS_REGION                 region (ap-southeast-6 unless changed in infra/variables.tf)
+#   NOVA_EC2_INSTANCE_ID       instance_id
+name: Server test and deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - '.github/workflows/server-deploy.yml'
+  pull_request:
+    paths:
+      - 'server/**'
+      - '.github/workflows/server-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+
+      - name: Build
+        run: cargo build --locked
+
+      - name: Test
+        run: cargo test --locked
+
+  deploy:
+    name: Deploy to EC2
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      INSTANCE_ID: ${{ vars.NOVA_EC2_INSTANCE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/nova-server:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Sync app settings from GitHub secrets to SSM
+        # Each listed GitHub secret that is set is written to /nova/prod/<NAME>; unset ones are
+        # skipped, so SSM keeps its value. deploy.sh turns SSM into the server's .env below.
+        # To change a setting: update the GitHub secret, then run this workflow (Run workflow).
+        # A new name must also be added to synced_settings in infra/main.tf (deploy role policy).
+        env:
+          SYNC_NAMES: TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN TWILIO_VERIFY_SERVICE_SID RESEND_API_KEY RESEND_FROM STRIPE_SECRET_KEY STRIPE_PUBLISHABLE_KEY STRIPE_WEBHOOK_SECRET STRIPE_CURRENCIES STRIPE_CONNECT_COUNTRY GOOGLE_MAPS_API_KEY FCM_SERVER_KEY FCM_PROJECT_ID PUBLIC_WEB_URL PRIVACY_URL TERMS_URL SUPPORT_PHONE SUPPORT_EMAIL PASSKEY_RP_ID PASSKEY_RP_ORIGIN PASSKEY_ASSETLINKS_FINGERPRINT STUN_URLS TURN_URLS TURN_USERNAME TURN_PASSWORD
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_VERIFY_SERVICE_SID: ${{ secrets.TWILIO_VERIFY_SERVICE_SID }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM: ${{ secrets.RESEND_FROM }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          STRIPE_CURRENCIES: ${{ secrets.STRIPE_CURRENCIES }}
+          STRIPE_CONNECT_COUNTRY: ${{ secrets.STRIPE_CONNECT_COUNTRY }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          FCM_SERVER_KEY: ${{ secrets.FCM_SERVER_KEY }}
+          FCM_PROJECT_ID: ${{ secrets.FCM_PROJECT_ID }}
+          PUBLIC_WEB_URL: ${{ secrets.PUBLIC_WEB_URL }}
+          PRIVACY_URL: ${{ secrets.PRIVACY_URL }}
+          TERMS_URL: ${{ secrets.TERMS_URL }}
+          SUPPORT_PHONE: ${{ secrets.SUPPORT_PHONE }}
+          SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
+          PASSKEY_RP_ID: ${{ secrets.PASSKEY_RP_ID }}
+          PASSKEY_RP_ORIGIN: ${{ secrets.PASSKEY_RP_ORIGIN }}
+          PASSKEY_ASSETLINKS_FINGERPRINT: ${{ secrets.PASSKEY_ASSETLINKS_FINGERPRINT }}
+          STUN_URLS: ${{ secrets.STUN_URLS }}
+          TURN_URLS: ${{ secrets.TURN_URLS }}
+          TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
+          TURN_PASSWORD: ${{ secrets.TURN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for n in $SYNC_NAMES; do
+            v="${!n:-}"
+            [ -n "$v" ] || continue
+            aws ssm put-parameter --name "/nova/prod/$n" --type SecureString --overwrite \
+              --value "$v" --output text >/dev/null
+            echo "synced $n"
+          done
+
+      - name: Roll out on the API host over SSM
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/nova-server:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Ship the deploy files from this commit, then run deploy.sh with the new image.
+          cmds=()
+          for f in docker-compose.yml Caddyfile deploy.sh; do
+            cmds+=("echo '$(base64 -w0 "server/deploy/$f")' | base64 -d > /opt/nova/$f")
+          done
+          cmds+=("chmod 755 /opt/nova/deploy.sh" "/opt/nova/deploy.sh $IMAGE")
+          params=$(jq -cn '{commands: $ARGS.positional}' --args "${cmds[@]}")
+
+          cmd_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "nova-server ${GITHUB_SHA:0:7}" \
+            --parameters "$params" \
+            --query 'Command.CommandId' --output text)
+          echo "SSM command: $cmd_id"
+
+          # A failed command makes the waiter exit non-zero; the status check below decides.
+          aws ssm wait command-executed --command-id "$cmd_id" --instance-id "$INSTANCE_ID" || true
+
+          inv() { aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$INSTANCE_ID" --query "$1" --output text; }
+          status=$(inv Status)
+          echo "status: $status"
+          echo "--- stdout ---"; inv StandardOutputContent
+          echo "--- stderr ---"; inv StandardErrorContent
+          [ "$status" = "Success" ]

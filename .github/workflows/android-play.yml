@@ -1,0 +1,174 @@
+# Builds signed release bundles (AAB) of the Nova rider and driver apps and uploads them to
+# Google Play with fastlane supply (Google Play Developer API).
+#
+# Push to main (app folders changed) -> internal testing track.
+# Run manually (Actions > Android to Google Play > Run workflow) to pick the app and the track.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   PLAY_SERVICE_ACCOUNT_JSON     Play service account key, whole JSON file
+#   NOVA_UPLOAD_KEYSTORE_BASE64   upload keystore (release-key.jks), base64: `base64 -i release-key.jks`
+#   NOVA_KEYSTORE_PASSWORD        keystore.password
+#   NOVA_KEY_ALIAS                key.alias
+#   NOVA_KEY_PASSWORD             key.password
+#   MAPS_API_KEY                  optional, Maps SDK for Android key
+name: Android to Google Play
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Nova/**'
+      - 'NovaDriver/**'
+      - '.github/workflows/android-play.yml'
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Which app
+        type: choice
+        options: [both, rider, driver]
+        default: both
+      track:
+        description: Play track
+        type: choice
+        options: [internal, alpha, beta, production]
+        default: internal
+      release_status:
+        description: Release status (use draft if Play says the app is still a draft app)
+        type: choice
+        options: [completed, draft]
+        default: completed
+
+concurrency:
+  group: android-play
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check secrets (names only, values are never printed)
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          NOVA_UPLOAD_KEYSTORE_BASE64: ${{ secrets.NOVA_UPLOAD_KEYSTORE_BASE64 }}
+          NOVA_KEYSTORE_PASSWORD: ${{ secrets.NOVA_KEYSTORE_PASSWORD }}
+          NOVA_KEY_ALIAS: ${{ secrets.NOVA_KEY_ALIAS }}
+          NOVA_KEY_PASSWORD: ${{ secrets.NOVA_KEY_PASSWORD }}
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+        run: |
+          missing=0
+          for n in PLAY_SERVICE_ACCOUNT_JSON NOVA_UPLOAD_KEYSTORE_BASE64 NOVA_KEYSTORE_PASSWORD NOVA_KEY_ALIAS NOVA_KEY_PASSWORD; do
+            if [ -z "${!n}" ]; then echo "::error title=Missing secret::$n"; missing=1; else echo "::notice title=Secret present::$n"; fi
+          done
+          if [ -z "$MAPS_API_KEY" ]; then echo "::warning title=Optional secret missing::MAPS_API_KEY (map shows the drawn backdrop)"; fi
+          exit $missing
+
+  # Separate from the secret check on purpose: a job that reads secrets has their values
+  # masked, and GitHub drops any job output that contains one (the key alias can match
+  # "nova" in the package names), which left the build matrix empty.
+  pick-apps:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Pick apps
+        id: matrix
+        env:
+          APP: ${{ inputs.app || 'both' }}
+        run: |
+          rider='{"app":"rider","dir":"Nova","package":"com.nova.kiwiriders"}'
+          driver='{"app":"driver","dir":"NovaDriver","package":"com.nova.drivers"}'
+          case "$APP" in
+            rider)  list="[$rider]" ;;
+            driver) list="[$driver]" ;;
+            *)      list="[$rider,$driver]" ;;
+          esac
+          echo "matrix={\"include\":$list}" >> "$GITHUB_OUTPUT"
+
+  build-and-upload:
+    needs: [prepare, pick-apps]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.pick-apps.outputs.matrix) }}
+    name: ${{ matrix.app }}
+    env:
+      TRACK: ${{ inputs.track || 'internal' }}
+      RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}
+      # Rider already has versionCode 1 on Play; every run uploads a higher one.
+      VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Write signing key and local.properties
+        env:
+          NOVA_UPLOAD_KEYSTORE_BASE64: ${{ secrets.NOVA_UPLOAD_KEYSTORE_BASE64 }}
+          NOVA_KEYSTORE_PASSWORD: ${{ secrets.NOVA_KEYSTORE_PASSWORD }}
+          NOVA_KEY_ALIAS: ${{ secrets.NOVA_KEY_ALIAS }}
+          NOVA_KEY_PASSWORD: ${{ secrets.NOVA_KEY_PASSWORD }}
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+        run: |
+          echo "$NOVA_UPLOAD_KEYSTORE_BASE64" | base64 -d > "${{ matrix.dir }}/app/release-key.jks"
+          # The driver app reads the signing passwords from Nova/local.properties and the API URL
+          # from its own, so both files get the same values.
+          for d in Nova NovaDriver; do
+            {
+              echo "keystore.password=$NOVA_KEYSTORE_PASSWORD"
+              echo "key.alias=$NOVA_KEY_ALIAS"
+              echo "key.password=$NOVA_KEY_PASSWORD"
+              # Production API, pinned here so release builds can never point at an old server.
+              echo "nova.api.base.url=https://api.novataxis.co.nz"
+              if [ -n "$MAPS_API_KEY" ]; then echo "MAPS_API_KEY=$MAPS_API_KEY"; fi
+            } > "$d/local.properties"
+          done
+          echo "VERSION_CODE=$(( 100 + VERSION_CODE ))" >> "$GITHUB_ENV"
+
+      - name: Build release bundle
+        working-directory: ${{ matrix.dir }}
+        run: ./gradlew :app:bundleRelease -Pnova.versionCode="$VERSION_CODE" -Pnova.versionName="1.0.$VERSION_CODE"
+
+      # Kept on the run page so the very first build of a new Play app, which Play only takes
+      # by hand in Play Console, can be downloaded and uploaded there.
+      - name: Keep the signed bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.app }}-${{ env.VERSION_CODE }}-aab
+          path: ${{ matrix.dir }}/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+
+      - name: Install fastlane
+        run: gem install fastlane --no-document
+
+      - name: Upload to Google Play (${{ env.TRACK }})
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          key="$RUNNER_TEMP/play.json"
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$key"
+          fastlane supply \
+            --aab "${{ matrix.dir }}/app/build/outputs/bundle/release/app-release.aab" \
+            --package_name "${{ matrix.package }}" \
+            --track "$TRACK" \
+            --release_status "$RELEASE_STATUS" \
+            --json_key "$key" \
+            --skip_upload_metadata true \
+            --skip_upload_images true \
+            --skip_upload_screenshots true \
+            --skip_upload_changelogs true
+          rm -f "$key"
+          echo "::notice title=Uploaded::${{ matrix.package }} versionCode $VERSION_CODE to $TRACK ($RELEASE_STATUS)"
+
+      - name: Remove signing files
+        if: always()
+        run: rm -f Nova/app/release-key.jks NovaDriver/app/release-key.jks Nova/local.properties NovaDriver/local.properties

@@ -8,5 +8,15 @@
         "74:74:C3:0A:73:6F:4A:2B:A2:C9:EA:79:5E:53:22:CC:26:F3:13:54:F2:63:78:8E:93:8E:2E:36:B8:47:EB:91"
       ]
     }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.nova.drivers",
+      "sha256_cert_fingerprints": [
+        "74:74:C3:0A:73:6F:4A:2B:A2:C9:EA:79:5E:53:22:CC:26:F3:13:54:F2:63:78:8E:93:8E:2E:36:B8:47:EB:91"
+      ]
+    }
   }
 ]

@@ -1,0 +1,22 @@
+#cloud-config
+# First boot only. Application files and releases are delivered by the GitHub deploy job
+# (SSM Run Command), so this stays small. Changes here do not replace the instance.
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - jq
+  - unzip
+  - curl
+
+write_files:
+  - path: /opt/nova/nova.env
+    permissions: "0644"
+    content: |
+      AWS_REGION=${region}
+      PARAM_PATH=/nova/prod
+
+runcmd:
+  - [bash, -c, "curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip -o /tmp/awscliv2.zip && unzip -q /tmp/awscliv2.zip -d /tmp && /tmp/aws/install --update"]
+  - [systemctl, enable, --now, docker]
+  - [systemctl, enable, --now, snap.amazon-ssm-agent.amazon-ssm-agent.service]

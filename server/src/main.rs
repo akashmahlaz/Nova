@@ -104,6 +104,21 @@ async fn main() {
     // Removes accounts whose 30-day deletion grace period is over (see account.rs).
     account::spawn_deletion_purge(pool.clone());
 
+    // Browsers may call the API from the web dashboard (PUBLIC_WEB_URL) and local dev servers.
+    let cors_origins: Vec<HeaderValue> = std::iter::once(cfg.public_web_url.as_str())
+        .chain([
+            "https://app.novataxis.co.nz",
+            "https://admin.novataxis.co.nz",
+            "https://nova-admin-ten.vercel.app",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:3001",
+            "http://127.0.0.1:3001",
+            "http://localhost:3002",
+            "http://127.0.0.1:3002",
+        ])
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
     let state = AppState {
         pool,
         redis,
@@ -185,6 +200,7 @@ async fn main() {
                     target("com.nova.kiwiriders"),
                     target("com.nova.rider"),
                     target("com.nova.driver"),
+                    target("com.nova.drivers"),
                 ]);
                 (
                     [(axum::http::header::CONTENT_TYPE, "application/json")],
@@ -224,17 +240,7 @@ async fn main() {
         .layer(CompressionLayer::new())
         .layer(
             CorsLayer::new()
-                .allow_origin(AllowOrigin::list([
-                    HeaderValue::from_static("https://admin.novataxis.co.nz"),
-                    HeaderValue::from_static("https://app.novataxis.co.nz"),
-                    HeaderValue::from_static("https://nova-admin-ten.vercel.app"),
-                    HeaderValue::from_static("http://localhost:3000"),
-                    HeaderValue::from_static("http://127.0.0.1:3000"),
-                    HeaderValue::from_static("http://localhost:3001"),
-                    HeaderValue::from_static("http://127.0.0.1:3001"),
-                    HeaderValue::from_static("http://localhost:3002"),
-                    HeaderValue::from_static("http://127.0.0.1:3002"),
-                ]))
+                .allow_origin(AllowOrigin::list(cors_origins))
                 .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::OPTIONS])
                 .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT]),
         )
