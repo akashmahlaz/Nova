@@ -1,20 +1,29 @@
 //! Push notifications through Firebase Cloud Messaging (FCM).
 //!
 //! The realtime path (WebSocket) is great while an app is alive and a ride is live, but the
-//! product needs pushes for the moments the socket can't be there: a driver with the app in the
-//! background receiving a new offer, a rider with the app closed hearing that their driver
+//! product needs pushes for the moments the socket can't be there: a driver with the app in
+//! the background receiving a new offer, a rider with the app closed hearing that their driver
 //! arrived. FCM is Google's push service for Android, so that's the channel this uses; the send
-//! is a plain HTTPS call to FCM from the server's HTTP client — no extra infrastructure, tokens
-//! stored per user in Redis.
+//! is a plain HTTPS call to FCM HTTP v1 from the server's HTTP client — no extra infrastructure,
+//! tokens stored per user in Redis.
+//!
+//! Auth is a Google service account (`FCM_SERVICE_ACCOUNT_JSON`, raw JSON or base64). The server
+//! signs a one-hour JWT assertion, exchanges it for an OAuth2 access token, and caches the token
+//! in Redis until shortly before it expires.
 //!
 //! Endpoints:
-//!   * `POST /v1/push/token`          – rider/driver registers an FCM token for themselves.
-//!   * `POST /v1/push/send`           – internal fan-out helper used by dispatch and live events.
+//!   * `POST /v1/push/token` – rider/driver registers an FCM token for themselves.
 
 use axum::{extract::State, http::HeaderMap, Json, Router};
+use base64::Engine;
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde::Deserialize;
 
 use crate::{auth::require_user_id, error::ApiError, AppState};
+
+const FCM_SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
+const TOKEN_KEY: &str = "nova:fcm:access_token";
+const TOKEN_TTL_SECS: i64 = 60 * 60 * 24 * 30; // tokens live a month without a refresh
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/v1/push/token", axum::routing::post(register_token))
@@ -32,35 +41,265 @@ pub struct PushTokenRes {
     pub ok: bool,
 }
 
+fn bucket(kind: &str, user: &str) -> String {
+    if kind == "driver" {
+        format!("nova:push:driver:{user}")
+    } else {
+        format!("nova:push:user:{user}")
+    }
+}
+
 async fn register_token(
     State(st): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<PushTokenReq>,
 ) -> Result<Json<PushTokenRes>, ApiError> {
-    let user = crate::auth::require_user_id(&st, &headers)?;
-    let bucket = if req.kind == "driver" { format!("nova:push:driver:{user}") } else { format!("nova:push:user:{user}") };
+    let user = require_user_id(&st, &headers)?;
+    let token = req.token.trim();
+    if token.is_empty() || token.len() > 4096 {
+        return Err(ApiError::BadRequest("invalid_push_token"));
+    }
+    let kind = if req.kind == "driver" { "driver" } else { "rider" };
     let mut redis = st.redis.clone();
-    let _: () = redis::cmd("HSET").arg(&bucket).arg(&req.token).arg("fcm").query_async(&mut redis).await?;
-    let _: () = redis::cmd("EXPIRE").arg(&bucket).arg(60 * 60 * 24 * 30).query_async(&mut redis).await?; // 30 days
-    tracing::info!(user = %user, kind = %req.kind, "push token registered");
+    let _: () = redis::cmd("HSET")
+        .arg(bucket(kind, &user.to_string()))
+        .arg(token)
+        .arg("fcm")
+        .query_async(&mut redis)
+        .await?;
+    let _: () = redis::cmd("EXPIRE")
+        .arg(bucket(kind, &user.to_string()))
+        .arg(TOKEN_TTL_SECS)
+        .query_async(&mut redis)
+        .await?;
+    tracing::info!(user = %user, kind, "push token registered");
     Ok(Json(PushTokenRes { ok: true }))
 }
 
-/// Sends one FCM push to a stored token. Returns true when FCM accepted the message.
-pub async fn send(st: &AppState, user_id: &str, kind: &str, token: &str, payload: serde_json::Value) -> bool {
-    let bucket = if kind == "driver" { format!("nova:push:driver:{user_id}") } else { format!("nova:push:user:{user_id}") };
-    let mut redis = st.redis.clone();
-    let stored: Option<String> = redis::cmd("HGET").arg(&bucket).arg(token).query_async(&mut redis).await.ok().flatten();
-    let Some(token) = stored else { return false };
-    let server_key = st.cfg.fcm_server_key.clone().unwrap_or_default();
-    if server_key.is_empty() {
-        return false;
+// ---------- send ----------
+
+#[derive(Deserialize, Clone)]
+struct ServiceAccount {
+    #[serde(default)]
+    client_email: String,
+    #[serde(default)]
+    private_key: String,
+    #[serde(default)]
+    project_id: String,
+}
+
+fn parse_service_account(raw: &str) -> Option<ServiceAccount> {
+    let raw = raw.trim();
+    let text = if raw.starts_with('{') {
+        raw.to_owned()
+    } else {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(raw).ok()?;
+        String::from_utf8(bytes).ok()?
+    };
+    let account: ServiceAccount = serde_json::from_str(&text).ok()?;
+    if account.client_email.is_empty() || account.private_key.is_empty() {
+        return None;
     }
-    let url = format!("https://fcm.googleapis.com/fcm/send?key={server_key}");
-    let resp = st.http.post(&url).json(&serde_json::json!({ "registration_ids": [token], "data": payload, "priority": "high" })).send().await;
-    let Ok(resp) = resp else { return false };
-    if resp.status().is_client_error() || resp.status().is_server_error() { return false; }
-    let body = resp.text().await.unwrap_or_default();
-    let ok = serde_json::from_str::<serde_json::Value>(&body).map(|v| v.get("success").and_then(|s| s.as_i64()).unwrap_or(0) > 0).unwrap_or(false);
-    ok
+    Some(account)
+}
+
+fn configured_account(st: &AppState) -> Option<ServiceAccount> {
+    parse_service_account(st.cfg.fcm_service_account_json.as_deref()?)
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Cached OAuth2 access token, minted by exchanging a signed JWT assertion.
+async fn access_token(st: &AppState) -> Option<String> {
+    let mut redis = st.redis.clone();
+    if let Ok(Some(token)) = redis::cmd("GET")
+        .arg(TOKEN_KEY)
+        .query_async::<Option<String>>(&mut redis)
+        .await
+    {
+        if !token.is_empty() {
+            return Some(token);
+        }
+    }
+
+    let account = configured_account(st)?;
+    let iat = now_secs();
+    let claims = serde_json::json!({
+        "iss": account.client_email,
+        "scope": FCM_SCOPE,
+        "aud": "https://oauth2.googleapis.com/token",
+        "iat": iat,
+        "exp": iat + 3600,
+    });
+    let key = EncodingKey::from_rsa_pem(account.private_key.as_bytes()).ok()?;
+    let assertion = jsonwebtoken::encode(&Header::new(Algorithm::RS256), &claims, &key).ok()?;
+
+    let resp = st
+        .http
+        .post("https://oauth2.googleapis.com/token")
+        .form(&[
+            ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
+            ("assertion", assertion.as_str()),
+        ])
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        tracing::warn!(status = %resp.status(), "FCM token exchange failed");
+        return None;
+    }
+    let body: serde_json::Value = resp.json().await.ok()?;
+    let token = body.get("access_token")?.as_str()?.to_owned();
+    let ttl = body
+        .get("expires_in")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(3600);
+    let _: Result<(), _> = redis::cmd("SET")
+        .arg(TOKEN_KEY)
+        .arg(&token)
+        .arg("EX")
+        .arg((ttl - 60).max(60))
+        .query_async(&mut redis)
+        .await;
+    Some(token)
+}
+
+/// What happened to one token, so the caller can prune dead ones.
+enum SendOutcome {
+    Sent,
+    Stale,
+    Failed,
+}
+
+fn message_body(project: &str, token: &str, channel: &str, title: &str, body: &str, data: &[(String, String)]) -> serde_json::Value {
+    let data: serde_json::Map<String, serde_json::Value> = data
+        .iter()
+        .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+        .collect();
+    serde_json::json!({
+        "message": {
+            "token": token,
+            "notification": { "title": title, "body": body },
+            "data": data,
+            "android": {
+                "priority": "HIGH",
+                "notification": {
+                    "channel_id": channel,
+                    // One notification per event, not per token; FCM collapses identical tags.
+                    "tag": format!("{project}:{channel}"),
+                },
+            },
+        }
+    })
+}
+
+async fn send_one(st: &AppState, project: &str, token: &str, channel: &str, title: &str, body: &str, data: &[(String, String)]) -> SendOutcome {
+    let Some(access) = access_token(st).await else {
+        return SendOutcome::Failed;
+    };
+    let url = format!("https://fcm.googleapis.com/v1/projects/{project}/messages:send");
+    let resp = st
+        .http
+        .post(&url)
+        .bearer_auth(&access)
+        .json(&message_body(project, token, channel, title, body, data))
+        .send()
+        .await;
+    let Ok(resp) = resp else { return SendOutcome::Failed };
+    match resp.status().as_u16() {
+        200..=299 => SendOutcome::Sent,
+        401 => {
+            // Access token was revoked/expired early: drop the cache so the next send mints one.
+            let mut redis = st.redis.clone();
+            let _: Result<(), _> = redis::cmd("DEL").arg(TOKEN_KEY).query_async(&mut redis).await;
+            SendOutcome::Failed
+        }
+        404 => SendOutcome::Stale,
+        status => {
+            let text = resp.text().await.unwrap_or_default();
+            tracing::warn!(status, error = %text, "FCM send failed");
+            SendOutcome::Failed
+        }
+    }
+}
+
+/// Sends a push to every device the user has registered for [audience] ("rider" or "driver").
+/// Best-effort: a missing service account, dead token or FCM outage never fails the caller.
+pub async fn deliver(st: &AppState, user: uuid::Uuid, audience: &str, title: &str, body: &str, data: Vec<(String, String)>) {
+    let Some(account) = configured_account(st) else { return };
+    let project = st
+        .cfg
+        .fcm_project_id
+        .clone()
+        .filter(|p| !p.is_empty())
+        .unwrap_or(account.project_id);
+    if project.is_empty() {
+        return;
+    }
+    let channel = if audience == "driver" { "nova_driver_updates" } else { "nova_rider_updates" };
+    let key = bucket(audience, &user.to_string());
+    let mut redis = st.redis.clone();
+    let tokens: Vec<String> = redis::cmd("HKEYS")
+        .arg(&key)
+        .query_async(&mut redis)
+        .await
+        .unwrap_or_default();
+    for token in tokens {
+        match send_one(st, &project, &token, channel, title, body, &data).await {
+            SendOutcome::Sent => {}
+            SendOutcome::Stale => {
+                let _: Result<(), _> = redis::cmd("HDEL")
+                    .arg(&key)
+                    .arg(&token)
+                    .query_async(&mut redis)
+                    .await;
+            }
+            SendOutcome::Failed => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_raw_and_base64_service_accounts() {
+        let json = r#"{"project_id":"nova-test","client_email":"svc@nova-test.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"}"#;
+        let raw = parse_service_account(json).expect("raw json");
+        assert_eq!(raw.project_id, "nova-test");
+        assert_eq!(raw.client_email, "svc@nova-test.iam.gserviceaccount.com");
+
+        let b64 = base64::engine::general_purpose::STANDARD.encode(json);
+        let decoded = parse_service_account(&b64).expect("base64 json");
+        assert_eq!(decoded.project_id, "nova-test");
+    }
+
+    #[test]
+    fn rejects_incomplete_service_accounts() {
+        assert!(parse_service_account("{}").is_none());
+        assert!(parse_service_account("not json").is_none());
+    }
+
+    #[test]
+    fn message_carries_notification_channel_and_string_data() {
+        let body = message_body(
+            "nova",
+            "device-token",
+            "nova_rider_updates",
+            "Driver arrived",
+            "Alex is outside",
+            &[("ride_id".into(), "abc".into())],
+        );
+        let msg = &body["message"];
+        assert_eq!(msg["token"], "device-token");
+        assert_eq!(msg["android"]["notification"]["channel_id"], "nova_rider_updates");
+        assert_eq!(msg["data"]["ride_id"], "abc");
+        assert!(body.to_string().contains("Driver arrived"));
+    }
 }

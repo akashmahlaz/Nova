@@ -32,10 +32,10 @@ pub struct Config {
     pub support_phone: String,
     /// Support email for people who can't call (empty = hidden).
     pub support_email: String,
-    /// Firebase Cloud Messaging server key (legacy `key=…` or the project id for v1). Empty =
-    /// pushes are disabled until the operator configures it.
-    pub fcm_server_key: Option<String>,
-    /// Firebase project id (used with the v1 send API once the server key is set up properly).
+    /// Firebase service-account JSON (raw or base64) used to mint FCM HTTP v1 access tokens.
+    /// `None` leaves pushes disabled until the operator configures it.
+    pub fcm_service_account_json: Option<String>,
+    /// Firebase project id. Falls back to `project_id` inside the service account.
     pub fcm_project_id: Option<String>,
     /// Legal pages opened from sign-up and Settings. Default to the public site.
     pub privacy_url: String,
@@ -162,7 +162,7 @@ impl Config {
             public_web_url: public_web_url.clone(),
             support_phone: optional("SUPPORT_PHONE").unwrap_or_default(),
             support_email: optional("SUPPORT_EMAIL").unwrap_or_default(),
-            fcm_server_key: optional("FCM_SERVER_KEY"),
+            fcm_service_account_json: optional("FCM_SERVICE_ACCOUNT_JSON"),
             fcm_project_id: optional("FCM_PROJECT_ID"),
             privacy_url: optional("PRIVACY_URL").unwrap_or_else(|| format!("{public_web_url}/privacy")),
             terms_url: optional("TERMS_URL").unwrap_or_else(|| format!("{public_web_url}/terms")),

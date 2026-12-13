@@ -355,6 +355,14 @@ object DriverApi {
         }, auth = false).jsonObject.decode(Session.serializer())
     }
 
+    /** Registers this device's FCM token for push notifications (server stores it per user/kind). */
+    fun registerPushToken(token: String, kind: String) {
+        request("POST", "/v1/push/token", buildJsonObject {
+            put("token", token)
+            put("kind", kind)
+        })
+    }
+
     suspend fun logout(refreshToken: String) = io {
         request("POST", "/v1/auth/logout", buildJsonObject { put("refresh_token", refreshToken) }, auth = false)
         Unit

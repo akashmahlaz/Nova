@@ -11,6 +11,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
+        com.nova.driver.push.PushChannels.ensure(this)
         super.onCreate(savedInstanceState)
         setContent {
             NovaTheme {

@@ -105,7 +105,18 @@ pub struct Notification {
 
 /// Adds a notification to a rider's inbox. Failures are logged, never returned: a missing inbox
 /// entry must not fail the booking or cancellation that triggered it.
-pub async fn notify(st: &AppState, user: Uuid, kind: &str, event: &str, title: &str, body: &str, ride_id: Option<Uuid>) {
+/// Writes the inbox row and, best-effort, fans the same message out as a push to the app the
+/// recipient is using (`audience`: "rider" or "driver"). Push failures never affect the write.
+pub async fn notify(
+    st: &AppState,
+    user: Uuid,
+    audience: &str,
+    kind: &str,
+    event: &str,
+    title: &str,
+    body: &str,
+    ride_id: Option<Uuid>,
+) {
     let res = sqlx::query(
         "INSERT INTO notifications (id, user_id, kind, event, title, body, ride_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
@@ -121,6 +132,18 @@ pub async fn notify(st: &AppState, user: Uuid, kind: &str, event: &str, title: &
     if let Err(err) = res {
         tracing::warn!(error = ?err, %user, event, "could not write notification");
     }
+
+    let mut data = vec![
+        ("event".to_string(), event.to_string()),
+        ("kind".to_string(), kind.to_string()),
+    ];
+    if let Some(ride) = ride_id {
+        data.push(("ride_id".to_string(), ride.to_string()));
+    }
+    let (st, title, body, audience) = (st.clone(), title.to_string(), body.to_string(), audience.to_string());
+    tokio::spawn(async move {
+        crate::push::deliver(&st, user, &audience, &title, &body, data).await;
+    });
 }
 
 #[derive(Deserialize)]

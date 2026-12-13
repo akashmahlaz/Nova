@@ -8,6 +8,13 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// FCM config arrives as google-services.json (Firebase console → Project settings → Your apps).
+// Without it the app still builds; push registration is simply inert.
+val hasGoogleServices = file("google-services.json").exists()
+if (hasGoogleServices) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // Dev API address per machine. Set `nova.api.base.url` in local.properties (not committed):
 //   physical phone:  nova.api.base.url=http://<your Mac's Wi-Fi IP>:3000
 //   emulator:        nova.api.base.url=http://10.0.2.2:3000
@@ -122,6 +129,8 @@ dependencies {
     implementation(libs.stripe.android)
     implementation(libs.stream.webrtc.android)
     implementation(libs.google.play.services.location)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)

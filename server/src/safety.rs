@@ -135,7 +135,7 @@ pub(crate) async fn notify_launch(st: &AppState, area: Uuid) {
     match waiting {
         Ok(rows) => {
             for (user, name) in rows {
-                crate::account::notify(st, user, "account", "launched_here", &format!("Nova is now in {name}"), "You can book rides where you are. Open Nova to get a price.", None).await;
+                crate::account::notify(st, user, "rider", "account", "launched_here", &format!("Nova is now in {name}"), "You can book rides where you are. Open Nova to get a price.", None).await;
             }
         }
         Err(err) => tracing::warn!(error = ?err, %area, "launch waitlist notify failed"),
@@ -191,7 +191,7 @@ pub fn spawn_surge_watch_job(st: AppState) {
                 }
                 let _: Result<(), _> = redis::pipe().del(&key).ignore().srem(WATCH_SET, &user).ignore().query_async(&mut redis).await;
                 if let Ok(id) = Uuid::parse_str(&user) {
-                    crate::account::notify(&st, id, "trip", "fares_dropped", "Fares are back to normal", "Prices near your pickup have come down. Book now to get the lower fare.", None).await;
+                    crate::account::notify(&st, id, "rider", "trip", "fares_dropped", "Fares are back to normal", "Prices near your pickup have come down. Book now to get the lower fare.", None).await;
                     st.hub.send(id, serde_json::json!({ "type": "fares_dropped" }));
                 }
             }

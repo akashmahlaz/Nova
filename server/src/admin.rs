@@ -865,7 +865,7 @@ async fn update_driver(
         "suspended" => ("Your driver account is paused".to_string(), note.clone().unwrap_or_else(|| "Contact driver support for details.".into())),
         _ => ("Your application needs changes".to_string(), note.clone().unwrap_or_else(|| "Check your documents in the Nova Driver app.".into())),
     };
-    crate::account::notify(&st, id, "account", &format!("driver_{}", req.status), &title, &body, None).await;
+    crate::account::notify(&st, id, "driver", "account", &format!("driver_{}", req.status), &title, &body, None).await;
     st.hub.send(id, serde_json::json!({ "type": "driver_status", "status": req.status }));
     if req.status != "approved" {
         // A suspended driver drops out of dispatch at once.
@@ -1393,7 +1393,7 @@ async fn review_media(
         .await?;
         if let Some((owner, name)) = doc {
             let reason = reason.clone().unwrap_or_else(|| "Please upload a clearer photo.".into());
-            crate::account::notify(&st, owner, "account", "document_rejected", &format!("{name} needs a new photo"), &reason, None).await;
+            crate::account::notify(&st, owner, "driver", "account", "document_rejected", &format!("{name} needs a new photo"), &reason, None).await;
             st.hub.send(owner, serde_json::json!({ "type": "driver_status", "status": "document_rejected" }));
         }
     }
@@ -1507,6 +1507,21 @@ struct AdminSupportReplyReq {
     body: String,
 }
 
+/// Support replies go to the app the person actually uses.
+async fn support_audience(st: &AppState, user: Uuid) -> &'static str {
+    let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
+        .bind(user)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten();
+    if role.as_deref() == Some("driver") {
+        "driver"
+    } else {
+        "rider"
+    }
+}
+
 async fn reply_support_ticket(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -1538,7 +1553,7 @@ async fn reply_support_ticket(
         .bind(id)
         .execute(&st.pool)
         .await?;
-    crate::account::notify(&st, user_id, "account", "support_reply", "Nova Support replied", &body, None).await;
+    crate::account::notify(&st, user_id, support_audience(&st, user_id).await, "account", "support_reply", "Nova Support replied", &body, None).await;
     audit(&st, admin.id, "support.reply", "support_ticket", id, &body.chars().take(80).collect::<String>(), None).await;
     Ok(Json(msg))
 }

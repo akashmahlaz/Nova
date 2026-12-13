@@ -8,6 +8,13 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// FCM config arrives as google-services.json (Firebase console → Project settings → Your apps).
+// Without it the app still builds; push registration is simply inert.
+val hasGoogleServices = file("google-services.json").exists()
+if (hasGoogleServices) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // Same API addresses as the rider app (see Nova/app/build.gradle.kts). In local.properties:
 //   nova.api.base.url=https://...   release builds; default is production, https://api.novataxis.co.nz
 //   nova.api.dev.url=http://...     debug builds; default is this Mac's Wi-Fi IP, port 3000
@@ -142,6 +149,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.okhttp)
     implementation(libs.google.play.services.location)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     implementation(libs.google.maps.compose)
     implementation(libs.androidx.credentials)
     implementation(libs.stream.webrtc.android)

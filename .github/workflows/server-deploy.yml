@@ -99,7 +99,7 @@ jobs:
         # To change a setting: update the GitHub secret, then run this workflow (Run workflow).
         # A new name must also be added to synced_settings in infra/main.tf (deploy role policy).
         env:
-          SYNC_NAMES: TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN TWILIO_VERIFY_SERVICE_SID RESEND_API_KEY RESEND_FROM STRIPE_SECRET_KEY STRIPE_PUBLISHABLE_KEY STRIPE_WEBHOOK_SECRET STRIPE_CURRENCIES STRIPE_CONNECT_COUNTRY GOOGLE_MAPS_API_KEY FCM_SERVER_KEY FCM_PROJECT_ID PUBLIC_WEB_URL PRIVACY_URL TERMS_URL SUPPORT_PHONE SUPPORT_EMAIL PASSKEY_RP_ID PASSKEY_RP_ORIGIN PASSKEY_ASSETLINKS_FINGERPRINT REVIEW_RIDER_PHONE REVIEW_DRIVER_PHONE REVIEW_LOGIN_CODE STUN_URLS TURN_URLS TURN_USERNAME TURN_PASSWORD
+          SYNC_NAMES: TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN TWILIO_VERIFY_SERVICE_SID RESEND_API_KEY RESEND_FROM STRIPE_SECRET_KEY STRIPE_PUBLISHABLE_KEY STRIPE_WEBHOOK_SECRET STRIPE_CURRENCIES STRIPE_CONNECT_COUNTRY GOOGLE_MAPS_API_KEY FCM_SERVICE_ACCOUNT_JSON FCM_PROJECT_ID PUBLIC_WEB_URL PRIVACY_URL TERMS_URL SUPPORT_PHONE SUPPORT_EMAIL PASSKEY_RP_ID PASSKEY_RP_ORIGIN PASSKEY_ASSETLINKS_FINGERPRINT REVIEW_RIDER_PHONE REVIEW_DRIVER_PHONE REVIEW_LOGIN_CODE STUN_URLS TURN_URLS TURN_USERNAME TURN_PASSWORD
           TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
           TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
           TWILIO_VERIFY_SERVICE_SID: ${{ secrets.TWILIO_VERIFY_SERVICE_SID }}
@@ -111,7 +111,7 @@ jobs:
           STRIPE_CURRENCIES: ${{ secrets.STRIPE_CURRENCIES }}
           STRIPE_CONNECT_COUNTRY: ${{ secrets.STRIPE_CONNECT_COUNTRY }}
           GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
-          FCM_SERVER_KEY: ${{ secrets.FCM_SERVER_KEY }}
+          FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
           FCM_PROJECT_ID: ${{ secrets.FCM_PROJECT_ID }}
           PUBLIC_WEB_URL: ${{ secrets.PUBLIC_WEB_URL }}
           PRIVACY_URL: ${{ secrets.PRIVACY_URL }}
@@ -133,9 +133,17 @@ jobs:
           for n in $SYNC_NAMES; do
             v="${!n:-}"
             [ -n "$v" ] || continue
-            aws ssm put-parameter --name "/nova/prod/$n" --type SecureString --overwrite \
-              --value "$v" --output text >/dev/null
-            echo "synced $n"
+            if ! out=$(aws ssm put-parameter --name "/nova/prod/$n" --type SecureString --overwrite \
+              --value "$v" --output text 2>&1); then
+              if echo "$out" | grep -q "AccessDeniedException"; then
+                echo "::warning::$n is not in the deploy role policy; run terraform apply in infra/ to add it"
+              else
+                echo "$out"
+                exit 1
+              fi
+            else
+              echo "synced $n"
+            fi
           done
 
       - name: Roll out on the API host over SSM

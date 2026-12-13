@@ -489,7 +489,7 @@ pub(crate) fn spawn_quiet_offline_job(st: AppState) {
             for driver in ended {
                 drop_presence(&st, driver).await;
                 tracing::info!(%driver, "driver offline: app quiet");
-                crate::account::notify(&st, driver, "account", "driver_auto_offline", "You're offline",
+                crate::account::notify(&st, driver, "driver", "account", "driver_auto_offline", "You're offline",
                     &format!("We didn't hear from your phone for {QUIET_OFFLINE_MINS} minutes, so we took you offline. Go online again when you're ready."), None).await;
                 st.hub.send(driver, json!({ "type": "driver_status", "status": "offline" }));
             }

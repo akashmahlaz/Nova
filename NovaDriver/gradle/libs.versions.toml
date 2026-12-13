@@ -31,10 +31,16 @@ libphonenumber = "9.0.43"
 # Live document scanner viewfinder
 camerax = "1.7.0"
 
+# Firebase Cloud Messaging (push notifications). BOM 35.3.0 pairs with messaging 26.0.3.
+firebaseBom = "35.3.0"
+googleServices = "4.6.0"
+
 # Testing
 junit = "4.13.2"
 
 [libraries]
+firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
+firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "coreSplashscreen" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }

@@ -224,7 +224,7 @@ async fn report_lost_item(
         .await?;
     tx.commit().await?;
     if let Some(driver) = driver_id {
-        crate::account::notify(&st, driver, "trip", "lost_item", "Rider reported a lost item", &desc, Some(ride_id)).await;
+        crate::account::notify(&st, driver, "driver", "trip", "lost_item", "Rider reported a lost item", &desc, Some(ride_id)).await;
     }
     Ok(Json(LostItemRes { id, ticket_id }))
 }
@@ -281,7 +281,7 @@ async fn redeem_promo(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    crate::account::notify(&st, user, "offer", "promo_redeemed", &title, &format!("Code {canonical} applied to your account."), None).await;
+    crate::account::notify(&st, user, "rider", "offer", "promo_redeemed", &title, &format!("Code {canonical} applied to your account."), None).await;
     Ok(Json(RedeemPromoRes { code: canonical, title, discount_cents, currency }))
 }
 

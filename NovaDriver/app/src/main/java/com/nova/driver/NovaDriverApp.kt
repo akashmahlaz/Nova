@@ -8,6 +8,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import android.content.pm.PackageManager
+import android.os.Build
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -52,6 +53,22 @@ private fun EnsureLocalNetworkAccess() {
     }
 }
 
+private const val NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS"
+
+/** Android 13+: the system needs the runtime permission before push notifications are shown. */
+@Composable
+private fun EnsureNotificationPermission() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    var granted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, NOTIFICATION_PERMISSION) == PackageManager.PERMISSION_GRANTED)
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    LaunchedEffect(granted) {
+        if (!granted) launcher.launch(NOTIFICATION_PERMISSION)
+    }
+}
+
 /** Root of the driver app: one Navigation 3 back stack and one entry per screen. */
 @Composable
 fun NovaDriverApp() {
@@ -61,8 +78,13 @@ fun NovaDriverApp() {
         DriverStore.init(context)
     }
     EnsureLocalNetworkAccess()
+    EnsureNotificationPermission()
     // Public settings (support line, legal pages) once per launch; ops changes don't ship a release.
     LaunchedEffect(Unit) { com.nova.driver.data.AppConfigStore.loadIfNeeded() }
+    // Register the FCM token with the server once a session is available (login or stored session).
+    LaunchedEffect(AuthStore.session) {
+        com.nova.driver.data.push.PushRegistrar.registerCurrentToken()
+    }
     val backStack = rememberNavBackStack(Splash)
     val nav = remember(backStack) { Navigator(backStack) }
     // The rider cancelled the trip in progress: tell the driver wherever they are.

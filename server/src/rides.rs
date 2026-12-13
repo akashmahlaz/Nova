@@ -340,7 +340,7 @@ async fn expire_unmatched(st: &AppState, rider: Uuid) -> Result<(), ApiError> {
     .await?;
     for (id, product, dropoff) in expired {
         crate::payments::spawn_settle(st, id);
-        notify(st, rider, "trip", "no_drivers", &format!("No {product} driver found"),
+        notify(st, rider, "rider", "trip", "no_drivers", &format!("No {product} driver found"),
             &format!("Your ride to {dropoff} wasn't matched. You haven't been charged."), Some(id)).await;
     }
     Ok(())
@@ -560,7 +560,7 @@ async fn book(
     }
     if req.scheduled_at.is_some() {
         // Times are formatted by the app in the rider's zone; the body names the ride, not the time.
-        notify(&st, rider, "trip", "ride_scheduled", "Ride scheduled",
+        notify(&st, rider, "rider", "trip", "ride_scheduled", "Ride scheduled",
             &format!("{} to {} · fare locked", option.name, dropoff_name), Some(id)).await;
     }
     fetch_ride(&st, rider, id).await?.map(Json).ok_or(ApiError::Internal)
@@ -680,7 +680,7 @@ async fn cancel(
         } else {
             "you haven't been charged"
         };
-        notify(&st, rider, "trip", "ride_cancelled", "Ride cancelled",
+        notify(&st, rider, "rider", "trip", "ride_cancelled", "Ride cancelled",
             &format!("{} to {} · {charged}", ride.product_name, ride.dropoff.name), Some(id)).await;
         // The Nova user it was booked for hears about it too.
         let passenger: Option<Uuid> = sqlx::query_scalar("SELECT passenger_user_id FROM rides WHERE id = $1")
@@ -689,7 +689,7 @@ async fn cancel(
             .await
             .unwrap_or(None);
         if let Some(passenger) = passenger {
-            notify(&st, passenger, "trip", "ride_cancelled", "Your ride was cancelled",
+            notify(&st, passenger, "rider", "trip", "ride_cancelled", "Your ride was cancelled",
                 &format!("The ride to {} booked for you was cancelled", ride.dropoff.name), Some(id)).await;
         }
     }
@@ -786,7 +786,7 @@ async fn notify_passenger(
         Some(when) => format!("{booker} booked you a ride for {when}"),
         None => format!("{booker} booked you a ride"),
     };
-    notify(st, passenger, "trip", "booked_for_you", &title,
+    notify(st, passenger, "rider", "trip", "booked_for_you", &title,
         &format!("{product} · {} to {}", clean(pickup, 60), clean(dropoff, 60)), Some(ride)).await;
 }
 

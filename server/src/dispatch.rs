@@ -450,7 +450,7 @@ pub(crate) async fn tell_riders(st: &AppState, ride: Uuid, status: &str, inbox: 
     for user in std::iter::once(rider).chain(passenger) {
         st.hub.send(user, json!({ "type": "ride_update", "ride_id": ride, "status": status }));
         if let Some((event, title, body)) = &inbox {
-            notify(st, user, "trip", event, title, body, Some(ride)).await;
+            notify(st, user, "rider", "trip", event, title, body, Some(ride)).await;
         }
     }
 }
@@ -470,7 +470,7 @@ pub(crate) async fn rider_cancelled(st: &AppState, ride: Uuid, driver: Option<Uu
     }
     if let Some(driver) = driver {
         st.hub.send(driver, json!({ "type": "ride_update", "ride_id": ride, "status": "cancelled" }));
-        notify(st, driver, "trip", "ride_cancelled", "Rider cancelled", "The trip was cancelled. You're free for new requests.", Some(ride)).await;
+        notify(st, driver, "driver", "trip", "ride_cancelled", "Rider cancelled", "The trip was cancelled. You're free for new requests.", Some(ride)).await;
     }
     st.dispatch.wake(ride);
 }

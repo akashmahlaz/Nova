@@ -952,6 +952,14 @@ object NovaApi {
     /** Token for the live socket; null when signed out. */
     fun accessToken(): String? = AuthStore.session?.accessToken
 
+    /** Registers this device's FCM token for push notifications (server stores it per user/kind). */
+    fun registerPushToken(token: String, kind: String) {
+        requestAuth("POST", "/v1/push/token", buildJsonObject {
+            put("token", token)
+            put("kind", kind)
+        })
+    }
+
     /** Rotates the session after the server rejected [accessToken]. Blocking: call off the main thread. */
     fun refreshAccessToken(): String? {
         val current = AuthStore.session ?: return null

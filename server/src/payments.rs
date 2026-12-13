@@ -413,7 +413,7 @@ async fn tell_rider_if_owed(st: &AppState, ride: Uuid) {
     };
     let Ok(owed) = owed(st, rider).await else { return };
     let Some(d) = owed.into_iter().find(|d| d.ride_id == ride) else { return };
-    crate::account::notify(st, rider, "trip", "payment_failed", "Your card was declined",
+    crate::account::notify(st, rider, "rider", "trip", "payment_failed", "Your card was declined",
         &format!("The trip to {} still needs paying. Pay it with another card in the app.", d.dropoff_name), Some(ride)).await;
     st.hub.send(rider, json!({ "type": "payment_due", "ride_id": ride }));
 }

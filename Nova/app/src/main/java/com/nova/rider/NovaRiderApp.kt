@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.nova.rider.data.auth.AuthStore
+import com.nova.rider.data.push.PushRegistrar
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -57,6 +59,22 @@ private fun EnsureLocalNetworkAccess() {
     }
 }
 
+private const val NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS"
+
+/** Android 13+: the system needs the runtime permission before push notifications are shown. */
+@Composable
+private fun EnsureNotificationPermission() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    var granted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, NOTIFICATION_PERMISSION) == PackageManager.PERMISSION_GRANTED)
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    LaunchedEffect(granted) {
+        if (!granted) launcher.launch(NOTIFICATION_PERMISSION)
+    }
+}
+
 /**
  * Root of the rider app: one Navigation 3 back stack (saved across process death because every
  * [Route] is @Serializable) and one entry per screen.
@@ -73,8 +91,13 @@ fun NovaRiderApp(
         com.nova.rider.data.profile.ProfileStore.init(context)
     }
     EnsureLocalNetworkAccess()
+    EnsureNotificationPermission()
     // Public settings (support line, legal pages) once per launch; ops changes don't ship a release.
     LaunchedEffect(Unit) { com.nova.rider.data.AppConfigStore.loadIfNeeded() }
+    // Register the FCM token with the server once a session is available (login or stored session).
+    LaunchedEffect(AuthStore.session) {
+        PushRegistrar.registerCurrentToken()
+    }
     // Live channel while a ride is active and the rider is signed in: driver position, status.
     val liveRide = AuthStore.session != null && com.nova.rider.data.trip.TripStore.ride?.isActive == true
     LaunchedEffect(liveRide) {
