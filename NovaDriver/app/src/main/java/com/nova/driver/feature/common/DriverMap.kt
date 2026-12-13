@@ -179,7 +179,9 @@ fun DriverMap(
             contentPadding = contentPadding,
             // Once we have a fix our own puck is drawn: the stock blue dot is too small to see
             // against a tilted navigation map and can't turn with the car.
-            properties = MapProperties(isMyLocationEnabled = me == null && DriverStore.hasLocationPermission(), mapStyleOptions = style),
+            // The cloud map ID carries the look; the JSON style is only used without one.
+            googleMapOptionsFactory = { com.google.android.gms.maps.GoogleMapOptions().apply { if (BuildConfig.MAPS_MAP_ID.isNotBlank()) mapId(BuildConfig.MAPS_MAP_ID) } },
+            properties = MapProperties(isMyLocationEnabled = me == null && DriverStore.hasLocationPermission(), mapStyleOptions = style.takeIf { BuildConfig.MAPS_MAP_ID.isBlank() }),
             uiSettings = MapUiSettings(
                 compassEnabled = false, indoorLevelPickerEnabled = false, mapToolbarEnabled = false,
                 myLocationButtonEnabled = false, rotationGesturesEnabled = false, tiltGesturesEnabled = false, zoomControlsEnabled = false,

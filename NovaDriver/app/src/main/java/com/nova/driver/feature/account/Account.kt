@@ -70,6 +70,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -301,13 +302,35 @@ fun TripsScreen(nav: Navigator) {
 fun QuestsScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
     val volt = NovaTheme.colors.cta
+    var quests by remember { mutableStateOf<List<com.nova.driver.data.api.DriverApi.DriverQuest>?>(null) }
+    LaunchedEffect(Unit) { quests = runCatching { com.nova.driver.data.api.DriverApi.quests() }.getOrDefault(emptyList()) }
     SubPage("Quests & bonuses", onBack = { nav.back() }) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(NovaTheme.colors.onCta)) {
-            ShapeBadge(NovaShape.Burst, 200.dp, volt.copy(alpha = 0.12f), Modifier.align(Alignment.TopEnd).offset(60.dp, (-50).dp))
-            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("QUESTS", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, color = volt)
-                Text("No quests running right now", fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Black, color = Color.White)
-                Text("When Nova runs trip bonuses in your city, you'll see them here and get a notification.", fontSize = 15.sp, color = c.outlineVariant)
+        val list = quests
+        when {
+            list == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+            list.isEmpty() -> {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(NovaTheme.colors.onCta)) {
+                    ShapeBadge(NovaShape.Burst, 200.dp, volt.copy(alpha = 0.12f), Modifier.align(Alignment.TopEnd).offset(60.dp, (-50).dp))
+                    Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("QUESTS", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, color = volt)
+                        Text("No quests running right now", fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Black, color = Color.White)
+                        Text("When Nova runs trip bonuses in your city, you'll see them here and get a notification.", fontSize = 15.sp, color = c.outlineVariant)
+                    }
+                }
+            }
+            else -> list.forEach { q ->
+                val done = q.completedTrips.coerceAtMost(q.targetTrips.toLong())
+                val pct = (done.toFloat() / q.targetTrips.coerceAtLeast(1)).coerceIn(0f, 1f)
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(NovaTheme.colors.onCta).padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("QUEST", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, color = volt, modifier = Modifier.weight(1f))
+                        Text("+${formatMoney(q.bonusCents, q.currency)}", fontSize = 18.sp, fontWeight = FontWeight.Black, color = volt)
+                    }
+                    Text(q.title, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    if (q.description.isNotBlank()) Text(q.description, fontSize = 14.sp, color = c.outlineVariant)
+                    androidx.compose.material3.LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), color = volt, trackColor = Color.White.copy(alpha = 0.16f))
+                    Text("$done / ${q.targetTrips} trips completed", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
             }
         }
         val week = DriverStore.week
@@ -401,6 +424,15 @@ fun PayoutCard(modifier: Modifier = Modifier) {
                     fontSize = 13.sp, color = if (enabled) c.onPrimaryContainer else c.onSurfaceVariant,
                 )
             }
+        }
+        // Money earned but not in the bank yet, and why: the driver always sees what they're owed.
+        s?.waiting?.takeIf { it.isNotEmpty() }?.let { waiting ->
+            val owed = waiting.joinToString(" · ") { (cur, cents) -> formatMoney(cents, cur) }
+            Text(
+                if (enabled) "$owed on its way. Each trip's share is sent within minutes of the rider paying, then Stripe pays your bank."
+                else "$owed waiting for you. It's sent as soon as payout setup is finished.",
+                fontSize = 13.sp, lineHeight = 18.sp, color = if (enabled) c.onPrimaryContainer else c.onSurface,
+            )
         }
         error?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.error) }
         if (s != null && !enabled) NovaButton(
@@ -563,6 +595,14 @@ fun SettingsScreen(nav: Navigator) {
     var loggingOut by remember { mutableStateOf(false) }
     var passkeyNote by remember { mutableStateOf<String?>(null) }
     var passkeyBusy by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    fun openLink(url: String) {
+        runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }
+    }
     SubPage("Settings", onBack = { nav.back() }) {
         Group("Navigation app")
         ConnectedChoice(listOf("Google Maps", "Waze"), navApp, { navApp = it; NavPrefs.setApp(context, navApps[it]) })
@@ -591,6 +631,25 @@ fun SettingsScreen(nav: Navigator) {
                 runCatching { context.startActivity(intent) }
             })
         }
+        Group("Legal")
+        SegmentedColumn {
+            val privacyUrl = com.nova.driver.data.AppConfigStore.privacyUrl
+            val termsUrl = com.nova.driver.data.AppConfigStore.termsUrl
+            val linkCount = (if (privacyUrl != null) 1 else 0) + (if (termsUrl != null) 1 else 0)
+            if (privacyUrl != null) {
+                NovaListItem(0, linkCount, "Privacy policy", supporting = "How Nova collects and uses your data", leading = { Icon(NovaIcons.Shield, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { openLink(privacyUrl) })
+            }
+            if (termsUrl != null) {
+                NovaListItem(if (privacyUrl != null) 1 else 0, linkCount, "Terms of service", supporting = "The agreement to drive with Nova", leading = { Icon(NovaIcons.Doc, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { openLink(termsUrl) })
+            }
+            if (linkCount == 0) {
+                NovaListItem(0, 1, "Legal pages", supporting = "Not available while offline. Try again when you have signal.", leading = { Icon(NovaIcons.Doc, null) })
+            }
+        }
+        SegmentedColumn {
+            NovaListItem(0, 1, "Delete account", supporting = "Closes your driver account after 30 days", leading = { Icon(NovaIcons.Trash, null, tint = c.error) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { confirmDelete = true })
+        }
+        message?.let { Text(it, fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)) }
         if (com.nova.driver.BuildConfig.DEBUG) {
             Group("Design preview · edge cases (debug builds)")
             val edges: List<Pair<String, Route>> = listOf("Rider no-show" to NoShow, "Rider cancelled" to RiderCancelled, "Connection lost on trip" to ConnectionLost, "Documents" to DocExpired, "SOS" to SosActive)
@@ -614,6 +673,46 @@ fun SettingsScreen(nav: Navigator) {
                 }
             },
         )
+    }
+    if (confirmDelete) {
+        BasicAlertDialog(onDismissRequest = { if (!deleting) confirmDelete = false }) {
+            Surface(shape = RoundedCornerShape(28.dp), color = c.surfaceContainerHigh) {
+                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("Delete your account?", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "You'll be signed out on every device and removed from dispatch. Your driver profile, documents and login are erased after 30 days. Finish any active trip first.",
+                        style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant,
+                    )
+                    Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { confirmDelete = false }, enabled = !deleting) { Text("Keep account") }
+                        TextButton(
+                            enabled = !deleting,
+                            onClick = {
+                                scope.launch {
+                                    deleting = true
+                                    try {
+                                        runCatching { if (DriverStore.state.online) DriverStore.goOffline() }
+                                        DriverApi.requestDeletion()
+                                        // Every session is already revoked server side; forget this one too.
+                                        AuthStore.clearSession()
+                                        nav.reset(Welcome)
+                                    } catch (e: Throwable) {
+                                        confirmDelete = false
+                                        message = if ((e as? com.nova.driver.data.api.ApiException)?.code == "ride_in_progress")
+                                            "Finish your current trip before deleting your account."
+                                        else if ((e as? com.nova.driver.data.api.ApiException)?.code == "account_deletion_pending")
+                                            "This account is already scheduled for deletion."
+                                        else errorMessage(e)
+                                    } finally {
+                                        deleting = false
+                                    }
+                                }
+                            },
+                        ) { Text(if (deleting) "Deleting…" else "Delete", color = c.error) }
+                    }
+                }
+            }
+        }
     }
 }
 

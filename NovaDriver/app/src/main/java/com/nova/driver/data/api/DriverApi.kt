@@ -146,7 +146,15 @@ data class PayoutStatus(
     @SerialName("payouts_enabled") val payoutsEnabled: Boolean = false,
     val started: Boolean = false,
     val transferred: List<kotlinx.serialization.json.JsonArray> = emptyList(),
+    /** Earned on card trips and tips but not sent yet, per currency. */
+    val pending: List<kotlinx.serialization.json.JsonArray> = emptyList(),
 ) {
+    val waiting: List<Pair<String, Long>> get() = pending.mapNotNull { row ->
+        val cur = row.getOrNull(0)?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val cents = row.getOrNull(1)?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return@mapNotNull null
+        cur to cents
+    }
+
     val totals: List<Pair<String, Long>> get() = transferred.mapNotNull { row ->
         val cur = row.getOrNull(0)?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
         val cents = row.getOrNull(1)?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return@mapNotNull null
@@ -352,6 +360,9 @@ object DriverApi {
         Unit
     }
 
+    /** Schedules account deletion; the server revokes every session. */
+    suspend fun requestDeletion(): DeletionRequest = io { request("POST", "/v1/me/delete").decode(DeletionRequest.serializer()) }
+
     // ---------- passkeys (same server and accounts as the rider app) ----------
 
     /** Signed in: the WebAuthn creation options (the `publicKey` part) for Credential Manager. */
@@ -519,6 +530,22 @@ object DriverApi {
     }
 
     /** Surge cells (above 1.0x) within ~6 km of the driver. */
+    @Serializable
+    data class DriverQuest(
+        val id: String,
+        val title: String,
+        val description: String = "",
+        @SerialName("target_trips") val targetTrips: Int,
+        @SerialName("completed_trips") val completedTrips: Long = 0,
+        @SerialName("bonus_cents") val bonusCents: Long,
+        val currency: String,
+        @SerialName("ends_at") val endsAt: String = "",
+    )
+
+    suspend fun quests(): List<DriverQuest> = io {
+        json.decodeFromJsonElement(ListSerializer(DriverQuest.serializer()), request("GET", "/v1/driver/quests"))
+    }
+
     suspend fun surge(lat: Double, lng: Double): List<SurgeCell> = io {
         request("GET", "/v1/driver/surge?lat=$lat&lng=$lng").decode(SurgeRes.serializer()).cells
     }
@@ -683,6 +710,9 @@ object DriverApi {
         @SerialName("min_rider_version") val minRiderVersion: String = "",
         @SerialName("min_driver_version") val minDriverVersion: String = "",
     )
+
+    @Serializable
+    data class DeletionRequest(@SerialName("delete_after") val deleteAfter: String)
 
     suspend fun appConfig(): DriverApi.AppConfig = io { request("GET", "/v1/config", null).decode(AppConfig.serializer()) }
 

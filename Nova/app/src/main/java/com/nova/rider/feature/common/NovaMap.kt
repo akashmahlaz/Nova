@@ -96,7 +96,9 @@ fun NovaMap(
         modifier = modifier.fillMaxSize(),
         cameraPositionState = cameraPositionState,
         contentPadding = contentPadding,
-        properties = MapProperties(isMyLocationEnabled = showMyLocation, mapStyleOptions = style),
+        // The cloud map ID carries the look; the JSON style is only used without one.
+        googleMapOptionsFactory = { com.google.android.gms.maps.GoogleMapOptions().apply { if (BuildConfig.MAPS_MAP_ID.isNotBlank()) mapId(BuildConfig.MAPS_MAP_ID) } },
+        properties = MapProperties(isMyLocationEnabled = showMyLocation, mapStyleOptions = style.takeIf { BuildConfig.MAPS_MAP_ID.isBlank() }),
         uiSettings = MapUiSettings(
             compassEnabled = false,
             indoorLevelPickerEnabled = false,

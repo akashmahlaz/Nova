@@ -290,7 +290,7 @@ fun CallScreen(nav: Navigator) {
     val t by ring.animateFloat(0f, 1f, infiniteRepeatable(tween(2000, easing = LinearEasing), RepeatMode.Restart), label = "t")
     val ink = c.onPrimaryContainer
     Column(
-        Modifier.fillMaxSize().background(c.primaryContainer).readableWidth().statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 40.dp),
+        Modifier.fillMaxSize().background(c.primaryContainer).readableWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(
@@ -306,7 +306,7 @@ fun CallScreen(nav: Navigator) {
         }
         Text(driver?.firstName ?: "Your driver", style = MaterialTheme.typography.headlineLarge, color = ink, modifier = Modifier.padding(top = 12.dp))
         Text(status, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(16.dp))
         if (phase == com.nova.rider.data.calls.RideCall.Phase.Incoming) {
             // Full-screen ring: Decline / Accept.
             Row(horizontalArrangement = Arrangement.spacedBy(48.dp)) {

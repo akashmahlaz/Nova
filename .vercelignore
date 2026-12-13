@@ -1,0 +1,7 @@
+# The Vercel project's Root Directory is `web`; only upload that folder.
+/*
+!/web
+/web/node_modules
+/web/dist
+/web/.vercel
+/web/.tanstack

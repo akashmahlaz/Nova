@@ -249,24 +249,32 @@ fun RideOptionsScreen(nav: Navigator) {
                         }
                     }
                 }
-                // Cash always; Card only where the server charges cards in this currency and the
-                // rider has saved one (the server charges the newest card).
+                // Every trip is paid by card (the server holds the fare before a driver is asked).
+                // The newest saved card is charged; Wallet changes it.
                 LaunchedEffect(Unit) { com.nova.rider.data.payments.Payments.refreshIfNeeded() }
-                val cardOk = com.nova.rider.data.payments.Payments.cardAvailable(quote?.currency)
-                val methods = if (cardOk) PAYMENT_METHODS else PAYMENT_METHODS.filter { it.first == "cash" }
-                LaunchedEffect(cardOk) { if (!cardOk && TripStore.paymentMethod != "cash") TripStore.paymentMethod = "cash" }
-                NovaConnectedGroup(
-                    options = methods.map { (id, label) ->
-                        if (id == "card") com.nova.rider.data.payments.Payments.chargedCard?.let { "•••• ${it.last4}" } ?: label else label
-                    },
-                    selectedIndex = methods.indexOfFirst { it.first == TripStore.paymentMethod }.coerceAtLeast(0),
-                    onSelect = { TripStore.paymentMethod = methods[it].first }, height = 40.dp,
-                    checkedContainer = c.secondaryContainer, checkedContent = c.onSecondaryContainer,
-                )
-                if (!cardOk && com.nova.rider.data.payments.Payments.takesCardsIn(quote?.currency)) {
-                    androidx.compose.material3.TextButton(onClick = { nav.go(com.nova.rider.navigation.Wallet) }) {
-                        Text("Add a card to pay by card", fontWeight = FontWeight.Bold)
+                val payments = com.nova.rider.data.payments.Payments
+                val cardHere = payments.takesCardsIn(quote?.currency)
+                val card = payments.chargedCard
+                LaunchedEffect(Unit) { TripStore.paymentMethod = "card" }
+                Surface(
+                    onClick = { nav.go(com.nova.rider.navigation.Wallet) }, shape = RoundedCornerShape(16.dp), color = c.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                ) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(NovaIcons.Card, null, Modifier.size(20.dp))
+                        Text(
+                            when {
+                                !payments.loaded -> "Checking your card…"
+                                card != null -> payments.label(card)
+                                else -> "Add a card to book"
+                            },
+                            Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        )
+                        Text(if (card != null) "Change" else "Add", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = c.primary)
                     }
+                }
+                if (payments.loaded && quote != null && !cardHere) {
+                    Text(tripErrorMessage("card_unavailable_here"), style = MaterialTheme.typography.bodyMedium, color = c.error)
                 }
                 TripStore.passenger?.let { p ->
                     InputChip(
@@ -299,11 +307,14 @@ fun RideOptionsScreen(nav: Navigator) {
                                             return@LeadingButton
                                         }
                                         // Home's "Schedule": pick the time next, booking happens there.
+                                        // No saved card yet: add one first (Stripe's sheet), then book.
+                                        if (com.nova.rider.data.payments.Payments.chargedCard == null) { nav.go(com.nova.rider.navigation.AddCard); return@LeadingButton }
                                         if (scheduling) nav.go(Schedule)
                                         else scope.launch { if (TripStore.book() != null) nav.go(FindingDriver) }
                                     }
                                 },
-                                enabled = selected != null && !TripStore.booking,
+                                enabled = selected != null && !TripStore.booking &&
+                                    (!com.nova.rider.data.payments.Payments.loaded || com.nova.rider.data.payments.Payments.takesCardsIn(quote?.currency)),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
                                 shapes = SplitButtonDefaults.leadingButtonShapesFor(64.dp),
                                 contentPadding = SplitButtonDefaults.leadingButtonContentPaddingFor(64.dp),
@@ -341,10 +352,8 @@ fun RideOptionsScreen(nav: Navigator) {
     }
 }
 
-/** Server payment values with their labels, in the order shown. */
-private val PAYMENT_METHODS = listOf("cash" to "Cash", "card" to "Card")
 
-fun paymentLabel(method: String): String = PAYMENT_METHODS.firstOrNull { it.first == method }?.second ?: method
+fun paymentLabel(method: String): String = if (method == "cash") "Cash" else "Card"
 
 @Composable
 private fun RideRow(name: String, seats: Int, meta: String, price: String, selected: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit) {

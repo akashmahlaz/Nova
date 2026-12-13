@@ -80,14 +80,6 @@ fun NovaRiderApp(
     LaunchedEffect(liveRide) {
         if (liveRide) try { com.nova.rider.data.trip.LiveRide.follow() } finally { com.nova.rider.data.safety.TripAudio.stop() }
     }
-    // The rider's payment choice is kept on the phone (the server takes it with each booking).
-    LaunchedEffect(Unit) {
-        val prefs = context.getSharedPreferences("nova_rider", android.content.Context.MODE_PRIVATE)
-        // Only today's server values; an old "gpay"/"credit" choice falls back to cash.
-        prefs.getString("payment_method", null)?.takeIf { it == "cash" || it == "card" }?.let { com.nova.rider.data.trip.TripStore.paymentMethod = it }
-        androidx.compose.runtime.snapshotFlow { com.nova.rider.data.trip.TripStore.paymentMethod }
-            .collect { prefs.edit().putString("payment_method", it).apply() }
-    }
     val backStack = rememberNavBackStack(Splash)
     val nav = remember(backStack) { Navigator(backStack) }
     // In-app calls: the driver's call rings full screen over whatever screen is open.

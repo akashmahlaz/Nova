@@ -39,6 +39,10 @@ pub fn router() -> Router<AppState> {
         .route("/v1/admin/service-areas/{id}/pricing/{product}", put(update_rate_card))
         .route("/v1/admin/media", get(list_media))
         .route("/v1/admin/media/{id}", patch(review_media).delete(delete_media))
+        .route("/v1/admin/support", get(list_support_tickets))
+        .route("/v1/admin/support/{id}", get(support_ticket_messages).patch(update_support_status))
+        .route("/v1/admin/support/{id}/reply", post(reply_support_ticket))
+        .route("/v1/admin/lost-items", get(list_lost_items))
 }
 
 pub(crate) async fn require_admin(st: &AppState, headers: &HeaderMap) -> Result<User, ApiError> {
@@ -1422,4 +1426,164 @@ async fn delete_media(
     }
     audit(&st, admin.id, "media.deleted", "media", id, &format!("Deleted file {file_name}"), None).await;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+// ---------- support & lost items ----------
+
+#[derive(Serialize, FromRow)]
+struct AdminSupportTicket {
+    id: Uuid,
+    user_id: Uuid,
+    user_name: String,
+    user_contact: String,
+    ride_id: Option<Uuid>,
+    category: String,
+    subject: String,
+    status: String,
+    message_count: i64,
+    last_message: Option<String>,
+    updated_at: String,
+}
+
+#[derive(Serialize, FromRow)]
+struct AdminSupportMessage {
+    id: Uuid,
+    sender_role: String,
+    body: String,
+    media_id: Option<Uuid>,
+    created_at: String,
+}
+
+#[derive(Serialize, FromRow)]
+struct AdminLostItem {
+    id: Uuid,
+    ride_id: Uuid,
+    reporter_name: String,
+    driver_name: Option<String>,
+    item_kind: String,
+    description: String,
+    status: String,
+    created_at: String,
+}
+
+async fn list_support_tickets(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<AdminSupportTicket>>, ApiError> {
+    require_admin(&st, &headers).await?;
+    let rows = sqlx::query_as::<_, AdminSupportTicket>(
+        "SELECT t.id, t.user_id,
+                trim(concat(u.first_name, ' ', u.last_name)) AS user_name,
+                COALESCE(u.phone_e164, u.email, '') AS user_contact,
+                t.ride_id, t.category, t.subject, t.status,
+                (SELECT count(*) FROM support_messages m WHERE m.ticket_id = t.id) AS message_count,
+                (SELECT m.body FROM support_messages m WHERE m.ticket_id = t.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
+                t.updated_at::text
+         FROM support_tickets t
+         JOIN users u ON u.id = t.user_id
+         ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'resolved' THEN 1 ELSE 2 END, t.updated_at DESC
+         LIMIT 100",
+    )
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+async fn support_ticket_messages(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<AdminSupportMessage>>, ApiError> {
+    require_admin(&st, &headers).await?;
+    let rows = sqlx::query_as::<_, AdminSupportMessage>(
+        "SELECT id, sender_role, body, media_id, created_at::text
+         FROM support_messages WHERE ticket_id = $1 ORDER BY created_at ASC",
+    )
+    .bind(id)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[derive(Deserialize)]
+struct AdminSupportReplyReq {
+    body: String,
+}
+
+async fn reply_support_ticket(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(req): Json<AdminSupportReplyReq>,
+) -> Result<Json<AdminSupportMessage>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    let body = req.body.trim().chars().take(1000).collect::<String>();
+    if body.is_empty() {
+        return Err(ApiError::BadRequest("empty_message"));
+    }
+    let user_id: Option<Uuid> = sqlx::query_scalar("SELECT user_id FROM support_tickets WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&st.pool)
+        .await?;
+    let Some(user_id) = user_id else {
+        return Err(ApiError::NotFound("ticket_not_found"));
+    };
+    let msg = sqlx::query_as::<_, AdminSupportMessage>(
+        "INSERT INTO support_messages (ticket_id, sender_role, body)
+         VALUES ($1, 'support', $2)
+         RETURNING id, sender_role, body, media_id, created_at::text",
+    )
+    .bind(id)
+    .bind(&body)
+    .fetch_one(&st.pool)
+    .await?;
+    sqlx::query("UPDATE support_tickets SET updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&st.pool)
+        .await?;
+    crate::account::notify(&st, user_id, "account", "support_reply", "Nova Support replied", &body, None).await;
+    audit(&st, admin.id, "support.reply", "support_ticket", id, &body.chars().take(80).collect::<String>(), None).await;
+    Ok(Json(msg))
+}
+
+#[derive(Deserialize)]
+struct AdminSupportStatusReq {
+    status: String,
+}
+
+async fn update_support_status(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(req): Json<AdminSupportStatusReq>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    if !matches!(req.status.as_str(), "open" | "resolved" | "closed") {
+        return Err(ApiError::BadRequest("invalid_status"));
+    }
+    let res = sqlx::query("UPDATE support_tickets SET status = $2, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(&req.status)
+        .execute(&st.pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(ApiError::NotFound("ticket_not_found"));
+    }
+    audit(&st, admin.id, "support.status", "support_ticket", id, &req.status, None).await;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+async fn list_lost_items(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<AdminLostItem>>, ApiError> {
+    require_admin(&st, &headers).await?;
+    let rows = sqlx::query_as::<_, AdminLostItem>(
+        "SELECT l.id, l.ride_id,
+                trim(concat(ru.first_name, ' ', ru.last_name)) AS reporter_name,
+                CASE WHEN du.id IS NOT NULL THEN trim(concat(du.first_name, ' ', du.last_name)) ELSE NULL END AS driver_name,
+                l.item_kind, l.description, l.status, l.created_at::text
+         FROM lost_item_reports l
+         JOIN users ru ON ru.id = l.reporter_id
+         LEFT JOIN users du ON du.id = l.driver_id
+         ORDER BY l.created_at DESC
+         LIMIT 100",
+    )
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(Json(rows))
 }

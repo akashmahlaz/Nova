@@ -133,7 +133,7 @@ impl Config {
 
         // One canonical origin for share links and the legal pages.
         let public_web_url = optional("PUBLIC_WEB_URL")
-            .unwrap_or_else(|| "https://nova-web-production.punjab.fireclaw.in".into())
+            .unwrap_or_else(|| "https://admin.novataxis.co.nz".into())
             .trim_end_matches('/')
             .to_string();
 

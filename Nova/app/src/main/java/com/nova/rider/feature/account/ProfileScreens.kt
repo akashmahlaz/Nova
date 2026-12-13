@@ -885,13 +885,13 @@ fun NotificationsScreen(nav: Navigator) {
 @Composable
 fun OffersScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    // Offers are the account's "offer" notifications from the server. Promo codes need a server
-    // endpoint that doesn't exist yet, so entering one says so instead of pretending to apply it.
+    val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(SettingsStore.notifications.isEmpty()) }
     LaunchedEffect(Unit) { SettingsStore.loadNotifications(); loading = false }
     val offers = SettingsStore.notifications.filter { it.kind == "offer" }
     var code by rememberSaveable { mutableStateOf("") }
-    var tried by rememberSaveable { mutableStateOf(false) }
+    var applying by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     SubPage("Offers", onBack = { nav.back() }) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -901,15 +901,45 @@ fun OffersScreen(nav: Navigator) {
             ) {
                 if (code.isEmpty()) Text("Promo code", fontSize = 17.sp, color = c.onSurfaceVariant)
                 BasicTextField(
-                    code, { code = it.uppercase().take(24); tried = false }, singleLine = true,
+                    code, { code = it.uppercase().take(24); status = null }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, color = c.onSurface),
                     cursorBrush = SolidColor(c.primary),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                 )
             }
-            NovaButton("Apply", onClick = { tried = true }, modifier = Modifier.weight(0.5f), height = 56.dp, enabled = code.isNotBlank())
+            NovaButton(
+                if (applying) "…" else "Apply",
+                onClick = {
+                    val trimmed = code.trim()
+                    if (trimmed.isEmpty() || applying) return@NovaButton
+                    scope.launch {
+                        applying = true; status = null
+                        runCatching { NovaApi.redeemPromo(trimmed) }
+                            .onSuccess { res ->
+                                code = ""
+                                status = true to "Applied: ${res.title}"
+                                SettingsStore.loadNotifications()
+                            }
+                            .onFailure { e ->
+                                val msg = when ((e as? com.nova.rider.data.auth.ApiException)?.code) {
+                                    "promo_not_found" -> "That promo code isn't valid."
+                                    "promo_expired" -> "This promo code has expired."
+                                    "promo_already_redeemed" -> "You've already used this promo code."
+                                    else -> "Couldn't apply promo code right now."
+                                }
+                                status = false to msg
+                            }
+                        applying = false
+                    }
+                },
+                modifier = Modifier.weight(0.5f),
+                height = 56.dp,
+                enabled = code.isNotBlank() && !applying,
+            )
         }
-        if (tried) Text("Promo codes can't be added in the app yet.", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+        status?.let { (ok, msg) ->
+            Text(msg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (ok) c.primary else c.error, modifier = Modifier.padding(horizontal = 4.dp))
+        }
         when {
             loading -> Box(Modifier.fillMaxWidth().padding(top = 32.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.LoadingIndicator() }
             offers.isEmpty() -> Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1052,7 +1082,7 @@ fun SettingsScreen(nav: Navigator) {
                     ShapeBadge(NovaShape.Cookie, 56.dp, c.errorContainer) { Icon(NovaIcons.Trash, null, tint = c.onErrorContainer) }
                     Text("Delete your account?", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "You'll be signed out on every device and scheduled rides will be cancelled. Your trips, saved places and contacts are removed after 30 days. Sign back in before then to keep your account.",
+                        "You'll be signed out on every device and scheduled rides will be cancelled. Your profile, saved places and contacts are erased after 30 days. Contact support before then if you change your mind.",
                         style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant,
                     )
                     Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

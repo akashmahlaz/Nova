@@ -18,6 +18,8 @@ mod nearby;
 mod payments;
 mod calls;
 mod safety;
+mod admin_payments;
+mod support;
 mod ratings;
 mod rides;
 mod s3;
@@ -196,6 +198,8 @@ async fn main() {
         .merge(payments::router())
         .merge(calls::router())
         .merge(safety::router())
+        .merge(admin_payments::router())
+        .merge(support::router())
         .merge(profile::router())
         .merge(geo::router())
         .merge(rides::router())
@@ -221,7 +225,9 @@ async fn main() {
         .layer(
             CorsLayer::new()
                 .allow_origin(AllowOrigin::list([
-                    HeaderValue::from_static("https://nova-web-production.punjab.fireclaw.in"),
+                    HeaderValue::from_static("https://admin.novataxis.co.nz"),
+                    HeaderValue::from_static("https://app.novataxis.co.nz"),
+                    HeaderValue::from_static("https://nova-admin-ten.vercel.app"),
                     HeaderValue::from_static("http://localhost:3000"),
                     HeaderValue::from_static("http://127.0.0.1:3000"),
                     HeaderValue::from_static("http://localhost:3001"),

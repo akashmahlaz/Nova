@@ -6,7 +6,7 @@ const rawEnv =
 const API_BASE = (
   rawEnv?.SERVER_BASE_URL ||
   rawEnv?.VITE_API_BASE_URL ||
-  'https://nova-server-production.punjab.fireclaw.in'
+  'https://api.novataxis.co.nz'
 ).replace(/\/+$/, '')
 
 export interface User {
@@ -401,6 +401,55 @@ async function requestJson<T>(
   return parsed as T
 }
 
+
+export interface AdminPaymentTotals {
+  currency: string
+  charged_cents: number
+  tips_cents: number
+  service_fee_cents: number
+  owed_by_riders_cents: number
+  sent_to_drivers_cents: number
+  waiting_setup_cents: number
+  waiting_payment_cents: number
+  trips: number
+}
+
+export interface AdminTripMoney {
+  ride_id: string
+  ended_at: string | null
+  status: string
+  currency: string
+  rider_name: string
+  driver_name: string | null
+  dropoff_name: string
+  fare_cents: number
+  charged_cents: number
+  tip_cents: number
+  driver_share_cents: number
+  sent_cents: number
+  rider_state: 'paid' | 'held' | 'owed' | 'failed' | 'released' | 'none'
+  driver_state: 'sent' | 'waiting_setup' | 'waiting_payment' | 'nothing_due'
+  failure_code: string | null
+}
+
+export interface AdminDriverOwed {
+  driver_id: string
+  name: string
+  payouts_enabled: boolean
+  setup_started: boolean
+  currency: string
+  waiting_cents: number
+  sent_cents: number
+}
+
+export interface AdminPayments {
+  stripe_enabled: boolean
+  totals: AdminPaymentTotals[]
+  balance: { currency: string; available_cents: number; pending_cents: number }[]
+  trips: AdminTripMoney[]
+  drivers: AdminDriverOwed[]
+}
+
 export const novaAdminApi = {
   sendOtp: (channel: 'email' | 'phone', destination: string) =>
     requestJson('/v1/auth/otp/send', {
@@ -533,6 +582,16 @@ export const novaAdminApi = {
     ),
 
   listMedia: () => requestJson<AdminMediaItem[]>('/v1/admin/media', {}, true),
+
+  payments: () => requestJson<AdminPayments>('/v1/admin/payments', {}, true),
+  retryPayment: (rideId: string) => requestJson<{ ok: boolean }>(`/v1/admin/payments/${rideId}/retry`, { method: 'POST' }, true),
+  listSupportTickets: () => requestJson<AdminSupportTicket[]>('/v1/admin/support', {}, true),
+  getSupportMessages: (id: string) => requestJson<AdminSupportMessage[]>(`/v1/admin/support/${id}`, {}, true),
+  replySupportTicket: (id: string, body: string) =>
+    requestJson<AdminSupportMessage>(`/v1/admin/support/${id}/reply`, { method: 'POST', body: JSON.stringify({ body }) }, true),
+  updateSupportStatus: (id: string, status: 'open' | 'resolved' | 'closed') =>
+    requestJson<void>(`/v1/admin/support/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }, true),
+  listLostItems: () => requestJson<AdminLostItem[]>('/v1/admin/lost-items', {}, true),
 
   reviewMedia: (id: string, status: 'verified' | 'rejected', rejection_reason?: string) =>
     requestJson<void>(
@@ -687,4 +746,37 @@ export interface PricingRule {
   rules: PricingRules
   rates: PricingCard[]
   updated_at: string | null
+}
+
+export interface AdminSupportTicket {
+  id: string
+  user_id: string
+  user_name: string
+  user_contact: string
+  ride_id: string | null
+  category: string
+  subject: string
+  status: 'open' | 'resolved' | 'closed'
+  message_count: number
+  last_message: string | null
+  updated_at: string
+}
+
+export interface AdminSupportMessage {
+  id: string
+  sender_role: 'user' | 'support'
+  body: string
+  media_id: string | null
+  created_at: string
+}
+
+export interface AdminLostItem {
+  id: string
+  ride_id: string
+  reporter_name: string
+  driver_name: string | null
+  item_kind: string
+  description: string
+  status: string
+  created_at: string
 }

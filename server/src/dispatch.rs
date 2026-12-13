@@ -123,6 +123,27 @@ async fn promote_scheduled(st: &AppState) {
         }
     };
     for ride in due {
+        // Hold the fare first: no driver is sent for a card that can't pay.
+        if let Err(err) = crate::payments::hold_scheduled(st, ride).await {
+            if matches!(err, ApiError::Unavailable(_)) {
+                // Stripe unreachable: try again next tick rather than cancel.
+                tracing::warn!(%ride, "scheduled ride waiting: payment hold unavailable");
+                continue;
+            }
+            let cancelled = sqlx::query(
+                "UPDATE rides SET status = 'cancelled', cancel_reason = 'payment_failed', ended_at = now(), updated_at = now()
+                 WHERE id = $1 AND status = 'scheduled'",
+            )
+            .bind(ride)
+            .execute(&st.pool)
+            .await;
+            if matches!(cancelled, Ok(ref d) if d.rows_affected() == 1) {
+                tracing::warn!(%ride, error = ?err, "scheduled ride cancelled: card hold failed");
+                tell_riders(st, ride, "cancelled", Some(("payment_failed", "Your scheduled ride was cancelled".into(),
+                    "We couldn't hold the fare on your card. Update your card in Wallet and book again.".into()))).await;
+            }
+            continue;
+        }
         let moved = sqlx::query(
             "UPDATE rides SET status = 'requested', requested_at = now(), updated_at = now()
              WHERE id = $1 AND status = 'scheduled'",
@@ -272,6 +293,7 @@ async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashS
         "SELECT d.user_id
          FROM unnest($1::uuid[]) WITH ORDINALITY AS c(id, ord)
          JOIN drivers d ON d.user_id = c.id AND d.status = 'approved'
+         JOIN users u ON u.id = d.user_id AND u.deletion_requested_at IS NULL
          JOIN vehicles v ON v.driver_id = d.user_id AND v.active
          JOIN driver_products dp ON dp.driver_id = d.user_id AND dp.product_id = $2 AND dp.enabled
          WHERE (NOT $3 OR v.wheelchair_accessible)

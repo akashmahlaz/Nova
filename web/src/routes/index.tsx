@@ -10,6 +10,7 @@ import {
   Navigation,
   Search,
   Users,
+  Wallet,
 } from 'lucide-react'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { AppSidebar } from '@/components/app-sidebar'
@@ -37,14 +38,16 @@ import { DriverReview, DriversPage } from '../components/admin/DriversPage'
 import { TripDetail, TripsPage } from '../components/admin/TripsPage'
 import { AccountsPage } from '../components/admin/AccountsPage'
 import { FilesPage } from '../components/admin/FilesPage'
+import { SupportPage } from '../components/admin/SupportPage'
+import { PaymentsPage } from '../components/admin/PaymentsPage'
 import { ActivityPage, AreasPage } from '../components/admin/AreasActivity'
 import SetFairPriceZoneWiseFlow from '../components/admin/Set-fair-price-zone-wise-flow'
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/react/dialog'
 
 export const Route = createFileRoute('/')({ component: AdminConsole })
 
-type Page = 'overview' | 'trips' | 'drivers' | 'accounts' | 'areas' | 'set-prices' | 'files' | 'activity'
-const PAGES: Page[] = ['overview', 'trips', 'drivers', 'accounts', 'areas', 'set-prices', 'files', 'activity']
+type Page = 'overview' | 'trips' | 'payments' | 'drivers' | 'accounts' | 'support' | 'areas' | 'set-prices' | 'files' | 'activity'
+const PAGES: Page[] = ['overview', 'trips', 'payments', 'drivers', 'accounts', 'support', 'areas', 'set-prices', 'files', 'activity']
 
 function AdminConsole() {
   const [session, setSession] = useState<Session | null>(null)
@@ -323,6 +326,8 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
         { id: 'accounts', title: 'Users', icon: Users },
          { id: 'drivers', title: 'Drivers', icon: Car, badge: reviewCount },
         { id: 'trips', title: 'Trips', icon: Navigation, badge: overview?.active_rides },
+        { id: 'payments', title: 'Payments', icon: Wallet },
+        { id: 'support', title: 'Support', icon: Activity },
       ],
     },
     {
@@ -410,6 +415,8 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
           {page === 'areas' && <AreasPage areas={areas} onChanged={load} />}
           {page === 'set-prices' && <SetFairPriceZoneWiseFlow />}
           {page === 'files' && <FilesPage media={media} overview={overview} onChanged={load} onOpenDriver={setOpenDriver} />}
+          {page === 'support' && <SupportPage onOpenTrip={setOpenTrip} />}
+          {page === 'payments' && <PaymentsPage onOpenTrip={setOpenTrip} />}
           {page === 'activity' && <ActivityPage version={version} />}
         </main>
       </SidebarInset>

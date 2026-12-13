@@ -399,18 +399,79 @@ fun HelpScreen(nav: Navigator) {
     }
 }
 
-private data class SupportMessage(val me: Boolean, val text: String)
+private data class SupportMessage(val me: Boolean, val text: String, val hasPhoto: Boolean = false)
 
 @Composable
 fun SupportChatScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val last = rememberLastTrip()
     val messages = remember { mutableStateListOf<SupportMessage>() }
+    var ticketId by rememberSaveable { mutableStateOf<String?>(null) }
     var options by remember { mutableStateOf(listOf("Fare issue", "Lost item", "Something else")) }
     var draft by rememberSaveable { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
-    fun send(t: String) { val s = t.trim(); if (s.isNotEmpty()) { messages.add(SupportMessage(true, s)); draft = ""; options = emptyList() } }
-    LaunchedEffect(messages.size) { list.animateScrollToItem(messages.size + 1) }
+
+    LaunchedEffect(Unit) {
+        val tickets = runCatching { com.nova.rider.data.auth.NovaApi.supportTickets() }.getOrNull()
+        val open = tickets?.firstOrNull { it.status == "open" }
+        if (open != null) {
+            ticketId = open.id
+            val history = runCatching { com.nova.rider.data.auth.NovaApi.supportMessages(open.id) }.getOrNull().orEmpty()
+            if (history.isNotEmpty()) {
+                messages.clear()
+                messages.addAll(history.map { SupportMessage(it.senderRole == "user", it.body, it.mediaId != null) })
+                options = emptyList()
+            }
+        }
+    }
+
+    fun send(t: String, mediaId: String? = null) {
+        val s = t.trim()
+        if ((s.isEmpty() && mediaId == null) || sending) return
+        scope.launch {
+            sending = true; error = null
+            runCatching {
+                val tid = ticketId
+                if (tid == null) {
+                    val created = com.nova.rider.data.auth.NovaApi.createSupportTicket(last?.id, "support", s.take(80), s.ifEmpty { "Photo attached" }, mediaId)
+                    ticketId = created.id
+                } else {
+                    com.nova.rider.data.auth.NovaApi.sendSupportMessage(tid, s.ifEmpty { "Photo attached" }, mediaId)
+                }
+            }.onSuccess {
+                messages.add(SupportMessage(true, s.ifEmpty { "Photo attached" }, mediaId != null))
+                draft = ""
+                options = emptyList()
+            }.onFailure {
+                error = "Couldn't send message. Check your connection."
+            }
+            sending = false
+        }
+    }
+
+    val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            sending = true; error = null
+            val bytes: ByteArray? = runCatching { context.contentResolver.openInputStream(uri)?.use { stream -> stream.readBytes() } }.getOrNull()
+            if (bytes == null) {
+                error = "Couldn't read that photo."
+                sending = false
+                return@launch
+            }
+            runCatching { com.nova.rider.data.auth.NovaApi.uploadMedia("support", "image/jpeg", "support.jpg", bytes) }
+                .onSuccess { media -> send(draft, media.id) }
+                .onFailure { error = "Couldn't upload photo."; sending = false }
+        }
+    }
+
+    LaunchedEffect(messages.size) { list.animateScrollToItem((messages.size + 1).coerceAtLeast(0)) }
     Column(Modifier.fillMaxSize().background(c.surface).readableWidth().imePadding()) {
         Row(
             Modifier.fillMaxWidth().background(c.surfaceContainerLow).statusBarsPadding().padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
@@ -457,11 +518,12 @@ fun SupportChatScreen(nav: Navigator) {
                 }
             }
         }
+        error?.let { Text(it, fontSize = 13.sp, color = c.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         Row(
             Modifier.fillMaxWidth().background(c.surfaceContainerLow).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = {}) { Icon(NovaIcons.Image, "Attach photo", tint = c.onSurfaceVariant) }
+            IconButton(onClick = { if (!sending) pickPhoto.launch("image/*") }) { Icon(NovaIcons.Image, "Attach photo", tint = c.onSurfaceVariant) }
             Box(Modifier.weight(1f).heightIn(min = 56.dp).clip(CircleShape).background(c.surfaceContainerHighest).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) Text("Message", fontSize = 16.sp, color = c.onSurfaceVariant)
                 BasicTextField(
@@ -481,13 +543,33 @@ fun SupportChatScreen(nav: Navigator) {
 @Composable
 fun LostItemScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
     var description by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     val last = rememberLastTrip()
     val driverName = last?.driver?.firstName ?: "your driver"
     val me = com.nova.rider.data.auth.AuthStore.session?.user
     SubPage("Lost item", onBack = { nav.back() }, bottom = {
-        NovaButton("Send to $driverName", onClick = { nav.replaceTop(SupportChat) }, enabled = description.isNotBlank())
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            error?.let { Text(it, fontSize = 13.sp, color = c.error) }
+            NovaButton(
+                if (sending) "Sending…" else "Send to $driverName",
+                onClick = {
+                    val rideId = last?.id
+                    if (rideId == null) { nav.replaceTop(SupportChat); return@NovaButton }
+                    scope.launch {
+                        sending = true; error = null
+                        runCatching { com.nova.rider.data.auth.NovaApi.reportLostItem(rideId, kind, description.trim()) }
+                            .onSuccess { nav.replaceTop(SupportChat) }
+                            .onFailure { error = "Couldn't send report. Check your connection." }
+                        sending = false
+                    }
+                },
+                enabled = description.isNotBlank() && !sending,
+            )
+        }
     }) {
         Text("What did you leave behind?", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(horizontal = 8.dp))
         if (last != null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainer).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

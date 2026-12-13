@@ -15,6 +15,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -171,7 +172,7 @@ fun SurgeScreen(nav: Navigator) {
         com.nova.rider.feature.common.PlaceMap(TripStore.pickup?.point, dimmed = true)
         BasicAlertDialog(onDismissRequest = { nav.back() }) {
             Surface(shape = RoundedCornerShape(32.dp), color = c.surfaceContainerLow, shadowElevation = 12.dp) {
-                Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     AlertBadge(NovaShape.Burst, 80.dp, NovaPalette.CoralBright, c.onTertiaryContainer, NovaIcons.TrendUp)
                     Text("Fares are higher right now", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
                     Text("Lots of people are booking near you. Prices come down as more drivers come online. The price you see is the price you pay.", fontSize = 15.sp, lineHeight = 22.sp, color = c.onSurfaceVariant, textAlign = TextAlign.Center)

@@ -29,7 +29,7 @@ interface TrackedRide {
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
-  'https://nova-server-production.punjab.fireclaw.in'
+  'https://api.novataxis.co.nz'
 
 const PLAY_STORE_URL =
   'https://play.google.com/store/apps/details?id=com.nova.kiwiriders'

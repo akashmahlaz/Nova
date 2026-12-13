@@ -40,7 +40,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
-                <data android:host="nova-web-production.punjab.fireclaw.in" />
+                <data android:host="admin.novataxis.co.nz" />
+                <data android:host="app.novataxis.co.nz" />
+                <data android:host="nova-admin-ten.vercel.app" />
                 <data android:pathPrefix="/track/" />
             </intent-filter>
         </activity>

@@ -17,9 +17,9 @@ import com.nova.driver.MainActivity
 import com.nova.driver.R
 
 /**
- * Keeps the shift alive while the driver is online or on a trip, the way Uber's "You're online"
- * notification does. Without it Android stops GPS and the socket a minute after the app leaves
- * the screen (Maps open, screen off), the server stops hearing from the phone, and trips stop.
+ * Keeps the shift alive while the driver is online or on a trip with an ongoing "You're online"
+ * notification. This foreground location service keeps GPS and the live socket active during an
+ * active shift/trip when the driver is using the app or has switched to navigation.
  *
  * The work itself stays in DriverStore; this service only holds the app in the foreground with
  * the `location` type and shows the ongoing notification. DriverStore starts it with the live

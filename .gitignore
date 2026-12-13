@@ -112,3 +112,6 @@ pnpm-debug.log*
 *.log
 *.tmp
 .env
+
+.vercel
+.env*

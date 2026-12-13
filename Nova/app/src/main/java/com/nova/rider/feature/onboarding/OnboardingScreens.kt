@@ -424,7 +424,7 @@ fun Onboarding3Screen(nav: Navigator) {
         accent = green,
         step = 2,
         title = "Pay your way.\nNo surprises.",
-        body = "Pay with cash or a saved card. The price you see is the price you pay.",
+        body = "Pay with a saved card. The price you see is the price you pay.",
         bodyColor = Color(0xFF404943),
         inactiveDot = Color(0xFFBFC9C1),
         onSkip = null,
@@ -435,7 +435,7 @@ fun Onboarding3Screen(nav: Navigator) {
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(green), contentAlignment = Alignment.Center) {
                         Icon(NovaIcons.Wallet, null, tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    Text("Cash", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                    Text("Fare held, not charged", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                     Icon(NovaIcons.Check, null, tint = green, modifier = Modifier.size(22.dp))
                 }
                 PayCard(RoundedCornerShape(8.dp), Color.White) {

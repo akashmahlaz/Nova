@@ -16,7 +16,7 @@ val localProps = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 // Release builds talk to `nova.api.base.url` (production).
-val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "http://10.0.2.2:3000")
+val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "https://api.novataxis.co.nz")
 
 // Debug builds talk to the server on this Mac. Priority:
 //   1. -Pnova.api.dev.url=...            (one-off, e.g. http://10.0.2.2:3000 for the emulator)
@@ -53,6 +53,9 @@ android {
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         // Without a key the app falls back to the drawn MapBackdrop instead of a blank grey map.
         buildConfigField("boolean", "MAPS_ENABLED", mapsApiKey.isNotBlank().toString())
+        // Cloud-styled vector map (Google Cloud > Map management). Not a secret; MAPS_MAP_ID in
+        // local.properties overrides it. Empty falls back to the app's own JSON map style.
+        buildConfigField("String", "MAPS_MAP_ID", "\"${localProps.getProperty("MAPS_MAP_ID", "cf4bd68dc09ca47c3d173666")}\"")
     }
 
     signingConfigs {

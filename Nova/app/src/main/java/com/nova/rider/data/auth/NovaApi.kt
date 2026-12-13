@@ -858,6 +858,84 @@ object NovaApi {
         Unit
     }
 
+    // ---------- support, promos, referrals ----------
+
+    @Serializable
+    data class SupportTicket(
+        val id: String,
+        @SerialName("ride_id") val rideId: String? = null,
+        val category: String = "general",
+        val subject: String = "",
+        val status: String = "open",
+        @SerialName("updated_at") val updatedAt: String = "",
+    )
+
+    @Serializable
+    data class SupportMessageRes(
+        val id: String,
+        @SerialName("sender_role") val senderRole: String,
+        val body: String = "",
+        @SerialName("media_id") val mediaId: String? = null,
+        @SerialName("created_at") val createdAt: String = "",
+    )
+
+    @Serializable
+    data class PromoRedeemRes(
+        val code: String,
+        val title: String,
+        @SerialName("discount_cents") val discountCents: Int,
+        val currency: String,
+    )
+
+    suspend fun supportTickets(): List<SupportTicket> = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(ListSerializer(SupportTicket.serializer()), requestAuthElement("GET", "/v1/support/tickets", null))
+    }
+
+    suspend fun createSupportTicket(rideId: String?, category: String, subject: String, message: String? = null, mediaId: String? = null): SupportTicket =
+        withContext(Dispatchers.IO) {
+            val res = requestAuth("POST", "/v1/support/tickets", buildJsonObject {
+                rideId?.let { put("ride_id", it) }
+                put("category", category)
+                put("subject", subject)
+                message?.let { put("message", it) }
+                mediaId?.let { put("media_id", it) }
+            })
+            json.decodeFromJsonElement(SupportTicket.serializer(), res)
+        }
+
+    suspend fun supportMessages(ticketId: String): List<SupportMessageRes> = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(
+            ListSerializer(SupportMessageRes.serializer()),
+            requestAuthElement("GET", "/v1/support/tickets/${encode(ticketId)}/messages", null),
+        )
+    }
+
+    suspend fun sendSupportMessage(ticketId: String, body: String, mediaId: String? = null): SupportMessageRes =
+        withContext(Dispatchers.IO) {
+            val res = requestAuth("POST", "/v1/support/tickets/${encode(ticketId)}/messages", buildJsonObject {
+                put("body", body)
+                mediaId?.let { put("media_id", it) }
+            })
+            json.decodeFromJsonElement(SupportMessageRes.serializer(), res)
+        }
+
+    suspend fun reportLostItem(rideId: String, kind: String, description: String): String = withContext(Dispatchers.IO) {
+        requestAuth("POST", "/v1/rides/${encode(rideId)}/lost-item", buildJsonObject {
+            put("item_kind", kind)
+            put("description", description)
+        }).getValue("ticket_id").jsonPrimitive.content
+    }
+
+    suspend fun redeemPromo(code: String): PromoRedeemRes = withContext(Dispatchers.IO) {
+        val res = requestAuth("POST", "/v1/promos/redeem", buildJsonObject { put("code", code) })
+        json.decodeFromJsonElement(PromoRedeemRes.serializer(), res)
+    }
+
+    suspend fun applyReferral(code: String) = withContext(Dispatchers.IO) {
+        requestAuth("POST", "/v1/me/referral", buildJsonObject { put("code", code) })
+        Unit
+    }
+
     // ---------- in-app calls ----------
 
     @Serializable

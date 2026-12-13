@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -156,41 +155,18 @@ fun LocationBanner(gate: LocationGate, modifier: Modifier = Modifier) {
 }
 
 /**
- * Before the first time going online: Uber-style "Allow all the time" so location keeps reaching
- * dispatch when the driver switches to Maps or a call. Android 11+ only grants it from the
- * permission's settings page, which the system request opens. Asked once; going online works
- * either way. [onDone] continues to going online.
+ * Play Store / permission-safe: the app uses foreground location while the driver is online or on a trip.
+ * No background-location prompt is requested.
  */
 @Composable
 fun BackgroundLocationPrompt(show: Boolean, onDone: () -> Unit) {
-    val context = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onDone() }
-    if (!show) return
-    AlertDialog(
-        onDismissRequest = { markBackgroundAsked(context); onDone() },
-        icon = { Icon(NovaIcons.Pin, null) },
-        title = { Text("Keep trips coming while you use other apps") },
-        text = {
-            Text("Choose \"Allow all the time\" so riders and dispatch keep seeing your position when you switch to Google Maps, Waze or a call. Nova only uses it while you're online or on a trip.")
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                markBackgroundAsked(context)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) launcher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) else onDone()
-            }) { Text("Continue") }
-        },
-        dismissButton = { TextButton(onClick = { markBackgroundAsked(context); onDone() }) { Text("Not now") } },
-    )
+    LaunchedEffect(show) {
+        if (show) onDone()
+    }
 }
 
-/** True when the background prompt should show before going online. */
-fun needsBackgroundPrompt(context: Context): Boolean =
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED &&
-        !context.getSharedPreferences("nova_driver_prefs", Context.MODE_PRIVATE).getBoolean("bg_location_asked", false)
-
-private fun markBackgroundAsked(context: Context) =
-    context.getSharedPreferences("nova_driver_prefs", Context.MODE_PRIVATE).edit().putBoolean("bg_location_asked", true).apply()
+/** Background location is not requested; keep API for callers. */
+fun needsBackgroundPrompt(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
 
 fun hasLocationPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||

@@ -387,7 +387,7 @@ fun ReceiptScreen(nav: Navigator, rideId: String) {
 }
 
 /** "cash" / "card" (server values) as the rider reads them. */
-fun paymentLabel(method: String): String = when (method) { "card" -> "Card"; else -> "Cash" }
+fun paymentLabel(method: String): String = when (method) { "cash" -> "Cash"; else -> "Card" }
 
 /**
  * The receipt's payment line: "Paid with cash" or "Charged to Visa •••• 4242". The server charges
@@ -449,8 +449,8 @@ fun WalletScreen(nav: Navigator) {
             Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column {
                     Text("Next ride is paid with", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.outlineVariant)
-                    val next = if (TripStore.paymentMethod == "card") payments.chargedCard?.let { payments.label(it) } else null
-                    Text(next ?: "Cash", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                    val next = payments.chargedCard?.let { payments.label(it) }
+                    Text(next ?: "No card yet", style = MaterialTheme.typography.headlineMedium, color = Color.White)
                 }
                 if (payments.cardsEnabled) Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     ConnectedButton(
@@ -465,7 +465,7 @@ fun WalletScreen(nav: Navigator) {
         SectionLabel("Payment methods", Modifier.padding(horizontal = 4.dp))
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val cards = payments.cards
-            val rows = 1 + cards.size
+            val rows = cards.size
             @Composable
             fun shape(i: Int) = when {
                 rows == 1 -> RoundedCornerShape(20.dp)
@@ -473,25 +473,12 @@ fun WalletScreen(nav: Navigator) {
                 i == rows - 1 -> RoundedCornerShape(4.dp, 4.dp, 20.dp, 20.dp)
                 else -> RoundedCornerShape(4.dp)
             }
-            val cashOn = TripStore.paymentMethod != "card" || cards.isEmpty()
-            Row(
-                Modifier.fillMaxWidth().clip(shape(0)).background(if (cashOn) c.primaryContainer else c.surfaceContainer)
-                    .selectable(cashOn, onClick = { TripStore.paymentMethod = "cash" }, role = Role.RadioButton).padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                IconTile(NovaIcons.Wallet, c.surfaceContainerHighest, c.onSurface)
-                Column(Modifier.weight(1f)) {
-                    Text("Cash", fontSize = 16.sp, fontWeight = if (cashOn) FontWeight.ExtraBold else FontWeight.Bold, color = if (cashOn) c.onPrimaryContainer else c.onSurface)
-                    Text("Pay your driver at the end of the trip", fontSize = 13.sp, color = if (cashOn) c.onPrimaryContainer else c.onSurfaceVariant)
-                }
-                RadioButton(selected = cashOn, onClick = null)
-            }
             cards.forEachIndexed { i, card ->
                 // The server always charges the newest card, so only that one can be chosen.
                 val charged = i == 0
-                val on = charged && !cashOn
+                val on = charged
                 Row(
-                    Modifier.fillMaxWidth().clip(shape(i + 1)).background(if (on) c.primaryContainer else c.surfaceContainer)
+                    Modifier.fillMaxWidth().clip(shape(i)).background(if (on) c.primaryContainer else c.surfaceContainer)
                         .then(if (charged) Modifier.selectable(on, onClick = { TripStore.paymentMethod = "card" }, role = Role.RadioButton) else Modifier)
                         .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -514,7 +501,8 @@ fun WalletScreen(nav: Navigator) {
         }
         when {
             !payments.loaded -> {}
-            !payments.cardsEnabled -> Text("Card payments aren't available yet. Pay your driver with cash.", fontSize = 14.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+            !payments.cardsEnabled -> Text("Card payments aren't available right now, so rides can't be booked. Try again later.", fontSize = 14.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+            payments.cards.isEmpty() -> Text("Add a card to book rides. The fare is held when you book and charged when the trip ends.", fontSize = 14.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
             payments.cards.size > 1 -> Text("Your newest card is the one charged. Remove it to use an older one.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
         }
     }
@@ -528,7 +516,6 @@ fun WalletScreen(nav: Navigator) {
                     removing = null
                     scope.launch {
                         if (!payments.remove(card)) message = "Couldn't remove that card. Try again."
-                        if (payments.cards.isEmpty() && TripStore.paymentMethod == "card") TripStore.paymentMethod = "cash"
                     }
                 }) { Text("Remove") }
             },

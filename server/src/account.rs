@@ -4,7 +4,8 @@
 //! Deletion follows the Google Play account-deletion policy and the NZ Privacy Act 2020: the rider
 //! can delete in the app; we revoke every session immediately, cancel scheduled rides, and remove
 //! the account after a 30-day grace period (signing in again cancels it, see `auth::issue_session`).
-//! [spawn_deletion_purge] runs the removal hourly; ON DELETE CASCADE removes the rider's rows.
+//! [spawn_deletion_purge] anonymises the account hourly once the grace period ends: personal data
+//! is erased, while completed trips, payments and payouts stay as de-identified financial records.
 
 use std::time::Duration as StdDuration;
 
@@ -232,6 +233,32 @@ async fn request_deletion(State(st): State<AppState>, headers: HeaderMap) -> Res
         return Err(ApiError::Conflict("ride_in_progress"));
     }
 
+    // The same account can drive. Don't delete a driver mid-trip, and leave dispatch cleanly:
+    // open offers are declined and the current shift is closed before the grace period starts.
+    let driving: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM rides WHERE driver_id = $1 AND status IN ('accepted', 'arriving', 'in_progress'))",
+    )
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await?;
+    if driving {
+        return Err(ApiError::Conflict("ride_in_progress"));
+    }
+    sqlx::query(
+        "UPDATE ride_offers SET response = 'declined', responded_at = now()
+         WHERE driver_id = $1 AND response IS NULL",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE driver_shifts SET ended_at = COALESCE(ended_at, last_seen_at)
+         WHERE driver_id = $1 AND ended_at IS NULL",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+
     let requested_at: DateTime<Utc> = sqlx::query_scalar(
         "UPDATE users SET deletion_requested_at = COALESCE(deletion_requested_at, now()), updated_at = now()
          WHERE id = $1 RETURNING deletion_requested_at",
@@ -257,25 +284,123 @@ async fn request_deletion(State(st): State<AppState>, headers: HeaderMap) -> Res
     Ok(Json(DeletionRes { delete_after: requested_at + Duration::days(DELETION_GRACE_DAYS) }))
 }
 
-/// Hourly: permanently delete accounts whose grace period is over.
+/// Hourly: anonymise accounts whose grace period is over.
+///
+/// The `users` row is kept because completed trips own `ride_payments` and `driver_transfers` with
+/// `ON DELETE RESTRICT`, and safety reports outlive the account. Purging in place keeps those
+/// financial records intact while removing everything that names the person. Each account is
+/// handled on its own so one bad row cannot stall the queue.
 pub fn spawn_deletion_purge(pool: sqlx::PgPool) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(StdDuration::from_secs(3600));
         loop {
             tick.tick().await;
-            let res = sqlx::query(
-                "DELETE FROM users WHERE deletion_requested_at < now() - make_interval(days => $1)",
+            let due = sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM users
+                 WHERE deletion_requested_at < now() - make_interval(days => $1) AND purged_at IS NULL",
             )
             .bind(DELETION_GRACE_DAYS as i32)
-            .execute(&pool)
+            .fetch_all(&pool)
             .await;
-            match res {
-                Ok(done) if done.rows_affected() > 0 => {
-                    tracing::info!(count = done.rows_affected(), "deleted accounts past their grace period")
+            let due = match due {
+                Ok(due) => due,
+                Err(err) => {
+                    tracing::error!(error = ?err, "account deletion purge query failed");
+                    continue;
                 }
-                Ok(_) => {}
-                Err(err) => tracing::error!(error = ?err, "account deletion purge failed"),
+            };
+            let mut purged = 0usize;
+            for user in due {
+                match purge_account(&pool, user).await {
+                    Ok(()) => purged += 1,
+                    Err(err) => tracing::error!(%user, error = ?err, "account deletion purge failed"),
+                }
+            }
+            if purged > 0 {
+                tracing::info!(count = purged, "purged accounts past their grace period");
             }
         }
     });
+}
+
+/// Remove the person, keep the ledger.
+async fn purge_account(pool: &sqlx::PgPool, user: Uuid) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+
+    // Login and personal data go first. OTPs are keyed by destination, not user id.
+    sqlx::query(
+        "DELETE FROM otp_codes
+         WHERE destination IN (SELECT phone_e164 FROM users WHERE id = $1)
+            OR destination IN (SELECT email FROM users WHERE id = $1)",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+    for sql in [
+        "DELETE FROM refresh_tokens WHERE user_id = $1",
+        "DELETE FROM passkey_credentials WHERE user_id = $1",
+        "DELETE FROM saved_places WHERE user_id = $1",
+        "DELETE FROM emergency_contacts WHERE user_id = $1",
+        "DELETE FROM rider_settings WHERE user_id = $1",
+        "DELETE FROM notifications WHERE user_id = $1",
+        "DELETE FROM media_objects WHERE owner_user_id = $1",
+        "DELETE FROM driver_payout_accounts WHERE user_id = $1",
+        "DELETE FROM driver_destination_uses WHERE driver_id = $1",
+        "DELETE FROM vehicles WHERE driver_id = $1",
+        "DELETE FROM launch_waitlist WHERE user_id = $1",
+        "DELETE FROM promo_redemptions WHERE user_id = $1",
+        "DELETE FROM referrals WHERE referred_id = $1",
+        "DELETE FROM ride_messages WHERE sender_id = $1",
+        "DELETE FROM lost_item_reports WHERE reporter_id = $1",
+        "DELETE FROM ride_ratings WHERE rater_id = $1 OR ratee_id = $1",
+        "UPDATE geo_places SET updated_by = NULL WHERE updated_by = $1",
+        "UPDATE rides SET passenger_name = NULL, passenger_phone = NULL WHERE passenger_user_id = $1",
+        "UPDATE rides SET passenger_user_id = NULL WHERE passenger_user_id = $1",
+        "UPDATE safety_incidents SET user_id = NULL WHERE user_id = $1",
+        // Keep the fare and timing (tax), drop where the person went.
+        "DELETE FROM ride_stops WHERE ride_id IN (SELECT id FROM rides WHERE rider_id = $1)",
+        "UPDATE rides SET pickup_name = '', pickup_address = '', pickup_lat = 0, pickup_lng = 0,
+             pickup = 'SRID=4326;POINT(0 0)'::geography,
+             dropoff_name = '', dropoff_address = '', dropoff_lat = 0, dropoff_lng = 0,
+             stops = '[]'::jsonb, polyline = '', early_end_reason = NULL
+         WHERE rider_id = $1",
+    ] {
+        sqlx::query(sql).bind(user).execute(&mut *tx).await?;
+    }
+
+    // Driver profile rows stay for the rides and transfers they own, without the identity.
+    sqlx::query(
+        "UPDATE drivers SET status = 'suspended', licence_number = '', licence_expiry = NULL,
+             approved_at = NULL, review_note = NULL, stripe_account_id = NULL, payouts_enabled = false,
+             destination = NULL, destination_name = NULL, destination_set_at = NULL
+         WHERE user_id = $1",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+
+    // The tombstone email keeps the UNIQUE/CHECK constraints happy and cannot receive a code.
+    sqlx::query(
+        "UPDATE users SET
+             phone_e164 = NULL,
+             email = 'deleted-' || id || '@deleted.invalid',
+             first_name = 'Deleted',
+             last_name = '',
+             phone_verified_at = NULL,
+             email_verified_at = NULL,
+             stripe_customer_id = NULL,
+             deletion_requested_at = NULL,
+             purged_at = now(),
+             deactivated_at = COALESCE(deactivated_at, now()),
+             deactivated_reason = 'account_deleted',
+             updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    tracing::info!(%user, "account purged");
+    Ok(())
 }

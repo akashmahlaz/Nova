@@ -9,13 +9,17 @@ plugins {
 }
 
 // Same API addresses as the rider app (see Nova/app/build.gradle.kts). In local.properties:
-//   nova.api.base.url=https://...   release builds (production)
+//   nova.api.base.url=https://...   required for release builds (production)
 //   nova.api.dev.url=http://...     debug builds; default is this Mac's Wi-Fi IP, port 3000
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
-val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "http://10.0.2.2:3000")
+val apiBaseUrl: String = localProps.getProperty("nova.api.base.url")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: "https://api.novataxis.co.nz"
+val isReleaseTaskRequested: Boolean = gradle.startParameter.taskNames.any { task ->
+    task.contains("release", ignoreCase = true)
+}
 fun lanIpv4(): String? = NetworkInterface.getNetworkInterfaces().toList()
     .filter { it.isUp && !it.isLoopback && !it.isVirtual }
     .sortedBy { if (it.name == "en0") 0 else 1 }
@@ -23,7 +27,7 @@ fun lanIpv4(): String? = NetworkInterface.getNetworkInterfaces().toList()
     .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
     ?.hostAddress
 val devApiBaseUrl: String = (findProperty("nova.api.dev.url") as String?)
-    ?: localProps.getProperty("nova.api.dev.url")
+    ?: localProps.getProperty("nova.api.dev.url")?.trim()?.takeIf { it.isNotEmpty() }
     ?: "http://${lanIpv4() ?: "10.0.2.2"}:3000"
 
 // Android Maps SDK key (map tiles only). Put MAPS_API_KEY=... in local.properties; when it is missing
@@ -50,6 +54,9 @@ android {
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         // Without a key the app shows the drawn MapBackdrop instead of a blank grey map.
         buildConfigField("boolean", "MAPS_ENABLED", mapsApiKey.isNotBlank().toString())
+        // Cloud-styled vector map (Google Cloud > Map management). Not a secret; MAPS_MAP_ID in
+        // local.properties overrides it. Empty falls back to the app's own JSON map style.
+        buildConfigField("String", "MAPS_MAP_ID", "\"${localProps.getProperty("MAPS_MAP_ID", "cf4bd68dc09ca47c3d173666")}\"")
     }
 
     signingConfigs {
@@ -67,8 +74,30 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"$devApiBaseUrl\"")
         }
         release {
-            buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+            val releaseApiBaseUrl = apiBaseUrl.also {
+                check(!isReleaseTaskRequested || it.startsWith("https://")) {
+                    "Set nova.api.base.url=https://<your-production-api> in local.properties before building a release."
+                }
+            }
+            val releaseMapsApiKey = mapsApiKey.also {
+                check(!isReleaseTaskRequested || it.isNotBlank()) {
+                    "Set MAPS_API_KEY=... in local.properties (or ../Nova/local.properties) before building a release."
+                }
+            }
+            buildConfigField("String", "API_BASE_URL", "\"${releaseApiBaseUrl.ifBlank { "https://api.example.invalid" }}\"")
+            // Keep the manifest key in sync with the validated release key.
+            manifestPlaceholders["MAPS_API_KEY"] = releaseMapsApiKey
             signingConfig = signingConfigs.getByName("release")
+            // Reduces shipped code/resources for Play.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")

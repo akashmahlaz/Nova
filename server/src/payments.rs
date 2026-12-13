@@ -284,6 +284,51 @@ async fn default_card(st: &AppState, user: Uuid) -> Result<(String, String), Api
     Ok((customer_id, card.id))
 }
 
+/// A rider must have a saved card to book (scheduled rides are held later, see dispatch.rs).
+pub(crate) async fn require_card(st: &AppState, rider: Uuid) -> Result<(), ApiError> {
+    stripe(st)?;
+    default_card(st, rider).await.map(|_| ())
+}
+
+/// Holds a scheduled ride's upfront fare when it comes due. Already held: nothing to do.
+pub(crate) async fn hold_scheduled(st: &AppState, ride: Uuid) -> Result<(), ApiError> {
+    let (rider, amount, currency, method, held): (Uuid, i64, String, String, bool) = sqlx::query_as(
+        "SELECT rider_id, COALESCE(upfront_fare_cents, fare_cents)::bigint, currency, payment_method,
+                EXISTS (SELECT 1 FROM ride_payments p WHERE p.ride_id = r.id AND p.kind = 'fare')
+         FROM rides r WHERE id = $1",
+    )
+    .bind(ride)
+    .fetch_one(&st.pool)
+    .await?;
+    if method != "card" || held {
+        return Ok(());
+    }
+    let h = hold(st, rider, ride, amount, &currency).await?;
+    if let Err(e) = record_hold(&st.pool, ride, &h, amount, &currency).await {
+        release(st, h).await;
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Stripe balance per currency: (currency, available, pending). None when unreachable.
+pub(crate) async fn balance(st: &AppState) -> Option<Vec<(String, i64, i64)>> {
+    let b = call(st, reqwest::Method::GET, "/balance", &[], None).await.ok()?;
+    let mut out: Vec<(String, i64, i64)> = Vec::new();
+    for (key, idx) in [("available", 1), ("pending", 2)] {
+        for e in b[key].as_array().into_iter().flatten() {
+            let cur = e["currency"].as_str().unwrap_or_default().to_ascii_uppercase();
+            let amt = e["amount"].as_i64().unwrap_or(0);
+            let row = match out.iter_mut().position(|r| r.0 == cur) {
+                Some(i) => &mut out[i],
+                None => { out.push((cur, 0, 0)); out.last_mut().unwrap() }
+            };
+            if idx == 1 { row.1 += amt } else { row.2 += amt }
+        }
+    }
+    Some(out)
+}
+
 // ---------- per-ride money ----------
 
 /// A hold placed for a booking, recorded once the ride row exists.
@@ -735,21 +780,43 @@ pub(crate) async fn transfer_due(st: &AppState, ride: Uuid) -> Result<(), ApiErr
         if done {
             continue;
         }
+        // Paid out of the ride's own charge (`source_transaction`): works while the charge's funds
+        // are still pending, and in the currency they settled in. A platform account in another
+        // country (the US sandbox) settles NZD fares in USD, so the amount is converted at the
+        // charge's own rate; Stripe converts it back when paying the driver's bank.
+        let kinds: &[&str] = if kind == "tip" { &["tip"] } else { &["fare", "extra"] };
+        let Some(src) = source_charge(st, ride, kinds).await? else { continue };
+        let out = if src.currency.eq_ignore_ascii_case(&currency) {
+            amount
+        } else {
+            ((amount as f64) * src.rate).round() as i64
+        }
+        .min(src.amount);
+        if out < amount && src.currency.eq_ignore_ascii_case(&currency) {
+            tracing::warn!(%ride, kind, amount, out, "driver share above the charge it's paid from; capped");
+        }
+        if out <= 0 {
+            continue;
+        }
         let t = call(
             st,
             reqwest::Method::POST,
             "/transfers",
             &[
-                p("amount", amount),
-                p("currency", currency.to_ascii_lowercase()),
+                p("amount", out),
+                p("currency", &src.currency),
                 p("destination", &account),
+                p("source_transaction", &src.charge),
                 p("transfer_group", ride),
                 p("metadata[ride_id]", ride),
                 p("metadata[kind]", kind),
+                p("metadata[ride_currency]", &currency),
+                p("metadata[ride_amount]", amount),
             ],
             Some(&format!("transfer-{kind}-{ride}")),
         )
         .await?;
+        tracing::info!(%ride, %driver, kind, amount = out, currency = %src.currency, "driver transfer sent");
         sqlx::query(
             "INSERT INTO driver_transfers (id, ride_id, driver_id, kind, transfer_id, currency, amount_cents)
              VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
@@ -759,12 +826,43 @@ pub(crate) async fn transfer_due(st: &AppState, ride: Uuid) -> Result<(), ApiErr
         .bind(driver)
         .bind(kind)
         .bind(t["id"].as_str())
-        .bind(&currency)
-        .bind(amount)
+        .bind(src.currency.to_ascii_uppercase())
+        .bind(out)
         .execute(&st.pool)
         .await?;
     }
     Ok(())
+}
+
+/// The charge a transfer is paid from, as it landed in the platform balance.
+struct SourceCharge {
+    charge: String,
+    /// Settlement currency (lowercase) and amount in it.
+    currency: String,
+    amount: i64,
+    /// Ride currency -> settlement currency; 1.0 when they're the same.
+    rate: f64,
+}
+
+/// The largest succeeded charge of these kinds for a ride, read from Stripe.
+async fn source_charge(st: &AppState, ride: Uuid, kinds: &[&str]) -> Result<Option<SourceCharge>, ApiError> {
+    let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
+    let intent: Option<String> = sqlx::query_scalar(
+        "SELECT intent_id FROM ride_payments WHERE ride_id = $1 AND kind = ANY($2) AND status = 'succeeded' AND intent_id IS NOT NULL
+         ORDER BY captured_cents DESC LIMIT 1",
+    )
+    .bind(ride)
+    .bind(&kinds)
+    .fetch_optional(&st.pool)
+    .await?;
+    let Some(intent) = intent else { return Ok(None) };
+    let pi = call(st, reqwest::Method::GET, &format!("/payment_intents/{intent}"), &[p("expand[]", "latest_charge.balance_transaction")], None).await?;
+    let charge = &pi["latest_charge"];
+    let bt = &charge["balance_transaction"];
+    let (Some(id), Some(currency), Some(amount)) = (charge["id"].as_str(), bt["currency"].as_str(), bt["amount"].as_i64()) else {
+        return Ok(None);
+    };
+    Ok(Some(SourceCharge { charge: id.into(), currency: currency.into(), amount, rate: bt["exchange_rate"].as_f64().unwrap_or(1.0) }))
 }
 
 #[derive(Serialize)]
@@ -841,6 +939,9 @@ struct PayoutStatus {
     started: bool,
     /// Sent to the driver's account so far, per currency.
     transferred: Vec<(String, i64)>,
+    /// Earned on card trips (and tips) but not sent yet, per ride currency: waiting for payout
+    /// setup, or for the rider's payment. The retry job sends it every few minutes.
+    pending: Vec<(String, i64)>,
 }
 
 async fn payout_status(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<PayoutStatus>, ApiError> {
@@ -867,7 +968,29 @@ async fn payout_status(State(st): State<AppState>, headers: HeaderMap) -> Result
     .bind(driver)
     .fetch_all(&st.pool)
     .await?;
-    Ok(Json(PayoutStatus { payouts_enabled: enabled, started: account.is_some(), transferred }))
+    let pending = owed_to_driver(&st, driver).await?;
+    Ok(Json(PayoutStatus { payouts_enabled: enabled, started: account.is_some(), transferred, pending }))
+}
+
+/// What a driver has earned on card trips and tips that hasn't been transferred yet.
+pub(crate) async fn owed_to_driver(st: &AppState, driver: Uuid) -> Result<Vec<(String, i64)>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT r.currency, sum(
+                  CASE WHEN r.payment_method = 'card' AND NOT EXISTS (SELECT 1 FROM driver_transfers t WHERE t.ride_id = r.id AND t.kind = 'earnings')
+                       THEN COALESCE(r.driver_earnings_cents, 0) - r.tip_cents ELSE 0 END
+                + CASE WHEN r.tip_cents > 0 AND NOT EXISTS (SELECT 1 FROM driver_transfers t WHERE t.ride_id = r.id AND t.kind = 'tip')
+                       THEN r.tip_cents ELSE 0 END)::bigint
+         FROM rides r
+         WHERE r.driver_id = $1 AND r.status IN ('completed', 'cancelled') AND r.ended_at > now() - interval '90 days'
+         GROUP BY r.currency
+         HAVING sum(CASE WHEN r.payment_method = 'card' AND NOT EXISTS (SELECT 1 FROM driver_transfers t WHERE t.ride_id = r.id AND t.kind = 'earnings')
+                         THEN COALESCE(r.driver_earnings_cents, 0) - r.tip_cents ELSE 0 END
+                  + CASE WHEN r.tip_cents > 0 AND NOT EXISTS (SELECT 1 FROM driver_transfers t WHERE t.ride_id = r.id AND t.kind = 'tip')
+                         THEN r.tip_cents ELSE 0 END) > 0",
+    )
+    .bind(driver)
+    .fetch_all(&st.pool)
+    .await?)
 }
 
 async fn set_payouts(st: &AppState, account: &str, enabled: bool) -> Result<(), ApiError> {

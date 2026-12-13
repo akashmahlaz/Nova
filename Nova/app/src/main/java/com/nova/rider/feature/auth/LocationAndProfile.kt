@@ -239,6 +239,8 @@ fun ProfileSetupScreen(nav: Navigator) {
     var phone by rememberSaveable { mutableStateOf(draft.phone) }
     var showCountries by remember { mutableStateOf(false) }
     val country = AuthStore.country
+    var showReferral by rememberSaveable { mutableStateOf(false) }
+    var referralCode by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -308,15 +310,25 @@ fun ProfileSetupScreen(nav: Navigator) {
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = { },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, c.outline),
-                    ) {
-                        Icon(NovaIcons.Plus, null, Modifier.size(18.dp), tint = c.onSurface)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Have a referral code?", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp), color = c.onSurface)
+                    if (showReferral) {
+                        NovaTextField(
+                            referralCode,
+                            { referralCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(24) },
+                            "Referral code (optional)",
+                            placeholder = "e.g. NOVA-FRIEND",
+                            keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters),
+                        )
+                    } else {
+                        OutlinedButton(
+                            onClick = { showReferral = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, c.outline),
+                        ) {
+                            Icon(NovaIcons.Plus, null, Modifier.size(18.dp), tint = c.onSurface)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Have a referral code?", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp), color = c.onSurface)
+                        }
                     }
                 }
 
@@ -351,6 +363,9 @@ fun ProfileSetupScreen(nav: Navigator) {
                                     )
                                     AuthStore.saveSession(session)
                                     AuthStore.draft = com.nova.rider.data.auth.SignupDraft()
+                                    if (referralCode.isNotBlank()) {
+                                        runCatching { NovaApi.applyReferral(referralCode.trim()) }
+                                    }
                                     nav.reset(com.nova.rider.navigation.Home)
                                 } catch (e: Throwable) {
                                     error = authErrorMessage(e)
