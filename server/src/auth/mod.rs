@@ -285,13 +285,26 @@ async fn ensure_review_driver_approved(st: &AppState, id: Uuid, role: &str) -> R
     Ok(())
 }
 
-async fn send_otp(State(st): State<AppState>, Json(req): Json<SendOtpReq>) -> Result<Json<SendOtpRes>, ApiError> {    req.validate_with(&req.channel).map_err(validation_error)?;
+async fn send_otp(State(st): State<AppState>, Json(req): Json<SendOtpReq>) -> Result<Json<SendOtpRes>, ApiError> {
+    req.validate_with(&req.channel).map_err(validation_error)?;
     let dest = match req.channel {
         Channel::Phone => canonical_phone(&req.destination),
         Channel::Email => canonical_email(&req.destination),
     }
     .ok_or(ApiError::BadRequest("invalid_request"))?;
     let (ch, pu) = (req.channel.as_str(), req.purpose.as_str());
+
+    // Play reviewers cannot receive an SMS: their fixed code is accepted by verify_otp below,
+    // and the account is provisioned on first sign-in.
+    if req.channel == Channel::Phone && review_role(&st, &dest).is_some() {
+        tracing::info!(dest = %otp::mask(ch, &dest), "review login code issued");
+        return Ok(Json(SendOtpRes {
+            channel: req.channel,
+            destination_hint: otp::mask(ch, &dest),
+            expires_in: OTP_TTL_SECS,
+            resend_in: OTP_RESEND_SECS,
+        }));
+    }
 
     let exists = find_user_by(&st, req.channel, &dest).await?.is_some();
     match req.purpose {
@@ -327,17 +340,6 @@ async fn send_otp(State(st): State<AppState>, Json(req): Json<SendOtpReq>) -> Re
         // Release the cooldown we just claimed, the hourly cap is what blocks this request.
         let _: () = redis.del(&cooldown_key).await?;
         return Err(ApiError::TooManyRequests(ttl.max(1)));
-    }
-
-    // Play reviewers cannot receive an SMS: their fixed code is accepted by verify_otp below.
-    if req.channel == Channel::Phone && review_role(&st, &dest).is_some() {
-        tracing::info!(dest = %otp::mask(ch, &dest), "review login code issued");
-        return Ok(Json(SendOtpRes {
-            channel: req.channel,
-            destination_hint: otp::mask(ch, &dest),
-            expires_in: OTP_TTL_SECS,
-            resend_in: OTP_RESEND_SECS,
-        }));
     }
 
     let delivery = match req.channel {
