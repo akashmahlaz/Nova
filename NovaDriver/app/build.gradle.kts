@@ -28,7 +28,7 @@ val devApiBaseUrl: String = (findProperty("nova.api.dev.url") as String?)
 
 // Android Maps SDK key (map tiles only). Put MAPS_API_KEY=... in local.properties; when it is missing
 // the rider app's local.properties is used (same Google Cloud project). In Google Cloud the key must
-// allow this app's package (com.nova.driver) + signing SHA-1 under "Android apps".
+// allow this app's package (com.nova.drivers) + signing SHA-1 under "Android apps".
 val riderProps = Properties().apply {
     val file = rootProject.file("../Nova/local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
@@ -47,7 +47,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.nova.driver"
+        applicationId = "com.nova.drivers"
         minSdk = 26
         targetSdk = 37
         versionCode = novaVersionCode

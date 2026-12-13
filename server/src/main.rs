@@ -198,6 +198,7 @@ async fn main() {
                     target("com.nova.kiwiriders"),
                     target("com.nova.rider"),
                     target("com.nova.driver"),
+                    target("com.nova.drivers"),
                 ]);
                 (
                     [(axum::http::header::CONTENT_TYPE, "application/json")],
