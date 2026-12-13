@@ -563,6 +563,9 @@ fun SettingsScreen(nav: Navigator) {
     var loggingOut by remember { mutableStateOf(false) }
     var passkeyNote by remember { mutableStateOf<String?>(null) }
     var passkeyBusy by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
     SubPage("Settings", onBack = { nav.back() }) {
         Group("Navigation app")
         ConnectedChoice(listOf("Google Maps", "Waze"), navApp, { navApp = it; NavPrefs.setApp(context, navApps[it]) })
@@ -613,6 +616,48 @@ fun SettingsScreen(nav: Navigator) {
                     nav.reset(Welcome)
                 }
             },
+        )
+        // Google Play requires in-app account deletion for apps where people can sign up.
+        NovaTonalButton(
+            "Delete account", onClick = { deleteError = null; confirmDelete = true }, modifier = Modifier.fillMaxWidth(), height = 52.dp, leadingIcon = NovaIcons.Trash,
+            containerColor = c.errorContainer, contentColor = c.onErrorContainer,
+        )
+        deleteError?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.error, modifier = Modifier.padding(horizontal = 4.dp)) }
+    }
+    if (confirmDelete) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!deleting) confirmDelete = false },
+            icon = { Icon(NovaIcons.Trash, null, tint = c.error) },
+            title = { Text("Delete your driver account?") },
+            text = {
+                Text(
+                    "You'll go offline and be signed out on every device. Your profile, vehicle, documents and trips are removed after 30 days. Sign back in before then to keep your account.",
+                    color = c.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !deleting,
+                    onClick = {
+                        scope.launch {
+                            deleting = true
+                            try {
+                                runCatching { if (DriverStore.state.online) DriverStore.goOffline() }
+                                DriverApi.requestAccountDeletion()
+                                // The server has already revoked every session; just forget this one.
+                                AuthStore.clearSession()
+                                nav.reset(Welcome)
+                            } catch (e: Throwable) {
+                                confirmDelete = false
+                                deleteError = errorMessage(e)
+                            } finally {
+                                deleting = false
+                            }
+                        }
+                    },
+                ) { Text(if (deleting) "Deleting…" else "Delete", color = c.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }, enabled = !deleting) { Text("Keep account") } },
         )
     }
 }

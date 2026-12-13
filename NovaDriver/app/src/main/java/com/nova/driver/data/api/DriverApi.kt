@@ -352,6 +352,13 @@ object DriverApi {
         Unit
     }
 
+    /**
+     * Schedules account deletion (Google Play's account-deletion policy). The server signs the
+     * driver out everywhere and removes the account after a 30-day grace period; signing in again
+     * before then keeps it. Returns the ISO date after which the deletion is permanent.
+     */
+    suspend fun requestAccountDeletion(): String = io { request("POST", "/v1/me/delete").jsonObject.str("delete_after") }
+
     // ---------- passkeys (same server and accounts as the rider app) ----------
 
     /** Signed in: the WebAuthn creation options (the `publicKey` part) for Credential Manager. */

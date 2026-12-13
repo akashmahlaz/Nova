@@ -1,5 +1,5 @@
-//! Rider account endpoints: preferences, the in-app notification inbox, data export and
-//! account deletion.
+//! Account endpoints: rider preferences, the in-app notification inbox, data export and
+//! account deletion (riders and drivers).
 //!
 //! Deletion follows the Google Play account-deletion policy and the NZ Privacy Act 2020: the rider
 //! can delete in the app; we revoke every session immediately, cancel scheduled rides, and remove
@@ -221,9 +221,9 @@ async fn request_deletion(State(st): State<AppState>, headers: HeaderMap) -> Res
     let user = require_user_id(&st, &headers)?;
     let mut tx = st.pool.begin().await?;
 
-    // A ride with a driver on the way can't be abandoned by deleting the account.
+    // A ride under way can't be abandoned by deleting the account, by its rider or its driver.
     let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM rides WHERE rider_id = $1 AND status IN ('accepted', 'arriving', 'in_progress'))",
+        "SELECT EXISTS (SELECT 1 FROM rides WHERE (rider_id = $1 OR driver_id = $1) AND status IN ('accepted', 'arriving', 'in_progress'))",
     )
     .bind(user)
     .fetch_one(&mut *tx)
@@ -251,7 +251,19 @@ async fn request_deletion(State(st): State<AppState>, headers: HeaderMap) -> Res
         .bind(user)
         .execute(&mut *tx)
         .await?;
+    // A driver leaves dispatch at once, and offers they can no longer answer go back to dispatch.
+    let declined: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE ride_offers SET response = 'declined', responded_at = now()
+         WHERE driver_id = $1 AND response IS NULL RETURNING ride_id",
+    )
+    .bind(user)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
+    crate::drivers::drop_presence(&st, user).await;
+    for ride in declined {
+        st.dispatch.wake(ride);
+    }
 
     tracing::info!(%user, "account deletion requested");
     Ok(Json(DeletionRes { delete_after: requested_at + Duration::days(DELETION_GRACE_DAYS) }))
