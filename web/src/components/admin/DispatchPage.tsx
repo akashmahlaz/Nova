@@ -23,6 +23,12 @@ type Pick = 'nearest' | 'choose'
 
 const newToken = () => crypto.randomUUID().replace(/-/g, '')
 
+/** Now as a datetime-local value, so the picker starts at the present and not in the past. */
+const localNow = () => {
+  const d = new Date()
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
 /**
  * Manual dispatch: someone phones the office, the admin books the ride here and sends it to a
  * driver. The caller pays the driver in cash, so nothing is charged here.
@@ -53,27 +59,36 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // Only the newest quote request may land: an older one is for a route that has since changed.
+  const quoteSeq = useRef(0)
   const takeQuote = useCallback(async (from: PlaceDetails, to: PlaceDetails) => {
+    const mine = ++quoteSeq.current
+    // The old price is for the old route, so it can't be sent while the new one loads.
+    setQuote(null)
     setQuoting(true)
     setQuoteError(null)
     try {
       const q = await novaAdminApi.quote({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng })
+      if (mine !== quoteSeq.current) return null
       setQuote(q)
       setQuotedAt(Date.now())
       setProductId((current) => (current && q.options.some((o) => o.product_id === current) ? current : (q.options[0]?.product_id ?? null)))
       return q
     } catch (err) {
-      setQuote(null)
-      setQuoteError(formatError(err))
+      if (mine === quoteSeq.current) setQuoteError(formatError(err))
       return null
     } finally {
-      setQuoting(false)
+      if (mine === quoteSeq.current) setQuoting(false)
     }
   }, [])
 
   useEffect(() => {
     if (pickup && dropoff) void takeQuote(pickup, dropoff)
-    else setQuote(null)
+    else {
+      quoteSeq.current++
+      setQuote(null)
+      setQuoting(false)
+    }
   }, [pickup, dropoff, takeQuote])
 
   const loadDrivers = useCallback(async () => {
@@ -99,8 +114,8 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
     !phone.trim() && 'their number',
     !pickup && 'a pickup',
     !dropoff && 'a drop-off',
-    !option && 'a ride type',
-    when === 'later' && !later && 'a pickup time',
+    !option && !quoting && 'a ride type',
+    when === 'later' && (!later ? 'a pickup time' : new Date(later).getTime() < Date.now() - 60_000 && 'a pickup time that hasn’t passed'),
     pick === 'choose' && !driverId && 'a driver',
   ].filter(Boolean) as string[]
 
@@ -122,7 +137,7 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
   }
 
   const send = async () => {
-    if (!pickup || !dropoff || !productId || missing.length > 0) return
+    if (!pickup || !dropoff || !productId || quoting || missing.length > 0) return
     setSending(true)
     setError(null)
     try {
@@ -204,7 +219,7 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
                 </div>
                 {when === 'later' && (
                   <Field label="Date and time" htmlFor="dispatch-later">
-                    <TextInput id="dispatch-later" type="datetime-local" value={later} onChange={(e) => setLater(e.target.value)} className="w-56" />
+                    <TextInput id="dispatch-later" type="datetime-local" min={localNow()} value={later} onChange={(e) => setLater(e.target.value)} className="w-56" />
                   </Field>
                 )}
               </div>
@@ -264,7 +279,7 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
                 <Button type="button" variant="ghost" onClick={reset} disabled={sending}>
                   Clear
                 </Button>
-                <Button type="submit" variant="primary" disabled={sending || missing.length > 0}>
+                <Button type="submit" variant="primary" disabled={sending || quoting || missing.length > 0}>
                   {sending ? 'Sending…' : when === 'later' ? 'Book ride' : pick === 'choose' && chosen ? `Send to ${chosen.name.split(' ')[0]}` : 'Send to nearest driver'}
                 </Button>
               </div>

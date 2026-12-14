@@ -246,7 +246,11 @@ async fn create(
     let note = req.note.as_deref().map(|n| clean(n, 500)).filter(|n| !n.is_empty());
 
     let now = Utc::now();
-    // A pickup within the next few minutes is simply "now".
+    // A time already gone is a typo, not "now": sending a driver straight away would surprise.
+    // Allow a minute for the form sitting open; within the next few minutes is simply "now".
+    if req.scheduled_at.is_some_and(|at| at < now - Duration::minutes(1)) {
+        return Err(ApiError::BadRequest("schedule_in_past"));
+    }
     let scheduled_at = req.scheduled_at.filter(|at| *at > now + Duration::minutes(5));
     if let Some(at) = scheduled_at {
         if at > now + Duration::days(SCHEDULE_MAX_DAYS) {

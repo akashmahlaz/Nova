@@ -261,19 +261,36 @@ enum Assigned {
 }
 
 async fn assigned_step(st: &AppState, ride: Uuid, job: &Job, driver: Uuid, notify: &Notify) -> Result<Assigned, ApiError> {
-    let answer: Option<Option<String>> = sqlx::query_scalar("SELECT response FROM ride_offers WHERE ride_id = $1 AND driver_id = $2")
-        .bind(ride)
-        .bind(driver)
-        .fetch_optional(&st.pool)
-        .await?;
+    let answer: Option<(Option<String>, bool)> =
+        sqlx::query_as("SELECT response, expires_at <= now() FROM ride_offers WHERE ride_id = $1 AND driver_id = $2")
+            .bind(ride)
+            .bind(driver)
+            .fetch_optional(&st.pool)
+            .await?;
     match answer {
         // Not asked yet.
         None => {}
+        // Offered before a restart and the time ran out unanswered: the task that would have
+        // closed it is gone, so close it here and move on as if they hadn't answered.
+        Some((None, true)) => {
+            let closed = sqlx::query(
+                "UPDATE ride_offers SET response = 'expired', responded_at = now()
+                 WHERE ride_id = $1 AND driver_id = $2 AND response IS NULL",
+            )
+            .bind(ride)
+            .bind(driver)
+            .execute(&st.pool)
+            .await?;
+            if closed.rows_affected() > 0 {
+                after_pass(st, ride, job, driver).await?;
+            }
+            return Ok(Assigned::Done);
+        }
         // Still deciding (a restart mid-offer): let the offer run out before anything else.
-        Some(None) => return Ok(Assigned::Wait),
+        Some((None, false)) => return Ok(Assigned::Wait),
         // They said no or didn't answer.
-        Some(Some(_)) if job.dispatch_fallback => return Ok(Assigned::Search),
-        Some(Some(_)) => {
+        Some((Some(_), _)) if job.dispatch_fallback => return Ok(Assigned::Search),
+        Some((Some(_), _)) => {
             no_drivers(st, ride, job).await?;
             return Ok(Assigned::Done);
         }
@@ -297,19 +314,25 @@ async fn assigned_step(st: &AppState, ride: Uuid, job: &Job, driver: Uuid, notif
     .await?
     .flatten();
     if matches!(response.as_deref(), Some("declined") | Some("expired")) {
-        if job.dispatch_fallback {
-            // The usual search gets its full window, counted from now.
-            sqlx::query("UPDATE rides SET requested_at = now(), updated_at = now() WHERE id = $1 AND status = 'requested'")
-                .bind(ride)
-                .execute(&st.pool)
-                .await?;
-            tracing::info!(%ride, %driver, "chosen driver passed; searching nearby");
-        } else {
-            tracing::info!(%ride, %driver, "chosen driver passed; ending dispatched request");
-            no_drivers(st, ride, job).await?;
-        }
+        after_pass(st, ride, job, driver).await?;
     }
     Ok(Assigned::Done)
+}
+
+/// The chosen driver declined or let the offer run out: hand the ride to the usual search with
+/// its full window, or end it when the admin turned fallback off.
+async fn after_pass(st: &AppState, ride: Uuid, job: &Job, driver: Uuid) -> Result<(), ApiError> {
+    if job.dispatch_fallback {
+        sqlx::query("UPDATE rides SET requested_at = now(), updated_at = now() WHERE id = $1 AND status = 'requested'")
+            .bind(ride)
+            .execute(&st.pool)
+            .await?;
+        tracing::info!(%ride, %driver, "chosen driver passed; searching nearby");
+    } else {
+        tracing::info!(%ride, %driver, "chosen driver passed; ending dispatched request");
+        no_drivers(st, ride, job).await?;
+    }
+    Ok(())
 }
 
 /// The chosen driver's distance to the pickup when they can take the job now: online, approved,

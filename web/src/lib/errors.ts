@@ -43,6 +43,7 @@ const MESSAGES: Record<string, string> = {
   invalid_phone: 'Check the caller’s number, for example 021 123 4567.',
   invalid_product: 'Choose a ride type from the price list.',
   schedule_too_far: 'A pickup can be booked up to 30 days ahead.',
+  schedule_in_past: 'That pickup time has already passed. Choose a later time, or Now.',
   driver_cannot_take_ride: 'That driver can’t take this ride type, or doesn’t have a suitable car.',
   ride_not_cancellable: 'This trip has started or already ended, so it can’t be cancelled.',
 }
