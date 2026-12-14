@@ -508,7 +508,7 @@ fun ProfileScreen(nav: Navigator) {
     val attention = me?.documents.orEmpty().count { it.required && (it.status == null || it.status == "rejected") }
     TabPage(null, DriverTab.Profile, nav::tab) {
         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            CookieAvatar(me?.user?.initials ?: "", c.secondaryContainer, NovaPalette.OnCobaltContainer, size = 84.dp, shape = NovaShape.Sunny)
+            CookieAvatar(me?.user?.initials ?: "", c.secondaryContainer, c.onSecondaryContainer, size = 84.dp, shape = NovaShape.Sunny)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(me?.user?.let { "${it.firstName} ${it.lastName}".trim() } ?: "", fontWeight = FontWeight.ExtraBold, maxLines = 2, autoSize = TextAutoSize.StepBased(minFontSize = 20.sp, maxFontSize = 28.sp))
                 Text(me?.vehicle?.let { "${it.label} · ${it.plate}" } ?: "No car added", fontSize = 14.sp, color = c.onSurfaceVariant, maxLines = 1)
@@ -529,7 +529,7 @@ fun ProfileScreen(nav: Navigator) {
         SegmentedColumn {
             NovaListItem(0, 4, "Documents", leading = { Icon(NovaIcons.Doc, null) }, trailing = {
                 if (attention > 0) Box(Modifier.height(24.dp).clip(CircleShape).background(NovaTheme.colors.coralBright).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                    Text("$attention to fix", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
+                    Text("$attention to fix", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = NovaTheme.colors.onCoralBright)
                 } else Icon(NovaIcons.Chev, null)
             }, onClick = { nav.go(DocExpired) })
             NovaListItem(1, 4, "Vehicle", leading = { Icon(NovaIcons.Car, null) }, onClick = { nav.go(Vehicle) })
@@ -590,7 +590,7 @@ fun SettingsScreen(nav: Navigator) {
     val scope = rememberCoroutineScope()
     val navApps = listOf("google", "waze")
     var navApp by rememberSaveable { mutableIntStateOf(navApps.indexOf(NavPrefs.app(context)).coerceAtLeast(0)) }
-    var theme by rememberSaveable { mutableIntStateOf(0) }
+    val theme = com.nova.driver.data.ThemePrefs.mode.ordinal
     var chime by rememberSaveable { mutableStateOf(NavPrefs.chime(context)) }
     var loggingOut by remember { mutableStateOf(false) }
     var passkeyNote by remember { mutableStateOf<String?>(null) }
@@ -607,8 +607,8 @@ fun SettingsScreen(nav: Navigator) {
         Group("Navigation app")
         ConnectedChoice(listOf("Google Maps", "Waze"), navApp, { navApp = it; NavPrefs.setApp(context, navApps[it]) })
         Group("Theme")
-        ConnectedChoice(listOf("Auto", "Light", "Dark"), theme, { theme = it })
-        Text("Auto switches to dark after sunset for night shifts.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp).offset(y = (-4).dp))
+        ConnectedChoice(listOf("Auto", "Light", "Dark"), theme, { com.nova.driver.data.ThemePrefs.set(context, com.nova.driver.data.ThemeMode.entries[it]) })
+        Text("Auto matches your phone's dark theme. Dark is easier on your eyes on night shifts.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp).offset(y = (-4).dp))
         Group("Sound")
         SegmentedColumn {
             SwitchRow(0, 1, NovaIcons.Bell, "Request chime", "Plays when a new request arrives", chime) { chime = it; NavPrefs.setChime(context, it) }
@@ -728,7 +728,7 @@ fun HelpScreen(nav: Navigator) {
     SubPage("Driver support", onBack = { nav.back() }) {
         Surface(onClick = { nav.go(SosActive) }, shape = RoundedCornerShape(24.dp), color = c.errorContainer, contentColor = c.onErrorContainer) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                IconTile(NovaIcons.Shield, c.error, Color.White, size = 48.dp, radius = 16.dp, iconSize = 22.dp)
+                IconTile(NovaIcons.Shield, NovaTheme.colors.sos, NovaTheme.colors.onSos, size = 48.dp, radius = 16.dp, iconSize = 22.dp)
                 Column(Modifier.weight(1f)) {
                     val sos = Phones.emergencyNumber(context)
                     Text("In danger? Call $sos", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)

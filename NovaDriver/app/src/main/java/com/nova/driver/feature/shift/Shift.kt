@@ -186,7 +186,7 @@ fun HomeScreen(nav: Navigator) {
         Row(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Surface(onClick = { nav.go(Inbox) }, shape = CircleShape, color = c.surfaceContainerHigh, modifier = Modifier.heightIn(min = 56.dp)) {
                 Row(Modifier.padding(start = 6.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CookieAvatar(me?.user?.initials ?: "", c.secondaryContainer, NovaPalette.OnCobaltContainer, size = 44.dp)
+                    CookieAvatar(me?.user?.initials ?: "", c.secondaryContainer, c.onSecondaryContainer, size = 44.dp)
                     // The driver's real average once riders have rated them; "New driver" before that.
                     var myRating by remember { mutableStateOf<com.nova.driver.data.api.MyRating?>(null) }
                     LaunchedEffect(Unit) { myRating = runCatching { com.nova.driver.data.api.DriverApi.myRating() }.getOrNull() }
@@ -198,12 +198,12 @@ fun HomeScreen(nav: Navigator) {
                 Surface(
                     onClick = { nav.go(Online) },
                     shape = CircleShape,
-                    color = NovaPalette.Mint,
-                    contentColor = NovaPalette.OnMint,
+                    color = NovaTheme.colors.successContainer,
+                    contentColor = NovaTheme.colors.onSuccessContainer,
                     modifier = Modifier.height(40.dp),
                 ) {
                     Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        androidx.compose.material3.LoadingIndicator(Modifier.size(16.dp), color = NovaPalette.OnMint)
+                        androidx.compose.material3.LoadingIndicator(Modifier.size(16.dp), color = NovaTheme.colors.onSuccessContainer)
                         Text("Finding trips", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -295,9 +295,9 @@ fun OnlineScreen(nav: Navigator) {
             destination?.let { DropoffMarker(it.lat, it.lng, c.primary) }
         }
         Row(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(onClick = { nav.popTo(Home) }, shape = CircleShape, color = NovaPalette.Mint, contentColor = NovaPalette.OnMint, modifier = Modifier.height(44.dp)) {
+            Surface(onClick = { nav.popTo(Home) }, shape = CircleShape, color = NovaTheme.colors.successContainer, contentColor = NovaTheme.colors.onSuccessContainer, modifier = Modifier.height(44.dp)) {
                 Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    androidx.compose.material3.LoadingIndicator(Modifier.size(16.dp), color = NovaPalette.OnMint)
+                    androidx.compose.material3.LoadingIndicator(Modifier.size(16.dp), color = NovaTheme.colors.onSuccessContainer)
                     Text("Finding trips", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -316,7 +316,7 @@ fun OnlineScreen(nav: Navigator) {
             androidx.compose.material3.FilledIconToggleButton(
                 checked = heatmap, onCheckedChange = { heatmap = it },
                 shapes = IconButtonDefaults.toggleableShapes(CircleShape, RoundedCornerShape(12.dp), RoundedCornerShape(16.dp)),
-                colors = IconButtonDefaults.filledIconToggleButtonColors(containerColor = Color.Transparent, contentColor = c.onSurface, checkedContainerColor = NovaTheme.colors.coralBright, checkedContentColor = c.onTertiaryContainer),
+                colors = IconButtonDefaults.filledIconToggleButtonColors(containerColor = Color.Transparent, contentColor = c.onSurface, checkedContainerColor = NovaTheme.colors.coralBright, checkedContentColor = NovaTheme.colors.onCoralBright),
             ) { Icon(NovaIcons.Flame, "Show demand heatmap") }
         }
         Surface(
@@ -454,8 +454,11 @@ fun RequestScreen(nav: Navigator) {
     // Time left comes from the server (expires_in_ms), so the phone's clock can't cheat it.
     var left by remember(offer?.offerId) { mutableIntStateOf(((offer?.expiresInMs ?: 0L) / 1000).toInt().coerceIn(0, total)) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     LaunchedEffect(offer?.offerId) {
         if (offer == null) { nav.replaceTop(Online); return@LaunchedEffect } // taken back or answered elsewhere
+        // A buzz the driver feels with the phone in a cradle, even with the chime off.
+        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
         if (com.nova.driver.data.NavPrefs.chime(context)) scope.launch {
             runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 90) }.getOrNull()?.let { tone ->
                 tone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 400)
@@ -471,7 +474,7 @@ fun RequestScreen(nav: Navigator) {
         scope.launch {
             busy = true; error = null
             runCatching { DriverStore.accept() }
-                .onSuccess { nav.replaceTop(ToPickup) }
+                .onSuccess { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); nav.replaceTop(ToPickup) }
                 .onFailure { error = errorMessage(it) }
             busy = false
         }
@@ -510,9 +513,7 @@ fun RequestScreen(nav: Navigator) {
                         fontSize = 14.sp, color = c.onSurfaceVariant,
                     )
                 }
-                CountdownRing(left / total.toFloat(), 92.dp, 8.dp, c.primary, c.primaryContainer) {
-                    Text("$left", autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 30.sp), fontWeight = FontWeight.ExtraBold, color = c.primary, modifier = Modifier.semantics { contentDescription = "$left seconds to respond" }, maxLines = 1)
-                }
+                OfferTimer(left, total)
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(Modifier.fillMaxWidth().clip(groupShape(0, 2)).background(c.surfaceContainerHigh).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1067,12 +1068,12 @@ fun CompleteScreen(nav: Navigator) {
                 .navigationBarsPadding().padding(16.dp, 24.dp, 16.dp, 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(NovaPalette.Mint).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(NovaIcons.Check, null, tint = NovaPalette.OnMint)
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(NovaTheme.colors.successContainer).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(NovaIcons.Check, null, tint = NovaTheme.colors.onSuccessContainer)
                 Text(
                     if (ride.paymentMethod == "cash") "Collect $fare in cash from ${firstName(ride.riderName)}"
                     else "Paid in app (${paymentLabel(ride.paymentMethod)}) · nothing to collect",
-                    fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NovaPalette.OnMint,
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold, color = NovaTheme.colors.onSuccessContainer,
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

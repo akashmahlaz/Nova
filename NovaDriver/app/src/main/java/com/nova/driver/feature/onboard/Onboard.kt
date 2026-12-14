@@ -852,7 +852,7 @@ fun DocumentsScreen(nav: Navigator) {
                         if (!d.done) Box(Modifier.height(36.dp).clip(CircleShape).background(if (d.bad) c.errorContainer else NovaTheme.colors.coralBright).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
                             Text(
                                 when { d.id == "licence_no" || d.id == "bank" -> "Add"; d.id == "car" -> "Edit"; d.bad -> "Re-upload"; else -> "Upload" },
-                                fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = if (d.bad) c.onErrorContainer else c.onTertiaryContainer,
+                                fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = if (d.bad) c.onErrorContainer else NovaTheme.colors.onCoralBright,
                             )
                         }
                     }
@@ -941,6 +941,7 @@ fun ScanScreen(nav: Navigator, route: Scan) {
     }
     val sweep = rememberInfiniteTransition(label = "scan")
     val y by sweep.animateFloat(0f, 1f, infiniteRepeatable(tween(1800), RepeatMode.Reverse), label = "y")
+    SystemBarIcons(lightIcons = true)
     AdaptiveScreen(Modifier.background(Color(0xFF0E0F12)).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledIconButton(onClick = { nav.back() }, colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White.copy(alpha = 0.12f), contentColor = Color.White), modifier = Modifier.size(48.dp)) { Icon(NovaIcons.Close, "Close") }
@@ -1136,7 +1137,7 @@ fun PendingScreen(nav: Navigator) {
             }
         }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.tertiaryContainer).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            IconTile(NovaIcons.Play, NovaTheme.colors.coralBright, c.onTertiaryContainer, size = 56.dp, radius = 18.dp, iconSize = 24.dp)
+            IconTile(NovaIcons.Play, NovaTheme.colors.coralBright, NovaTheme.colors.onCoralBright, size = 56.dp, radius = 18.dp, iconSize = 24.dp)
             Column {
                 Text("While you wait", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
                 Text("Watch the rider safety training", fontSize = 14.sp, color = c.onTertiaryContainer)
