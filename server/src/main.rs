@@ -1,5 +1,6 @@
 mod account;
 mod admin;
+mod admin_dispatch;
 mod contacts;
 mod auth;
 mod chat;
@@ -229,6 +230,7 @@ async fn main() {
         .merge(ratings::router())
         .merge(media::router())
         .merge(admin::router())
+        .merge(admin_dispatch::router())
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http())

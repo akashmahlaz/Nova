@@ -902,16 +902,19 @@ pub struct AdminRide {
     duration_seconds: i64,
     payment_method: String,
     created_at: DateTime<Utc>,
+    /// Booked by an admin for someone who phoned in (rider_name is then the caller).
+    dispatched: bool,
 }
 
 async fn list_rides(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<AdminRide>>, ApiError> {
     require_admin(&st, &headers).await?;
     let rows = sqlx::query_as::<_, AdminRide>(
         "SELECT r.id, r.rider_id, r.driver_id, r.status, r.product_id, sa.name AS service_area_name,
-                trim(concat(ru.first_name, ' ', ru.last_name)) AS rider_name,
+                CASE WHEN r.dispatched_by IS NOT NULL THEN r.passenger_name
+                     ELSE trim(concat(ru.first_name, ' ', ru.last_name)) END AS rider_name,
                 CASE WHEN du.id IS NOT NULL THEN trim(concat(du.first_name, ' ', du.last_name)) ELSE NULL END AS driver_name,
                 r.pickup_name, r.dropoff_name, r.currency, r.fare_cents, r.distance_meters, r.duration_seconds,
-                r.payment_method, r.created_at
+                r.payment_method, r.created_at, r.dispatched_by IS NOT NULL AS dispatched
          FROM rides r
          JOIN users ru ON ru.id = r.rider_id
          JOIN service_areas sa ON sa.id = r.service_area_id
@@ -934,6 +937,11 @@ pub struct AdminRideDetail {
     rider_name: String,
     rider_phone: Option<String>,
     passenger_name: Option<String>,
+    passenger_phone: Option<String>,
+    /// Phone bookings: the admin who dispatched it, the driver they chose, and their note.
+    dispatched_by_name: Option<String>,
+    assigned_driver_name: Option<String>,
+    dispatch_note: Option<String>,
     driver_id: Option<Uuid>,
     driver_name: Option<String>,
     driver_phone: Option<String>,
@@ -983,7 +991,10 @@ async fn ride_detail(State(st): State<AppState>, headers: HeaderMap, Path(id): P
     let row = sqlx::query_as::<_, AdminRideDetail>(
         "SELECT r.id, r.status, r.product_id, sa.name AS service_area_name,
                 r.rider_id, trim(concat(ru.first_name, ' ', ru.last_name)) AS rider_name, ru.phone_e164 AS rider_phone,
-                r.passenger_name, r.driver_id,
+                r.passenger_name, r.passenger_phone,
+                (SELECT trim(concat(x.first_name, ' ', x.last_name)) FROM users x WHERE x.id = r.dispatched_by) AS dispatched_by_name,
+                (SELECT trim(concat(x.first_name, ' ', x.last_name)) FROM users x WHERE x.id = r.assigned_driver_id) AS assigned_driver_name,
+                r.dispatch_note, r.driver_id,
                 CASE WHEN du.id IS NOT NULL THEN trim(concat(du.first_name, ' ', du.last_name)) END AS driver_name,
                 du.phone_e164 AS driver_phone,
                 CASE WHEN v.id IS NOT NULL THEN concat_ws(' ', v.color, v.make, v.model) || ' · ' || v.plate END AS vehicle,

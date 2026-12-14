@@ -450,7 +450,7 @@ fun RequestScreen(nav: Navigator) {
     val offer = DriverStore.state.offer
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val total = 15
+    val total = (offer?.offerSeconds ?: 15).coerceAtLeast(1)
     // Time left comes from the server (expires_in_ms), so the phone's clock can't cheat it.
     var left by remember(offer?.offerId) { mutableIntStateOf(((offer?.expiresInMs ?: 0L) / 1000).toInt().coerceIn(0, total)) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -496,7 +496,7 @@ fun RequestScreen(nav: Navigator) {
         DriverSheet(Modifier.align(Alignment.BottomCenter).semantics { contentDescription = "New ride request" }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("NEW REQUEST · ${offer.productName.uppercase()}", fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, color = c.primary)
+                    Text("${if (offer.dispatchedByAdmin) "NOVA DISPATCH" else "NEW REQUEST"} · ${offer.productName.uppercase()}", fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, color = c.primary)
                     // Uber shows drivers their own pay for the trip, not what the rider pays.
                     Text(formatMoney(offer.earningsCents ?: offer.fareCents, offer.currency), autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 28.sp, maxFontSize = 56.sp), fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp, maxLines = 1)
                     Text(
@@ -525,9 +525,13 @@ fun RequestScreen(nav: Navigator) {
                 }
             }
             Text(
-                buildAnnotatedString { withStyle(SpanStyle(color = c.onSurface, fontWeight = FontWeight.Bold)) { append(offer.riderName) } },
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = c.onSurface, fontWeight = FontWeight.Bold)) { append(offer.riderName) }
+                    if (offer.dispatchedByAdmin) append(" · booked by phone through the Nova office")
+                },
                 fontSize = 14.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
             )
+            offer.dispatchNote?.takeIf { it.isNotBlank() }?.let { DispatchNote(it) }
             ShiftError(error)
             NovaButton(if (busy) "Accepting…" else "Accept", onClick = accept, enabled = !busy, height = 96.dp, leadingIcon = NovaIcons.Check, textStyle = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, letterSpacing = (-0.3).sp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -611,10 +615,15 @@ fun ToPickupScreen(nav: Navigator) {
                 }
             }
             Row(Modifier.semantics { contentDescription = "Contact rider" }, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                ConnectedButton("Call", 0, 3, onClick = callRider, icon = NovaIcons.Phone)
-                ConnectedButton("Chat", 1, 3, onClick = { nav.go(Chat) }, icon = NovaIcons.Msg)
-                ConnectedButton(null, 2, 3, onClick = { nav.go(CancelTrip) }, icon = NovaIcons.Dots, iconDescription = "More options", fixedWidth = 64.dp)
+                // A phone caller with no Nova account can't read chat, so offer only the call.
+                val count = if (ride.chatAvailable) 3 else 2
+                ConnectedButton("Call", 0, count, onClick = callRider, icon = NovaIcons.Phone)
+                if (ride.chatAvailable) {
+                    ConnectedButton("Chat", 1, count, onClick = { nav.go(Chat) }, icon = NovaIcons.Msg)
+                }
+                ConnectedButton(null, count - 1, count, onClick = { nav.go(CancelTrip) }, icon = NovaIcons.Dots, iconDescription = "More options", fixedWidth = 64.dp)
             }
+            ride.dispatchNote?.takeIf { it.isNotBlank() }?.let { DispatchNote(it) }
             ShiftError(error)
             Surface(
                 onClick = {
@@ -819,7 +828,9 @@ fun ArrivedScreen(nav: Navigator) {
     var ok by remember { mutableStateOf(false) }
     var bad by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val full = pin.length == 4
+    // Phone bookings have no PIN: the caller may not have the app.
+    val needsPin = ride.pinRequired
+    val full = !needsPin || pin.length == 4
     val startTrip = {
         scope.launch {
             busy = true; error = null
@@ -849,7 +860,15 @@ fun ArrivedScreen(nav: Navigator) {
                 Text("+%d:%02d".format(paidWait / 60, paidWait % 60), autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 14.sp), fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { contentDescription = "Paid wait ${paidWait / 60} minutes ${paidWait % 60} seconds" }, maxLines = 1)
             }
         }
-        Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!needsPin) Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("No PIN for this trip", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
+            Text(
+                "$rider booked by phone through the Nova office. Check their name, then start the trip.",
+                fontSize = 15.sp, color = c.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            ride.dispatchNote?.takeIf { it.isNotBlank() }?.let { DispatchNote(it) }
+        }
+        if (needsPin) Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Enter $rider's trip PIN", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
             Row(Modifier.semantics { contentDescription = "Trip PIN" }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(4) { i -> CodeBox(pin.getOrNull(i), active = i == pin.length, modifier = Modifier.width(64.dp), height = 76.dp, error = bad, success = ok, fontSize = 36) }
@@ -859,7 +878,7 @@ fun ArrivedScreen(nav: Navigator) {
                 fontSize = 14.sp, fontWeight = FontWeight.Bold, color = when { bad -> c.error; ok -> c.primary; else -> c.onSurfaceVariant },
             )
         }
-        NumberPad(onDigit = { if (pin.length < 4) { pin += it; bad = false } }, onDelete = { pin = pin.dropLast(1); bad = false }, onClear = { pin = ""; bad = false }, keyHeight = 64.dp)
+        if (needsPin) NumberPad(onDigit = { if (pin.length < 4) { pin += it; bad = false } }, onDelete = { pin = pin.dropLast(1); bad = false }, onClear = { pin = ""; bad = false }, keyHeight = 64.dp)
         Spacer(Modifier.weight(1f))
         ShiftError(error)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1107,6 +1126,19 @@ private fun firstName(name: String): String = name.trim().substringBefore(' ').i
 
 private fun secondsSince(iso: String?): Long =
     iso?.let { runCatching { java.time.Duration.between(java.time.Instant.parse(it), java.time.Instant.now()).seconds }.getOrNull() } ?: 0L
+
+/** The office's note on a phone booking, such as a gate code or where to wait. */
+@Composable
+private fun DispatchNote(note: String, modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.tertiaryContainer).padding(horizontal = 14.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Text("Note from the Nova office", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.onTertiaryContainer)
+        Text(note, fontSize = 15.sp, color = c.onTertiaryContainer)
+    }
+}
 
 /** Shows a server error briefly at the bottom of a shift screen. */
 @Composable

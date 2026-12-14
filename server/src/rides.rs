@@ -314,7 +314,7 @@ const RIDE_SELECT: &str = "SELECT r.id, r.share_token, r.status, r.product_id, p
     LEFT JOIN ride_rate_cards c ON c.ride_id = r.id";
 
 async fn fetch_ride(st: &AppState, rider: Uuid, id: Uuid) -> Result<Option<Ride>, ApiError> {
-    let row = sqlx::query_as::<_, RideRow>(&format!("{RIDE_SELECT} WHERE r.id = $1 AND r.rider_id = $2"))
+    let row = sqlx::query_as::<_, RideRow>(&format!("{RIDE_SELECT} WHERE r.id = $1 AND r.rider_id = $2 AND r.dispatched_by IS NULL"))
         .bind(id)
         .bind(rider)
         .fetch_optional(&st.pool)
@@ -330,7 +330,7 @@ async fn expire_unmatched(st: &AppState, rider: Uuid) -> Result<(), ApiError> {
     let expired: Vec<(Uuid, String, String)> = sqlx::query_as(
         "UPDATE rides r SET status = 'no_drivers', ended_at = now(), updated_at = now()
          FROM ride_products p
-         WHERE p.id = r.product_id AND r.rider_id = $1 AND r.status = 'requested'
+         WHERE p.id = r.product_id AND r.rider_id = $1 AND r.status = 'requested' AND r.dispatched_by IS NULL
            AND r.requested_at < now() - make_interval(secs => $2)
          RETURNING r.id, p.name, r.dropoff_name",
     )
@@ -588,7 +588,7 @@ async fn active(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<A
     let rider = require_user_id(&st, &headers)?;
     expire_unmatched(&st, rider).await?;
     let row = sqlx::query_as::<_, RideRow>(&format!(
-        "{RIDE_SELECT} WHERE r.rider_id = $1 AND r.status IN {ACTIVE_STATUSES} LIMIT 1"
+        "{RIDE_SELECT} WHERE r.rider_id = $1 AND r.dispatched_by IS NULL AND r.status IN {ACTIVE_STATUSES} LIMIT 1"
     ))
     .bind(rider)
     .fetch_optional(&st.pool)
@@ -622,7 +622,7 @@ async fn list(
     expire_unmatched(&st, rider).await?;
     let limit = q.limit.unwrap_or(20).clamp(1, 50);
     let rows = sqlx::query_as::<_, RideRow>(&format!(
-        "{RIDE_SELECT} WHERE r.rider_id = $1 AND ($2::timestamptz IS NULL OR r.created_at < $2)
+        "{RIDE_SELECT} WHERE r.rider_id = $1 AND r.dispatched_by IS NULL AND ($2::timestamptz IS NULL OR r.created_at < $2)
          ORDER BY r.created_at DESC LIMIT $3"
     ))
     .bind(rider)
@@ -655,7 +655,7 @@ async fn cancel(
         "UPDATE rides SET status = 'cancelled', cancel_reason = $3, ended_at = now(), updated_at = now(),
                 cancel_fee_cents = $4, service_fee_cents = CASE WHEN $4 > 0 THEN $5 END,
                 driver_earnings_cents = CASE WHEN $4 > 0 THEN $6 END
-         WHERE id = $1 AND rider_id = $2 AND status IN ('scheduled', 'requested', 'accepted', 'arriving')
+         WHERE id = $1 AND rider_id = $2 AND dispatched_by IS NULL AND status IN ('scheduled', 'requested', 'accepted', 'arriving')
          RETURNING driver_id",
     )
     .bind(id)
@@ -745,7 +745,7 @@ async fn cancellation_fee(st: &AppState, rider: Uuid, ride: Uuid) -> Result<(i64
 /// (in-app inbox now; the same event goes over the live WebSocket channel once it exists).
 /// Links the ride to them so it can appear in their Activity. Never fails the booking.
 #[allow(clippy::too_many_arguments)]
-async fn notify_passenger(
+pub(crate) async fn notify_passenger(
     st: &AppState,
     ride: Uuid,
     rider: Uuid,
@@ -764,7 +764,8 @@ async fn notify_passenger(
               AND u.deletion_requested_at IS NULL AND u.id <> $3
             RETURNING u.id
          )
-         SELECT p.id, b.first_name, a.timezone FROM p, users b, service_areas a WHERE b.id = $3 AND a.id = $4",
+         SELECT p.id, CASE WHEN r.dispatched_by IS NOT NULL THEN 'Nova' ELSE b.first_name END, a.timezone
+         FROM p, users b, service_areas a, rides r WHERE b.id = $3 AND a.id = $4 AND r.id = $1",
     )
     .bind(ride)
     .bind(phone)
