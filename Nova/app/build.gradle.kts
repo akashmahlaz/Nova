@@ -24,10 +24,12 @@ val localProps = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 // Release builds talk to production (api.novataxis.co.nz) unless `nova.api.base.url` overrides it.
-val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "https://api.novataxis.co.nz")
-
-val isReleaseTaskRequested: Boolean = gradle.startParameter.taskNames.any { task ->
-    task.contains("release", ignoreCase = true)
+val productionApiBaseUrl = "https://api.novataxis.co.nz"
+val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", productionApiBaseUrl)
+// Release variants also build under aggregate tasks (build, assemble, bundle), so the https check covers those.
+val isReleaseVariantBuilt: Boolean = gradle.startParameter.taskNames.any { task ->
+    val name = task.substringAfterLast(':')
+    name.contains("release", ignoreCase = true) || name in setOf("build", "assemble", "bundle")
 }
 
 // Debug builds (Android Studio Run) talk to production too, so a phone never calls a laptop that
@@ -45,7 +47,7 @@ val devApiBaseUrl: String = ((findProperty("nova.api.dev.url") as String?)
     ?: localProps.getProperty("nova.api.dev.url"))
     ?.trim()?.takeIf { it.isNotEmpty() }
     ?.let { if (it == "lan") "http://${lanIpv4() ?: "10.0.2.2"}:3000" else it }
-    ?: apiBaseUrl
+    ?: productionApiBaseUrl
 
 // Android Maps SDK key (map tiles only). Put MAPS_API_KEY=... in local.properties. In Google Cloud,
 // restrict it to "Android apps" with this package name + signing SHA-1, and to "Maps SDK for Android".
@@ -91,7 +93,7 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"$devApiBaseUrl\"")
         }
         release {
-            check(!isReleaseTaskRequested || apiBaseUrl.startsWith("https://")) {
+            check(!isReleaseVariantBuilt || apiBaseUrl.startsWith("https://")) {
                 "nova.api.base.url must be an https:// address for release builds (found $apiBaseUrl)."
             }
             buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
