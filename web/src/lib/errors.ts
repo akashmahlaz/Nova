@@ -34,6 +34,17 @@ const MESSAGES: Record<string, string> = {
   invalid_zone: 'That zone isn’t a pricing zone.',
   invalid_scope: 'Pick a country, then a state, then a city.',
   too_many_zones: 'Too many zones at once. Select fewer.',
+  outside_service_area: 'That pickup isn’t inside an active service area.',
+  no_products: 'No ride types are priced for that trip yet.',
+  quote_expired: 'The price expired. Get a new price and send again.',
+  quote_already_booked: 'This price was already used for a booking. Get a new price.',
+  invalid_place: 'Choose a pickup and a drop-off from the list.',
+  invalid_passenger_name: 'Add the caller’s name.',
+  invalid_phone: 'Check the caller’s number, for example 021 123 4567.',
+  invalid_product: 'Choose a ride type from the price list.',
+  schedule_too_far: 'A pickup can be booked up to 30 days ahead.',
+  driver_cannot_take_ride: 'That driver can’t take this ride type, or doesn’t have a suitable car.',
+  ride_not_cancellable: 'This trip has started or already ended, so it can’t be cancelled.',
 }
 
 export function formatError(err: unknown): string {

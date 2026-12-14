@@ -5,6 +5,7 @@ import {
   Car,
   Coins,
   FolderLock,
+  Headset,
   LayoutDashboard,
   MapPinned,
   Navigation,
@@ -36,6 +37,7 @@ import { Button, Field, Kbd, PageHeader, Segmented, TextInput, ThemeSwitch, Toas
 import { Overview } from '../components/admin/Overview'
 import { DriverReview, DriversPage } from '../components/admin/DriversPage'
 import { TripDetail, TripsPage } from '../components/admin/TripsPage'
+import { DispatchPage } from '../components/admin/DispatchPage'
 import { AccountsPage } from '../components/admin/AccountsPage'
 import { FilesPage } from '../components/admin/FilesPage'
 import { SupportPage } from '../components/admin/SupportPage'
@@ -46,8 +48,8 @@ import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/reac
 
 export const Route = createFileRoute('/')({ component: AdminConsole })
 
-type Page = 'overview' | 'trips' | 'payments' | 'drivers' | 'accounts' | 'support' | 'areas' | 'set-prices' | 'files' | 'activity'
-const PAGES: Page[] = ['overview', 'trips', 'payments', 'drivers', 'accounts', 'support', 'areas', 'set-prices', 'files', 'activity']
+type Page = 'overview' | 'dispatch' | 'trips' | 'payments' | 'drivers' | 'accounts' | 'support' | 'areas' | 'set-prices' | 'files' | 'activity'
+const PAGES: Page[] = ['overview', 'dispatch', 'trips', 'payments', 'drivers', 'accounts', 'support', 'areas', 'set-prices', 'files', 'activity']
 
 function AdminConsole() {
   const [session, setSession] = useState<Session | null>(null)
@@ -325,6 +327,7 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
         { id: 'overview', title: 'Overview', icon: LayoutDashboard },
         { id: 'accounts', title: 'Users', icon: Users },
          { id: 'drivers', title: 'Drivers', icon: Car, badge: reviewCount },
+        { id: 'dispatch', title: 'Dispatch', icon: Headset },
         { id: 'trips', title: 'Trips', icon: Navigation, badge: overview?.active_rides },
         { id: 'payments', title: 'Payments', icon: Wallet },
         { id: 'support', title: 'Support', icon: Activity },
@@ -397,6 +400,7 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
               />
             </>
           )}
+          {page === 'dispatch' && <DispatchPage rides={rides} onOpenTrip={setOpenTrip} onChanged={load} />}
           {page === 'trips' && <TripsPage rides={rides} onOpenChange={setOpenTrip} />}
           {page === 'drivers' && <DriversPage drivers={drivers} onOpenChange={setOpenDriver} />}
           {page === 'accounts' && (
@@ -462,7 +466,7 @@ function RecordPanels({
   return (
     <>
       <DriverReview userId={openDriver} onClose={() => setOpenDriver(null)} onChanged={onChanged} />
-      <TripDetail rideId={openTrip} onClose={() => setOpenTrip(null)} />
+      <TripDetail rideId={openTrip} onClose={() => setOpenTrip(null)} onChanged={onChanged} />
     </>
   )
 }

@@ -1,0 +1,446 @@
+//! Manual dispatch: someone phones Nova's office, an admin books the ride for them on the
+//! dashboard and sends it to a driver.
+//!
+//! The caller usually has no Nova account, so the ride is "booked for someone else": the admin is
+//! the rider of record (`rides.rider_id`, plus `dispatched_by`), the caller is the passenger
+//! (`passenger_name` / `passenger_phone`, linked to their account when their verified number has
+//! one). Fare and route come from a normal quote the admin takes on the dashboard, so the price is
+//! the one the app would show. The caller pays the driver in cash, so no card is held, and there's
+//! no trip PIN (they have no app to read it from).
+//!
+//! The admin can pick a driver: dispatch offers the job to them first, for longer than a normal
+//! offer. If they pass, dispatch either searches nearby as usual or ends the request, as the admin
+//! chose. Every dispatch and cancel is in the admin audit log.
+
+use axum::{
+    extract::{Path, Query, State},
+    http::HeaderMap,
+    routing::{get, post},
+    Json, Router,
+};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use crate::{
+    admin::{audit, require_admin},
+    auth::canonical_phone,
+    dispatch,
+    drivers::{self, ONLINE_KEY},
+    error::{is_unique_violation, ApiError},
+    geo::{consume_quote, load_quote, rate_limit},
+    AppState,
+};
+
+const SCHEDULE_MAX_DAYS: i64 = 30;
+/// Online drivers listed for the admin to choose from.
+const MAX_DRIVERS: usize = 60;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/v1/admin/dispatch", post(create))
+        .route("/v1/admin/dispatch/drivers", get(drivers_for_dispatch))
+        .route("/v1/admin/dispatch/{id}/cancel", post(cancel))
+}
+
+fn clean(text: &str, max: usize) -> String {
+    text.trim().chars().take(max).collect()
+}
+
+/// A caller's number as E.164. Numbers without a country code are read as New Zealand numbers,
+/// which is how the office will type them ("021 123 4567").
+fn caller_phone(raw: &str) -> Option<String> {
+    canonical_phone(raw).or_else(|| {
+        let number = phonenumber::parse(Some(phonenumber::country::Id::NZ), raw.trim()).ok()?;
+        number
+            .is_valid()
+            .then(|| number.format().mode(phonenumber::Mode::E164).to_string())
+    })
+}
+
+// ---------- drivers to choose from ----------
+
+#[derive(Deserialize)]
+pub struct DriversQuery {
+    /// Pickup, to sort by distance.
+    lat: Option<f64>,
+    lng: Option<f64>,
+    /// Only drivers taking this ride type are marked `can_take`.
+    product_id: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct DispatchDriver {
+    id: Uuid,
+    name: String,
+    phone: Option<String>,
+    vehicle: Option<String>,
+    plate: Option<String>,
+    wheelchair_accessible: bool,
+    products: Vec<String>,
+    /// Straight-line distance to the pickup, when both are known.
+    distance_meters: Option<i32>,
+    /// On a trip right now.
+    on_trip: bool,
+    /// Deciding another offer right now.
+    deciding: bool,
+    /// Takes the requested ride type (true when none was given).
+    can_take: bool,
+}
+
+#[derive(FromRow)]
+struct DriverRow {
+    id: Uuid,
+    name: String,
+    phone: Option<String>,
+    vehicle: Option<String>,
+    plate: Option<String>,
+    wheelchair_accessible: bool,
+    products: Vec<String>,
+    on_trip: bool,
+    deciding: bool,
+}
+
+/// Approved drivers whose app is online now, nearest to the pickup first.
+async fn drivers_for_dispatch(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<DriversQuery>,
+) -> Result<Json<Vec<DispatchDriver>>, ApiError> {
+    require_admin(&st, &headers).await?;
+    let pickup = match (q.lat, q.lng) {
+        (Some(lat), Some(lng)) if lat.is_finite() && lng.is_finite() && lat.abs() <= 85.0 && lng.abs() <= 180.0 => Some((lat, lng)),
+        _ => None,
+    };
+
+    let mut redis = st.redis.clone();
+    let members: Vec<String> = redis::cmd("ZRANGE").arg(ONLINE_KEY).arg(0).arg(-1).query_async(&mut redis).await?;
+    let ids: Vec<Uuid> = members.iter().filter_map(|m| Uuid::parse_str(m).ok()).collect();
+    if ids.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let mut check = redis::pipe();
+    for id in &ids {
+        check.cmd("EXISTS").arg(drivers::seen_key(*id));
+        check.cmd("GET").arg(drivers::loc_key(*id));
+    }
+    let replies: Vec<redis::Value> = check.query_async(&mut redis).await?;
+    let mut live: Vec<(Uuid, Option<i32>)> = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        let alive: bool = redis::from_redis_value(replies[i * 2].clone()).unwrap_or(false);
+        if !alive {
+            continue;
+        }
+        let raw: Option<String> = redis::from_redis_value(replies[i * 2 + 1].clone()).unwrap_or(None);
+        let distance = match (pickup, raw.as_deref().and_then(drivers::lat_lng_of)) {
+            (Some(p), Some(at)) => Some(drivers::haversine_m(p, at).round() as i32),
+            _ => None,
+        };
+        live.push((*id, distance));
+    }
+    live.sort_by_key(|(_, d)| d.unwrap_or(i32::MAX));
+    live.truncate(MAX_DRIVERS);
+    let live_ids: Vec<Uuid> = live.iter().map(|(id, _)| *id).collect();
+
+    let rows = sqlx::query_as::<_, DriverRow>(
+        "SELECT d.user_id AS id, trim(concat(u.first_name, ' ', u.last_name)) AS name, u.phone_e164 AS phone,
+                CASE WHEN v.id IS NOT NULL THEN concat_ws(' ', v.color, v.make, v.model) END AS vehicle,
+                v.plate, COALESCE(v.wheelchair_accessible, false) AS wheelchair_accessible,
+                COALESCE((SELECT array_agg(dp.product_id ORDER BY dp.product_id) FROM driver_products dp
+                          WHERE dp.driver_id = d.user_id AND dp.enabled), '{}') AS products,
+                EXISTS (SELECT 1 FROM rides r WHERE r.driver_id = d.user_id AND r.status IN ('accepted', 'arriving', 'in_progress')) AS on_trip,
+                EXISTS (SELECT 1 FROM ride_offers o WHERE o.driver_id = d.user_id AND o.response IS NULL AND o.expires_at > now()) AS deciding
+         FROM drivers d
+         JOIN users u ON u.id = d.user_id AND u.deletion_requested_at IS NULL
+         LEFT JOIN vehicles v ON v.driver_id = d.user_id AND v.active
+         WHERE d.user_id = ANY($1) AND d.status = 'approved'",
+    )
+    .bind(&live_ids)
+    .fetch_all(&st.pool)
+    .await?;
+
+    let out = live
+        .into_iter()
+        .filter_map(|(id, distance)| {
+            let r = rows.iter().find(|r| r.id == id)?;
+            let can_take = r.vehicle.is_some()
+                && q.product_id.as_deref().is_none_or(|p| r.products.iter().any(|x| x == p));
+            Some(DispatchDriver {
+                id,
+                name: r.name.clone(),
+                phone: r.phone.clone(),
+                vehicle: r.vehicle.clone(),
+                plate: r.plate.clone(),
+                wheelchair_accessible: r.wheelchair_accessible,
+                products: r.products.clone(),
+                distance_meters: distance,
+                on_trip: r.on_trip,
+                deciding: r.deciding,
+                can_take,
+            })
+        })
+        .collect();
+    Ok(Json(out))
+}
+
+// ---------- create ----------
+
+#[derive(Deserialize)]
+pub struct DispatchReq {
+    /// From `POST /v1/rides/quote`, taken by this admin.
+    quote_id: Uuid,
+    product_id: String,
+    pickup_name: String,
+    #[serde(default)]
+    pickup_address: String,
+    dropoff_name: String,
+    #[serde(default)]
+    dropoff_address: String,
+    #[serde(default)]
+    stop_names: Vec<String>,
+    /// The caller.
+    passenger_name: String,
+    passenger_phone: String,
+    /// Later pickup; absent = now.
+    scheduled_at: Option<DateTime<Utc>>,
+    /// Shown to the driver.
+    note: Option<String>,
+    /// Offer it to this driver first.
+    driver_id: Option<Uuid>,
+    /// If the chosen driver passes, find the nearest driver instead of ending the request.
+    #[serde(default = "yes")]
+    fallback: bool,
+    #[serde(default)]
+    wheelchair: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Serialize)]
+pub struct DispatchRes {
+    ride_id: Uuid,
+    status: String,
+}
+
+async fn create(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<DispatchReq>,
+) -> Result<Json<DispatchRes>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    rate_limit(&st, "admin_dispatch", admin.id, 30, 60).await?;
+
+    let pickup_name = clean(&req.pickup_name, 200);
+    let dropoff_name = clean(&req.dropoff_name, 200);
+    if pickup_name.is_empty() || dropoff_name.is_empty() {
+        return Err(ApiError::BadRequest("invalid_place"));
+    }
+    let passenger_name = clean(&req.passenger_name, 80);
+    if passenger_name.is_empty() {
+        return Err(ApiError::BadRequest("invalid_passenger_name"));
+    }
+    let passenger_phone = caller_phone(&req.passenger_phone).ok_or(ApiError::BadRequest("invalid_phone"))?;
+    let note = req.note.as_deref().map(|n| clean(n, 500)).filter(|n| !n.is_empty());
+
+    let now = Utc::now();
+    // A pickup within the next few minutes is simply "now".
+    let scheduled_at = req.scheduled_at.filter(|at| *at > now + Duration::minutes(5));
+    if let Some(at) = scheduled_at {
+        if at > now + Duration::days(SCHEDULE_MAX_DAYS) {
+            return Err(ApiError::BadRequest("schedule_too_far"));
+        }
+    }
+
+    let quote = load_quote(&st, admin.id, req.quote_id).await?;
+    let option = quote
+        .options
+        .iter()
+        .find(|o| o.product_id == req.product_id)
+        .ok_or(ApiError::BadRequest("invalid_product"))?;
+
+    // The chosen driver must be able to take this ride type at all; whether they're free is
+    // dispatch's call when the job goes out.
+    let driver_name: Option<String> = match req.driver_id {
+        None => None,
+        Some(driver) => {
+            let name: Option<String> = sqlx::query_scalar(
+                "SELECT trim(concat(u.first_name, ' ', u.last_name))
+                 FROM drivers d
+                 JOIN users u ON u.id = d.user_id AND u.deletion_requested_at IS NULL
+                 JOIN vehicles v ON v.driver_id = d.user_id AND v.active
+                 JOIN driver_products dp ON dp.driver_id = d.user_id AND dp.product_id = $2 AND dp.enabled
+                 WHERE d.user_id = $1 AND d.status = 'approved' AND d.user_id <> $3
+                   AND (NOT $4 OR v.wheelchair_accessible)
+                 LIMIT 1",
+            )
+            .bind(driver)
+            .bind(&option.product_id)
+            .bind(admin.id)
+            .bind(req.wheelchair)
+            .fetch_optional(&st.pool)
+            .await?;
+            Some(name.ok_or(ApiError::BadRequest("driver_cannot_take_ride"))?)
+        }
+    };
+
+    let stops: Vec<(String, f64, f64)> = quote
+        .stops
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let name = req.stop_names.get(i).map(|n| clean(n, 200)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Stop {}", i + 1));
+            (name, p.lat, p.lng)
+        })
+        .collect();
+
+    let id = Uuid::now_v7();
+    let share_token = Uuid::new_v4().simple().to_string();
+    let status = if scheduled_at.is_some() { "scheduled" } else { "requested" };
+
+    let mut tx = st.pool.begin().await?;
+    let inserted = sqlx::query(
+        "INSERT INTO rides (
+            id, share_token, rider_id, quote_id, service_area_id, product_id, status,
+            pickup_name, pickup_address, pickup_lat, pickup_lng, pickup,
+            dropoff_name, dropoff_address, dropoff_lat, dropoff_lng,
+            currency, fare_cents, upfront_fare_cents, surge_multiplier, distance_meters, duration_seconds, polyline,
+            payment_method, passenger_name, passenger_phone, scheduled_at, requested_at, trip_pin,
+            dispatched_by, assigned_driver_id, dispatch_fallback, dispatch_note, needs_wheelchair)
+         VALUES ($1, $2, $3, $4, $5, $6, $7,
+            $8, $9, $10, $11, ST_SetSRID(ST_MakePoint($11, $10), 4326)::geography,
+            $12, $13, $14, $15,
+            $16, $17, $17, $18, $19, $20, $21,
+            'cash', $22, $23, $24, CASE WHEN $7 = 'requested' THEN now() END, NULL,
+            $3, $25, $26, $27, $28)",
+    )
+    .bind(id)
+    .bind(&share_token)
+    .bind(admin.id)
+    .bind(req.quote_id)
+    .bind(quote.service_area_id)
+    .bind(&option.product_id)
+    .bind(status)
+    .bind(&pickup_name)
+    .bind(clean(&req.pickup_address, 300))
+    .bind(quote.pickup.lat)
+    .bind(quote.pickup.lng)
+    .bind(&dropoff_name)
+    .bind(clean(&req.dropoff_address, 300))
+    .bind(quote.dropoff.lat)
+    .bind(quote.dropoff.lng)
+    .bind(&quote.currency)
+    .bind(option.fare_cents)
+    .bind(quote.surge_multiplier)
+    .bind(quote.distance_meters)
+    .bind(quote.duration_seconds)
+    .bind(&quote.polyline)
+    .bind(&passenger_name)
+    .bind(&passenger_phone)
+    .bind(scheduled_at)
+    .bind(req.driver_id)
+    .bind(req.fallback)
+    .bind(note.as_deref())
+    .bind(req.wheelchair)
+    .execute(&mut *tx)
+    .await;
+    if let Err(err) = inserted {
+        if is_unique_violation(&err) {
+            return Err(ApiError::Conflict("quote_already_booked"));
+        }
+        return Err(err.into());
+    }
+    // The rate card this ride is settled on, fixed at booking (same as an app booking).
+    if let Some((_, rule)) = quote.geo_rules.iter().find(|(p, _)| *p == option.product_id) {
+        crate::fare::snapshot_geo(&mut *tx, id, *rule).await?;
+    } else {
+        crate::fare::snapshot(&mut *tx, id).await?;
+    }
+    for (idx, (name, lat, lng)) in stops.iter().enumerate() {
+        sqlx::query("INSERT INTO ride_stops (ride_id, stop_order, name, lat, lng) VALUES ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(idx as i16)
+            .bind(name)
+            .bind(lat)
+            .bind(lng)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    consume_quote(&st, req.quote_id).await?;
+
+    tracing::info!(ride = %id, admin = %admin.id, status, assigned = ?req.driver_id, "ride dispatched by admin");
+    if status == "requested" {
+        dispatch::spawn(&st, id);
+    }
+    // A caller with a Nova account sees the ride in their app.
+    crate::rides::notify_passenger(&st, id, admin.id, quote.service_area_id, &passenger_phone, &option.name, &pickup_name, &dropoff_name, scheduled_at).await;
+
+    let to = match &driver_name {
+        Some(name) => format!(", sent to {name}"),
+        None => String::new(),
+    };
+    let summary = format!("Dispatched a {} for {passenger_name} from {pickup_name} to {dropoff_name}{to}", option.name);
+    audit(&st, admin.id, "ride.dispatch", "ride", id, &summary, note.as_deref()).await;
+
+    Ok(Json(DispatchRes { ride_id: id, status: status.to_string() }))
+}
+
+// ---------- cancel ----------
+
+#[derive(Deserialize, Default)]
+pub struct CancelReq {
+    reason: Option<String>,
+}
+
+/// Cancels a phone booking (the caller rang back, or it was booked by mistake). No fee: the caller
+/// pays cash and was never charged. Only rides an admin dispatched can be cancelled here.
+async fn cancel(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    body: Option<Json<CancelReq>>,
+) -> Result<Json<DispatchRes>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    let reason = body.and_then(|Json(b)| b.reason).map(|r| clean(&r, 200)).filter(|r| !r.is_empty());
+    let updated: Option<(Option<Uuid>, Option<String>, String)> = sqlx::query_as(
+        "UPDATE rides SET status = 'cancelled', cancel_reason = 'dispatcher_cancelled', ended_at = now(), updated_at = now()
+         WHERE id = $1 AND dispatched_by IS NOT NULL AND status IN ('scheduled', 'requested', 'accepted', 'arriving')
+         RETURNING driver_id, passenger_name, dropoff_name",
+    )
+    .bind(id)
+    .fetch_optional(&st.pool)
+    .await?;
+    let Some((driver, passenger, dropoff)) = updated else {
+        let exists: Option<Option<Uuid>> = sqlx::query_scalar("SELECT dispatched_by FROM rides WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&st.pool)
+            .await?;
+        return Err(match exists {
+            None | Some(None) => ApiError::NotFound("ride_not_found"),
+            Some(Some(_)) => ApiError::Conflict("ride_not_cancellable"),
+        });
+    };
+    crate::payments::spawn_settle(&st, id);
+    dispatch::rider_cancelled(&st, id, driver).await;
+    dispatch::tell_riders(&st, id, "cancelled", Some(("ride_cancelled", "Your ride was cancelled".into(),
+        format!("The ride to {dropoff} booked for you was cancelled")))).await;
+    let summary = format!("Cancelled the phone booking for {} to {dropoff}", passenger.unwrap_or_else(|| "a caller".into()));
+    audit(&st, admin.id, "ride.dispatch_cancel", "ride", id, &summary, reason.as_deref()).await;
+    Ok(Json(DispatchRes { ride_id: id, status: "cancelled".into() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::caller_phone;
+
+    #[test]
+    fn reads_local_nz_numbers() {
+        assert_eq!(caller_phone("021 123 4567").as_deref(), Some("+64211234567"));
+        assert_eq!(caller_phone("+64 21 123 4567").as_deref(), Some("+64211234567"));
+        assert_eq!(caller_phone("+61 412 345 678").as_deref(), Some("+61412345678"));
+        assert_eq!(caller_phone("12").as_deref(), None);
+    }
+}

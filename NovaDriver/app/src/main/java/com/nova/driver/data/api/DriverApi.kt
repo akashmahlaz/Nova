@@ -283,6 +283,11 @@ data class Offer(
     @SerialName("stop_count") val stopCount: Int = 0,
     @SerialName("payment_method") val paymentMethod: String,
     @SerialName("rider_name") val riderName: String,
+    /** How long this offer stays open; longer when the office sends a phone booking to this driver by name. */
+    @SerialName("offer_seconds") val offerSeconds: Int = 15,
+    /** Booked by the Nova office for someone who phoned in. */
+    @SerialName("dispatched_by_admin") val dispatchedByAdmin: Boolean = false,
+    @SerialName("dispatch_note") val dispatchNote: String? = null,
 )
 
 /** status: accepted (driving to pickup), arriving (at pickup), in_progress, completed, cancelled. */
@@ -312,6 +317,10 @@ data class DriverRide(
     @SerialName("wait_grace_secs") val waitGraceSecs: Int = 120,
     @SerialName("driver_earnings_cents") val driverEarningsCents: Long? = null,
     @SerialName("fare_basis") val fareBasis: String = "upfront",
+    @SerialName("dispatched_by_admin") val dispatchedByAdmin: Boolean = false,
+    @SerialName("dispatch_note") val dispatchNote: String? = null,
+    /** Phone bookings have no trip PIN: the caller has no app to read one from. */
+    @SerialName("pin_required") val pinRequired: Boolean = true,
 ) {
     val riderInitials: String get() = riderName.trim().split(' ').mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("").ifEmpty { "R" }
 }

@@ -35,6 +35,9 @@ use crate::{
 
 /// Time a driver has to answer an offer.
 pub const OFFER_TTL_SECS: i64 = 15;
+/// Time the driver an admin picked has to answer a dispatched job. Longer than a normal offer:
+/// the admin may have just phoned them about it.
+pub const ASSIGNED_OFFER_TTL_SECS: i64 = 45;
 /// A request that nobody accepts in this time ends as `no_drivers`.
 pub const DISPATCH_TIMEOUT_SECS: i64 = 120;
 /// Search radius by seconds waited: (from, km).
@@ -175,12 +178,18 @@ struct Job {
     pickup_lng: f64,
     requested_at: DateTime<Utc>,
     wheelchair: bool,
+    /// Admin dispatch: the driver the admin chose, offered the ride before anyone else.
+    assigned_driver_id: Option<Uuid>,
+    dispatch_fallback: bool,
 }
 
 async fn load_job(st: &AppState, ride: Uuid) -> Result<Option<Job>, ApiError> {
     Ok(sqlx::query_as::<_, Job>(
         "SELECT r.rider_id, r.product_id, p.name AS product_name, r.dropoff_name, r.pickup_lat, r.pickup_lng,
-                r.requested_at, COALESCE(s.wheelchair_access, false) AS wheelchair
+                r.requested_at,
+                CASE WHEN r.dispatched_by IS NOT NULL THEN r.needs_wheelchair
+                     ELSE COALESCE(s.wheelchair_access, false) END AS wheelchair,
+                r.assigned_driver_id, r.dispatch_fallback
          FROM rides r
          JOIN ride_products p ON p.id = r.product_id
          LEFT JOIN rider_settings s ON s.user_id = r.rider_id
@@ -208,6 +217,21 @@ async fn run(st: &AppState, ride: Uuid, notify: &Notify) -> Result<(), ApiError>
             return Ok(());
         }
 
+        // Admin dispatch to a chosen driver: ask them first, once.
+        if let Some(driver) = job.assigned_driver_id {
+            match assigned_step(st, ride, &job, driver, notify).await? {
+                Assigned::Done => continue,
+                Assigned::Wait => {
+                    tokio::select! {
+                        _ = notify.notified() => {}
+                        _ = tokio::time::sleep(IDLE_RETRY) => {}
+                    }
+                    continue;
+                }
+                Assigned::Search => {}
+            }
+        }
+
         let Some((driver, distance_m)) = next_driver(st, ride, &job, radius_km(waited), &skip).await? else {
             skip.clear();
             tokio::select! {
@@ -216,15 +240,119 @@ async fn run(st: &AppState, ride: Uuid, notify: &Notify) -> Result<(), ApiError>
             }
             continue;
         };
-        if !lock_driver(st, driver, ride).await? {
+        if !lock_driver(st, driver, ride, OFFER_TTL_SECS).await? {
             skip.insert(driver);
             continue;
         }
-        let offered = offer(st, ride, driver, distance_m, notify).await;
+        let offered = offer(st, ride, driver, distance_m, OFFER_TTL_SECS, notify).await;
         unlock_driver(st, driver).await;
         offered?;
     }
 }
+
+/// What dispatch does next for a ride an admin sent to a chosen driver.
+enum Assigned {
+    /// The chosen driver was just asked (or the request ended): re-read the ride and go on.
+    Done,
+    /// The chosen driver can't be asked right now and the admin wants only them: look again soon.
+    Wait,
+    /// Search for the nearest driver as usual.
+    Search,
+}
+
+async fn assigned_step(st: &AppState, ride: Uuid, job: &Job, driver: Uuid, notify: &Notify) -> Result<Assigned, ApiError> {
+    let answer: Option<Option<String>> = sqlx::query_scalar("SELECT response FROM ride_offers WHERE ride_id = $1 AND driver_id = $2")
+        .bind(ride)
+        .bind(driver)
+        .fetch_optional(&st.pool)
+        .await?;
+    match answer {
+        // Not asked yet.
+        None => {}
+        // Still deciding (a restart mid-offer): let the offer run out before anything else.
+        Some(None) => return Ok(Assigned::Wait),
+        // They said no or didn't answer.
+        Some(Some(_)) if job.dispatch_fallback => return Ok(Assigned::Search),
+        Some(Some(_)) => {
+            no_drivers(st, ride, job).await?;
+            return Ok(Assigned::Done);
+        }
+    }
+    let Some(distance_m) = assigned_available(st, ride, job, driver).await? else {
+        return Ok(if job.dispatch_fallback { Assigned::Search } else { Assigned::Wait });
+    };
+    if !lock_driver(st, driver, ride, ASSIGNED_OFFER_TTL_SECS).await? {
+        return Ok(if job.dispatch_fallback { Assigned::Search } else { Assigned::Wait });
+    }
+    let offered = offer(st, ride, driver, distance_m, ASSIGNED_OFFER_TTL_SECS, notify).await;
+    unlock_driver(st, driver).await;
+    offered?;
+
+    let response: Option<String> = sqlx::query_scalar(
+        "SELECT response FROM ride_offers WHERE ride_id = $1 AND driver_id = $2",
+    )
+    .bind(ride)
+    .bind(driver)
+    .fetch_optional(&st.pool)
+    .await?
+    .flatten();
+    if matches!(response.as_deref(), Some("declined") | Some("expired")) {
+        if job.dispatch_fallback {
+            // The usual search gets its full window, counted from now.
+            sqlx::query("UPDATE rides SET requested_at = now(), updated_at = now() WHERE id = $1 AND status = 'requested'")
+                .bind(ride)
+                .execute(&st.pool)
+                .await?;
+            tracing::info!(%ride, %driver, "chosen driver passed; searching nearby");
+        } else {
+            tracing::info!(%ride, %driver, "chosen driver passed; ending dispatched request");
+            no_drivers(st, ride, job).await?;
+        }
+    }
+    Ok(Assigned::Done)
+}
+
+/// The chosen driver's distance to the pickup when they can take the job now: online, approved,
+/// with a car for this ride type, and not on a ride or deciding another offer. Distance isn't
+/// limited: the admin chose them.
+async fn assigned_available(st: &AppState, ride: Uuid, job: &Job, driver: Uuid) -> Result<Option<i32>, ApiError> {
+    let mut redis = st.redis.clone();
+    let (alive, raw): (bool, Option<String>) = redis::pipe()
+        .cmd("EXISTS").arg(drivers::seen_key(driver))
+        .cmd("GET").arg(drivers::loc_key(driver))
+        .query_async(&mut redis)
+        .await?;
+    if !alive {
+        return Ok(None);
+    }
+    let Some((lat, lng)) = raw.as_deref().and_then(drivers::lat_lng_of) else { return Ok(None) };
+    let eligible: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS ({ELIGIBLE} WHERE d.user_id = $1 AND (NOT $3 OR v.wheelchair_accessible) AND d.user_id <> $5 {FREE})"
+    ))
+    .bind(driver)
+    .bind(&job.product_id)
+    .bind(job.wheelchair)
+    .bind(ride)
+    .bind(job.rider_id)
+    .fetch_one(&st.pool)
+    .await?;
+    if !eligible {
+        return Ok(None);
+    }
+    Ok(Some(drivers::haversine_m((job.pickup_lat, job.pickup_lng), (lat, lng)).round() as i32))
+}
+
+/// Approved drivers with an account in good standing and an active car taking ride type $2.
+const ELIGIBLE: &str = "SELECT d.user_id
+         FROM drivers d
+         JOIN users u ON u.id = d.user_id AND u.deletion_requested_at IS NULL
+         JOIN vehicles v ON v.driver_id = d.user_id AND v.active
+         JOIN driver_products dp ON dp.driver_id = d.user_id AND dp.product_id = $2 AND dp.enabled";
+/// Not on a ride, not already asked about ride $4, not deciding another offer.
+const FREE: &str = "AND d.status = 'approved'
+           AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id = d.user_id AND r.status IN ('accepted', 'arriving', 'in_progress'))
+           AND NOT EXISTS (SELECT 1 FROM ride_offers o WHERE o.ride_id = $4 AND o.driver_id = d.user_id)
+           AND NOT EXISTS (SELECT 1 FROM ride_offers o WHERE o.driver_id = d.user_id AND o.response IS NULL AND o.expires_at > now())";
 
 /// Nearest eligible online driver within `km`, with their distance in metres.
 async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashSet<Uuid>) -> Result<Option<(Uuid, i32)>, ApiError> {
@@ -323,11 +451,11 @@ fn lock_key(driver: Uuid) -> String {
 }
 
 /// One offer per driver at a time, even across several API instances.
-async fn lock_driver(st: &AppState, driver: Uuid, ride: Uuid) -> Result<bool, ApiError> {
+async fn lock_driver(st: &AppState, driver: Uuid, ride: Uuid, ttl_secs: i64) -> Result<bool, ApiError> {
     let mut redis = st.redis.clone();
     let got: Option<String> = redis::cmd("SET")
         .arg(lock_key(driver)).arg(ride.to_string())
-        .arg("NX").arg("EX").arg(OFFER_TTL_SECS + 5)
+        .arg("NX").arg("EX").arg(ttl_secs + 5)
         .query_async(&mut redis)
         .await?;
     Ok(got.is_some())
@@ -365,7 +493,7 @@ async fn pickup_eta(st: &AppState, ride: Uuid, driver: Uuid) -> Option<i32> {
 }
 
 /// Offers the ride to one driver and waits for their answer or the deadline.
-async fn offer(st: &AppState, ride: Uuid, driver: Uuid, distance_m: i32, notify: &Notify) -> Result<(), ApiError> {
+async fn offer(st: &AppState, ride: Uuid, driver: Uuid, distance_m: i32, ttl_secs: i64, notify: &Notify) -> Result<(), ApiError> {
     let id = Uuid::now_v7();
     let eta = pickup_eta(st, ride, driver).await;
     let created = sqlx::query(
@@ -377,7 +505,7 @@ async fn offer(st: &AppState, ride: Uuid, driver: Uuid, distance_m: i32, notify:
     .bind(ride)
     .bind(driver)
     .bind(distance_m)
-    .bind(OFFER_TTL_SECS as f64)
+    .bind(ttl_secs as f64)
     .bind(eta)
     .execute(&st.pool)
     .await?;
@@ -389,7 +517,7 @@ async fn offer(st: &AppState, ride: Uuid, driver: Uuid, distance_m: i32, notify:
         st.hub.send(driver, event);
     }
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(OFFER_TTL_SECS as u64);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(ttl_secs as u64);
     loop {
         tokio::select! {
             _ = notify.notified() => {}
@@ -441,13 +569,17 @@ async fn no_drivers(st: &AppState, ride: Uuid, job: &Job) -> Result<(), ApiError
 /// Tells the rider (and the Nova user it was booked for) about a ride change: a live socket event
 /// always, plus an inbox entry when `inbox` is given as (event, title, body).
 pub(crate) async fn tell_riders(st: &AppState, ride: Uuid, status: &str, inbox: Option<(&str, String, String)>) {
-    let people: Option<(Uuid, Option<Uuid>)> = sqlx::query_as("SELECT rider_id, passenger_user_id FROM rides WHERE id = $1")
-        .bind(ride)
-        .fetch_optional(&st.pool)
-        .await
-        .unwrap_or(None);
+    // A ride an admin dispatched has the admin as its rider of record; they follow it on the
+    // dashboard, so only the passenger (when they have a Nova account) hears about it.
+    let people: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT CASE WHEN dispatched_by IS NULL THEN rider_id END, passenger_user_id FROM rides WHERE id = $1",
+    )
+    .bind(ride)
+    .fetch_optional(&st.pool)
+    .await
+    .unwrap_or(None);
     let Some((rider, passenger)) = people else { return };
-    for user in std::iter::once(rider).chain(passenger) {
+    for user in rider.into_iter().chain(passenger) {
         st.hub.send(user, json!({ "type": "ride_update", "ride_id": ride, "status": status }));
         if let Some((event, title, body)) = &inbox {
             notify(st, user, "rider", "trip", event, title, body, Some(ride)).await;

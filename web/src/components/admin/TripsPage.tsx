@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { type AdminRide, type AdminRideDetail, novaAdminApi } from '../../lib/api'
 import { formatError } from '../../lib/errors'
 import { ago, count, dateTime, km, minutes, money, paymentName, productName, time } from '../../lib/format'
-import { DataTable, PageHeader, Plate, Segmented, SidePanel, StatusTag, isLiveTrip } from './ui'
+import { Button, ConfirmAction, DataTable, PageHeader, Plate, Segmented, SidePanel, StatusTag, isLiveTrip, notify } from './ui'
 import { splitVehicle } from './DriversPage'
 
 type Filter = 'all' | 'live' | 'scheduled' | 'completed' | 'cancelled'
@@ -89,18 +89,33 @@ export function TripsPage({ rides, onOpenChange }: { rides: AdminRide[]; onOpenC
   )
 }
 
-export function TripDetail({ rideId, onClose }: { rideId: string | null; onClose: () => void }) {
+const CANCELLABLE = new Set(['scheduled', 'requested', 'accepted', 'arriving'])
+
+export function TripDetail({ rideId, onClose, onChanged }: { rideId: string | null; onClose: () => void; onChanged?: () => void }) {
   const [ride, setRide] = useState<AdminRideDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cancelling, setCancelling] = useState(false)
+  const [version, setVersion] = useState(0)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: start fresh whenever another trip is opened
   useEffect(() => {
     setRide(null)
+    setVersion(0)
+  }, [rideId])
+  useEffect(() => {
     setError(null)
-    if (rideId)
+    if (rideId && version >= 0)
       novaAdminApi
         .getRide(rideId)
         .then(setRide)
         .catch((e) => setError(formatError(e)))
-  }, [rideId])
+  }, [rideId, version])
+  // A phone booking can change under you while the caller is on the line, so keep it current.
+  useEffect(() => {
+    if (!rideId || !ride?.dispatched_by_name || !isLiveTrip(ride.status)) return
+    const poll = window.setInterval(() => setVersion((v) => v + 1), 10_000)
+    return () => window.clearInterval(poll)
+  }, [rideId, ride?.dispatched_by_name, ride?.status])
+  const canCancel = ride?.dispatched_by_name != null && CANCELLABLE.has(ride.status)
 
   const steps = ride
     ? ([
@@ -121,7 +136,37 @@ export function TripDetail({ rideId, onClose }: { rideId: string | null; onClose
       eyebrow="Trip"
       title={ride ? `${ride.pickup_name} → ${ride.dropoff_name}` : 'Loading…'}
       meta={ride && <StatusTag status={ride.status} />}
+      footer={
+        canCancel ? (
+          <Button variant="danger" onClick={() => setCancelling(true)}>
+            Cancel phone booking
+          </Button>
+        ) : undefined
+      }
     >
+      {ride && canCancel && (
+        <ConfirmAction
+          open={cancelling}
+          onOpenChange={setCancelling}
+          tone="danger"
+          title={`Cancel ${ride.passenger_name ?? 'this caller'}’s ride?`}
+          description={
+            ride.driver_name
+              ? `${ride.driver_name} is told straight away and stops heading to the pickup. Nobody is charged.`
+              : 'Nova stops looking for a driver. Nobody is charged.'
+          }
+          confirmLabel="Cancel ride"
+          reason={{ label: 'Reason', placeholder: 'For example: the caller rang back to cancel', required: true, hint: 'Saved in the activity log.' }}
+          formatError={formatError}
+          onConfirm={async (reason) => {
+            await novaAdminApi.cancelDispatch(ride.id, reason)
+            notify.done('Ride cancelled', ride.driver_name ? `${ride.driver_name} has been told.` : undefined)
+            setCancelling(false)
+            setVersion((v) => v + 1)
+            onChanged?.()
+          }}
+        />
+      )}
       {error && (
         <p role="alert" className="text-sm text-bad">
           {error}
@@ -162,8 +207,17 @@ export function TripDetail({ rideId, onClose }: { rideId: string | null; onClose
               People and car
             </h3>
             <dl className="grid grid-cols-1 gap-x-8 gap-y-4 rounded-xl border border-line p-5 sm:grid-cols-2">
-              <Item label="Rider" value={ride.rider_name} sub={ride.rider_phone} />
-              {ride.passenger_name && <Item label="Booked for" value={ride.passenger_name} />}
+              {ride.dispatched_by_name ? (
+                <>
+                  <Item label="Caller" value={ride.passenger_name ?? '—'} sub={ride.passenger_phone} />
+                  <Item label="Booked by phone" value={ride.dispatched_by_name} sub={ride.assigned_driver_name ? `Sent to ${ride.assigned_driver_name}` : 'Sent to the nearest driver'} />
+                </>
+              ) : (
+                <>
+                  <Item label="Rider" value={ride.rider_name} sub={ride.rider_phone} />
+                  {ride.passenger_name && <Item label="Booked for" value={ride.passenger_name} />}
+                </>
+              )}
               <Item label="Driver" value={ride.driver_name ?? 'Not assigned'} sub={ride.driver_phone} />
               <Item
                 label="Car"
@@ -178,6 +232,7 @@ export function TripDetail({ rideId, onClose }: { rideId: string | null; onClose
                 }
               />
             </dl>
+            {ride.dispatch_note && <p className="text-sm text-fg-2">Note for the driver: {ride.dispatch_note}</p>}
           </section>
 
           <section className="space-y-3" aria-labelledby="trip-route">

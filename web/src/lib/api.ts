@@ -57,6 +57,11 @@ export interface AdminRideDetail {
   rider_name: string
   rider_phone: string | null
   passenger_name: string | null
+  passenger_phone: string | null
+  /** Phone bookings: who dispatched it, the driver they chose, and their note to the driver. */
+  dispatched_by_name: string | null
+  assigned_driver_name: string | null
+  dispatch_note: string | null
   driver_id: string | null
   driver_name: string | null
   driver_phone: string | null
@@ -224,6 +229,79 @@ export interface AdminRide {
   duration_seconds: number
   payment_method: string
   created_at: string
+  /** Booked by an admin for someone who phoned in; rider_name is then the caller. */
+  dispatched: boolean
+}
+
+export interface PlaceSuggestion {
+  place_id: string
+  primary_text: string
+  secondary_text: string
+  distance_meters: number | null
+}
+
+export interface PlaceDetails {
+  place_id: string
+  name: string
+  address: string
+  lat: number
+  lng: number
+}
+
+export interface LatLng {
+  lat: number
+  lng: number
+}
+
+export interface FareOption {
+  product_id: string
+  name: string
+  seats: number
+  description: string
+  fare_cents: number
+}
+
+export interface RideQuote {
+  quote_id: string
+  expires_in: number
+  service_area: string
+  currency: string
+  distance_meters: number
+  duration_seconds: number
+  polyline: string
+  surge_multiplier: number
+  options: FareOption[]
+}
+
+export interface DispatchDriver {
+  id: string
+  name: string
+  phone: string | null
+  vehicle: string | null
+  plate: string | null
+  wheelchair_accessible: boolean
+  products: string[]
+  distance_meters: number | null
+  on_trip: boolean
+  deciding: boolean
+  can_take: boolean
+}
+
+export interface DispatchRequest {
+  quote_id: string
+  product_id: string
+  pickup_name: string
+  pickup_address: string
+  dropoff_name: string
+  dropoff_address: string
+  stop_names?: string[]
+  passenger_name: string
+  passenger_phone: string
+  scheduled_at?: string | null
+  note?: string | null
+  driver_id?: string | null
+  fallback: boolean
+  wheelchair: boolean
 }
 
 export interface AdminServiceArea {
@@ -555,6 +633,35 @@ export const novaAdminApi = {
     ),
 
   listRides: () => requestJson<AdminRide[]>('/v1/admin/rides', {}, true),
+
+  /** Place search for the dispatch form (the same Google lookups the rider app uses). */
+  searchPlaces: (input: string, sessionToken: string, near?: LatLng) =>
+    requestJson<{ suggestions: PlaceSuggestion[] }>(
+      '/v1/geo/autocomplete',
+      { method: 'POST', body: JSON.stringify({ input, session_token: sessionToken, near: near ?? null }) },
+      true,
+    ),
+  placeDetails: (placeId: string, sessionToken: string) =>
+    requestJson<PlaceDetails>(`/v1/geo/places/${encodeURIComponent(placeId)}?session_token=${encodeURIComponent(sessionToken)}`, {}, true),
+  /** Locks prices for five minutes; the dispatch is booked at these prices. */
+  quote: (pickup: LatLng, dropoff: LatLng, stops: LatLng[] = []) =>
+    requestJson<RideQuote>('/v1/rides/quote', { method: 'POST', body: JSON.stringify({ pickup, dropoff, stops }) }, true),
+  /** Approved drivers whose app is online now, nearest to the pickup first. */
+  dispatchDrivers: (near?: LatLng, productId?: string) => {
+    const q = new URLSearchParams()
+    if (near) {
+      q.set('lat', String(near.lat))
+      q.set('lng', String(near.lng))
+    }
+    if (productId) q.set('product_id', productId)
+    const qs = q.toString()
+    return requestJson<DispatchDriver[]>(`/v1/admin/dispatch/drivers${qs ? `?${qs}` : ''}`, {}, true)
+  },
+  /** Books a phone caller's ride (paid in cash to the driver) and sends it out. */
+  dispatchRide: (body: DispatchRequest) =>
+    requestJson<{ ride_id: string; status: string }>('/v1/admin/dispatch', { method: 'POST', body: JSON.stringify(body) }, true),
+  cancelDispatch: (rideId: string, reason: string) =>
+    requestJson<{ ride_id: string; status: string }>(`/v1/admin/dispatch/${rideId}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }, true),
 
   listServiceAreas: () => requestJson<AdminServiceArea[]>('/v1/admin/service-areas', {}, true),
 

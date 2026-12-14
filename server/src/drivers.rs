@@ -264,6 +264,12 @@ pub struct Offer {
     stop_count: i64,
     payment_method: String,
     rider_name: String,
+    /// Seconds the driver had to answer in all, for the countdown ring.
+    offer_seconds: i64,
+    /// A job Nova's office booked for someone who phoned in, not an app booking.
+    dispatched_by_admin: bool,
+    /// The office's note for the driver (gate code, ring on arrival, ...).
+    dispatch_note: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -291,6 +297,9 @@ struct OfferRow {
     stop_count: i64,
     payment_method: String,
     rider_name: String,
+    offer_seconds: i64,
+    dispatched_by_admin: bool,
+    dispatch_note: Option<String>,
 }
 
 impl From<OfferRow> for Offer {
@@ -313,6 +322,9 @@ impl From<OfferRow> for Offer {
             stop_count: r.stop_count,
             payment_method: r.payment_method,
             rider_name: r.rider_name,
+            offer_seconds: r.offer_seconds.max(1),
+            dispatched_by_admin: r.dispatched_by_admin,
+            dispatch_note: r.dispatch_note,
         }
     }
 }
@@ -350,6 +362,11 @@ pub struct DriverRide {
     driver_earnings_cents: Option<i64>,
     /// "upfront", or "actual" when the trip changed and was repriced.
     fare_basis: String,
+    /// A job Nova's office booked for someone who phoned in.
+    dispatched_by_admin: bool,
+    dispatch_note: Option<String>,
+    /// False when the passenger has no trip PIN to read out (phone bookings): start without one.
+    pin_required: bool,
 }
 
 #[derive(FromRow)]
@@ -382,6 +399,9 @@ struct DriverRideRow {
     wait_grace_secs: Option<i32>,
     driver_earnings_cents: Option<i64>,
     fare_basis: String,
+    dispatched_by_admin: bool,
+    dispatch_note: Option<String>,
+    pin_required: bool,
 }
 
 #[derive(Serialize)]
@@ -567,7 +587,9 @@ async fn open_offer(st: &AppState, driver: Uuid) -> Result<Option<Offer>, ApiErr
                 r.pickup_name, r.pickup_address, r.pickup_lat, r.pickup_lng,
                 r.dropoff_name, r.dropoff_address, r.dropoff_lat, r.dropoff_lng,
                 (SELECT count(*) FROM ride_stops s WHERE s.ride_id = r.id) AS stop_count,
-                r.payment_method, COALESCE(r.passenger_name, u.first_name) AS rider_name
+                r.payment_method, COALESCE(r.passenger_name, u.first_name) AS rider_name,
+                greatest(round(extract(epoch FROM o.expires_at - o.offered_at)), 1)::bigint AS offer_seconds,
+                r.dispatched_by IS NOT NULL AS dispatched_by_admin, r.dispatch_note
          FROM ride_offers o
          JOIN rides r ON r.id = o.ride_id
          JOIN ride_products p ON p.id = r.product_id
@@ -601,11 +623,14 @@ async fn driver_ride(st: &AppState, driver: Uuid, id: Option<Uuid>) -> Result<Op
                     CASE WHEN r.passenger_phone IS NOT NULL THEN r.passenger_phone
                          WHEN u.phone_verified_at IS NOT NULL THEN u.phone_e164 END
                 END AS rider_phone,
-                CASE WHEN r.passenger_name IS NOT NULL THEN u.first_name END AS booked_by,
+                CASE WHEN r.dispatched_by IS NOT NULL THEN 'Nova dispatch'
+                     WHEN r.passenger_name IS NOT NULL THEN u.first_name END AS booked_by,
                 r.accepted_at, r.arrived_at, r.started_at, r.completed_at,
                 COALESCE(c.no_show_wait_secs, f.no_show_wait_secs) AS no_show_wait_secs,
                 COALESCE(c.wait_grace_secs, f.wait_grace_secs) AS wait_grace_secs,
-                r.driver_earnings_cents, r.fare_basis
+                r.driver_earnings_cents, r.fare_basis,
+                r.dispatched_by IS NOT NULL AS dispatched_by_admin, r.dispatch_note,
+                r.trip_pin IS NOT NULL AS pin_required
          FROM rides r
          JOIN ride_products p ON p.id = r.product_id
          JOIN users u ON u.id = r.rider_id
@@ -652,6 +677,9 @@ async fn driver_ride(st: &AppState, driver: Uuid, id: Option<Uuid>) -> Result<Op
         wait_grace_secs: r.wait_grace_secs.unwrap_or(120),
         driver_earnings_cents: r.driver_earnings_cents,
         fare_basis: r.fare_basis,
+        dispatched_by_admin: r.dispatched_by_admin,
+        dispatch_note: r.dispatch_note,
+        pin_required: r.pin_required,
     }))
 }
 
