@@ -615,9 +615,13 @@ fun ToPickupScreen(nav: Navigator) {
                 }
             }
             Row(Modifier.semantics { contentDescription = "Contact rider" }, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                ConnectedButton("Call", 0, 3, onClick = callRider, icon = NovaIcons.Phone)
-                ConnectedButton("Chat", 1, 3, onClick = { nav.go(Chat) }, icon = NovaIcons.Msg)
-                ConnectedButton(null, 2, 3, onClick = { nav.go(CancelTrip) }, icon = NovaIcons.Dots, iconDescription = "More options", fixedWidth = 64.dp)
+                // A phone caller with no Nova account can't read chat, so offer only the call.
+                val count = if (ride.chatAvailable) 3 else 2
+                ConnectedButton("Call", 0, count, onClick = callRider, icon = NovaIcons.Phone)
+                if (ride.chatAvailable) {
+                    ConnectedButton("Chat", 1, count, onClick = { nav.go(Chat) }, icon = NovaIcons.Msg)
+                }
+                ConnectedButton(null, count - 1, count, onClick = { nav.go(CancelTrip) }, icon = NovaIcons.Dots, iconDescription = "More options", fixedWidth = 64.dp)
             }
             ride.dispatchNote?.takeIf { it.isNotBlank() }?.let { DispatchNote(it) }
             ShiftError(error)

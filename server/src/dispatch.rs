@@ -107,8 +107,32 @@ pub fn spawn_background(st: AppState) {
         loop {
             tick.tick().await;
             promote_scheduled(&st).await;
+            resume_dispatched(&st).await;
         }
     });
+}
+
+/// Phone bookings have no rider app polling them, so nothing else would end one whose dispatch
+/// task stopped. Restart dispatch for any that are waiting with no task; it ends them on timeout.
+async fn resume_dispatched(st: &AppState) {
+    let open: Vec<Uuid> = match sqlx::query_scalar(
+        "SELECT id FROM rides WHERE status = 'requested' AND dispatched_by IS NOT NULL",
+    )
+    .fetch_all(&st.pool)
+    .await
+    {
+        Ok(open) => open,
+        Err(err) => {
+            tracing::error!(error = ?err, "dispatched ride check failed");
+            return;
+        }
+    };
+    for ride in open {
+        if !st.dispatch.0.contains_key(&ride) {
+            tracing::warn!(%ride, "phone booking had no dispatch task; resuming");
+            spawn(st, ride);
+        }
+    }
 }
 
 async fn promote_scheduled(st: &AppState) {
@@ -181,6 +205,8 @@ struct Job {
     /// Admin dispatch: the driver the admin chose, offered the ride before anyone else.
     assigned_driver_id: Option<Uuid>,
     dispatch_fallback: bool,
+    /// Set once the chosen driver passed and the ride moved to the usual search.
+    dispatch_fallback_at: Option<DateTime<Utc>>,
 }
 
 async fn load_job(st: &AppState, ride: Uuid) -> Result<Option<Job>, ApiError> {
@@ -189,7 +215,7 @@ async fn load_job(st: &AppState, ride: Uuid) -> Result<Option<Job>, ApiError> {
                 r.requested_at,
                 CASE WHEN r.dispatched_by IS NOT NULL THEN r.needs_wheelchair
                      ELSE COALESCE(s.wheelchair_access, false) END AS wheelchair,
-                r.assigned_driver_id, r.dispatch_fallback
+                r.assigned_driver_id, r.dispatch_fallback, r.dispatch_fallback_at
          FROM rides r
          JOIN ride_products p ON p.id = r.product_id
          LEFT JOIN rider_settings s ON s.user_id = r.rider_id
@@ -213,6 +239,15 @@ async fn run(st: &AppState, ride: Uuid, notify: &Notify) -> Result<(), ApiError>
         };
         let waited = (Utc::now() - job.requested_at).num_seconds();
         if waited >= DISPATCH_TIMEOUT_SECS {
+            // The chosen driver may have passed just before a restart, with the move to the usual
+            // search not yet made: that move restarts the window, so make it before giving up.
+            let pending = job.assigned_driver_id.filter(|_| job.dispatch_fallback && job.dispatch_fallback_at.is_none());
+            if let Some(driver) = pending {
+                if chosen_passed(st, ride, driver).await? {
+                    after_pass(st, ride, &job, driver).await?;
+                    continue;
+                }
+            }
             no_drivers(st, ride, &job).await?;
             return Ok(());
         }
@@ -271,9 +306,9 @@ async fn assigned_step(st: &AppState, ride: Uuid, job: &Job, driver: Uuid, notif
         // Not asked yet.
         None => {}
         // Offered before a restart and the time ran out unanswered: the task that would have
-        // closed it is gone, so close it here and move on as if they hadn't answered.
+        // closed it is gone, so close it here and treat it as a pass.
         Some((None, true)) => {
-            let closed = sqlx::query(
+            sqlx::query(
                 "UPDATE ride_offers SET response = 'expired', responded_at = now()
                  WHERE ride_id = $1 AND driver_id = $2 AND response IS NULL",
             )
@@ -281,18 +316,16 @@ async fn assigned_step(st: &AppState, ride: Uuid, job: &Job, driver: Uuid, notif
             .bind(driver)
             .execute(&st.pool)
             .await?;
-            if closed.rows_affected() > 0 {
-                after_pass(st, ride, job, driver).await?;
-            }
+            after_pass(st, ride, job, driver).await?;
             return Ok(Assigned::Done);
         }
         // Still deciding (a restart mid-offer): let the offer run out before anything else.
         Some((None, false)) => return Ok(Assigned::Wait),
-        // They said no or didn't answer.
-        Some((Some(_), _)) if job.dispatch_fallback => return Ok(Assigned::Search),
+        // They said no or didn't answer. after_pass restarts the search window only once, so a
+        // restart between their answer and the move to search still gets the full window.
         Some((Some(_), _)) => {
-            no_drivers(st, ride, job).await?;
-            return Ok(Assigned::Done);
+            after_pass(st, ride, job, driver).await?;
+            return Ok(if job.dispatch_fallback { Assigned::Search } else { Assigned::Done });
         }
     }
     let Some(distance_m) = assigned_available(st, ride, job, driver).await? else {
@@ -319,15 +352,41 @@ async fn assigned_step(st: &AppState, ride: Uuid, job: &Job, driver: Uuid, notif
     Ok(Assigned::Done)
 }
 
+/// Whether the chosen driver has answered no or let their offer run out. An offer that ran out
+/// while the server was down is closed here as expired.
+async fn chosen_passed(st: &AppState, ride: Uuid, driver: Uuid) -> Result<bool, ApiError> {
+    sqlx::query(
+        "UPDATE ride_offers SET response = 'expired', responded_at = now()
+         WHERE ride_id = $1 AND driver_id = $2 AND response IS NULL AND expires_at <= now()",
+    )
+    .bind(ride)
+    .bind(driver)
+    .execute(&st.pool)
+    .await?;
+    let response: Option<String> =
+        sqlx::query_scalar("SELECT response FROM ride_offers WHERE ride_id = $1 AND driver_id = $2")
+            .bind(ride)
+            .bind(driver)
+            .fetch_optional(&st.pool)
+            .await?
+            .flatten();
+    Ok(matches!(response.as_deref(), Some("declined") | Some("expired")))
+}
+
 /// The chosen driver declined or let the offer run out: hand the ride to the usual search with
 /// its full window, or end it when the admin turned fallback off.
 async fn after_pass(st: &AppState, ride: Uuid, job: &Job, driver: Uuid) -> Result<(), ApiError> {
     if job.dispatch_fallback {
-        sqlx::query("UPDATE rides SET requested_at = now(), updated_at = now() WHERE id = $1 AND status = 'requested'")
-            .bind(ride)
-            .execute(&st.pool)
-            .await?;
-        tracing::info!(%ride, %driver, "chosen driver passed; searching nearby");
+        let moved = sqlx::query(
+            "UPDATE rides SET requested_at = now(), dispatch_fallback_at = now(), updated_at = now()
+             WHERE id = $1 AND status = 'requested' AND dispatch_fallback_at IS NULL",
+        )
+        .bind(ride)
+        .execute(&st.pool)
+        .await?;
+        if moved.rows_affected() > 0 {
+            tracing::info!(%ride, %driver, "chosen driver passed; searching nearby");
+        }
     } else {
         tracing::info!(%ride, %driver, "chosen driver passed; ending dispatched request");
         no_drivers(st, ride, job).await?;

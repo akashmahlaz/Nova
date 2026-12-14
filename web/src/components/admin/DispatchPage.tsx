@@ -7,6 +7,7 @@ import {
   type PlaceDetails,
   type PlaceSuggestion,
   type RideQuote,
+  ApiError,
   novaAdminApi,
 } from '@/lib/api'
 import { formatError } from '@/lib/errors'
@@ -16,7 +17,8 @@ import { Switch } from '@/components/ui/switch'
 import { Button, EmptyState, Field, ICON, PageHeader, Panel, Plate, Segmented, StatusTag, Tag, TextArea, TextInput, isLiveTrip, notify } from './ui'
 
 /** Quotes are locked for five minutes on the server; take a fresh one a little before that. */
-const QUOTE_FRESH_MS = 4 * 60 * 1000
+// Re-price this long before the server's price lock runs out, so a send never lands on a dead quote.
+const QUOTE_MARGIN_MS = 30 * 1000
 
 type When = 'now' | 'later'
 type Pick = 'nearest' | 'choose'
@@ -48,7 +50,7 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
   const [formKey, setFormKey] = useState(0)
 
   const [quote, setQuote] = useState<RideQuote | null>(null)
-  const [quotedAt, setQuotedAt] = useState(0)
+  const [quoteExpiresAt, setQuoteExpiresAt] = useState(0)
   const [quoteError, setQuoteError] = useState<string | null>(null)
   const [quoting, setQuoting] = useState(false)
   const [productId, setProductId] = useState<string | null>(null)
@@ -71,7 +73,7 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
       const q = await novaAdminApi.quote({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng })
       if (mine !== quoteSeq.current) return null
       setQuote(q)
-      setQuotedAt(Date.now())
+      setQuoteExpiresAt(Date.now() + q.expires_in * 1000)
       setProductId((current) => (current && q.options.some((o) => o.product_id === current) ? current : (q.options[0]?.product_id ?? null)))
       return q
     } catch (err) {
@@ -131,7 +133,11 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
     setPick('nearest')
     setDriverId(null)
     setFallback(true)
+    // A price still loading belongs to the old form.
+    quoteSeq.current++
     setQuote(null)
+    setQuoting(false)
+    setQuoteError(null)
     setError(null)
     setFormKey((k) => k + 1)
   }
@@ -141,10 +147,16 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
     setSending(true)
     setError(null)
     try {
-      // The price is locked for five minutes; a call that ran long gets a fresh one at today's prices.
+      // The price is locked for a few minutes; a call that ran long gets a fresh one at today's prices.
       let q = quote
-      if (!q || Date.now() - quotedAt > QUOTE_FRESH_MS) q = await takeQuote(pickup, dropoff)
-      if (!q) return
+      if (!q || Date.now() > quoteExpiresAt - QUOTE_MARGIN_MS) {
+        q = await takeQuote(pickup, dropoff)
+        if (!q) return
+        if (!q.options.some((o) => o.product_id === productId)) {
+          setError('That ride type isn’t available now. Choose another ride type and send again.')
+          return
+        }
+      }
       const res = await novaAdminApi.dispatchRide({
         quote_id: q.quote_id,
         product_id: productId,
@@ -167,6 +179,8 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
       await onChanged()
     } catch (err) {
       setError(formatError(err))
+      // The server let the price go: show a fresh one so the admin can check it and send again.
+      if (err instanceof ApiError && err.code === 'quote_expired') void takeQuote(pickup, dropoff)
     } finally {
       setSending(false)
     }
@@ -337,6 +351,8 @@ function PlaceField({ id, label, value, onChange, near }: { id: string; label: s
   const [error, setError] = useState<string | null>(null)
   const token = useRef(newToken())
   const seq = useRef(0)
+  // Only the latest pick may fill the field: typing or picking again makes older details stale.
+  const pickSeq = useRef(0)
 
   useEffect(() => {
     const input = text.trim()
@@ -358,15 +374,17 @@ function PlaceField({ id, label, value, onChange, near }: { id: string; label: s
   }, [text, value, near])
 
   const choose = async (s: PlaceSuggestion) => {
+    const mine = ++pickSeq.current
     setResults([])
     setText(s.primary_text)
     try {
       const place = await novaAdminApi.placeDetails(s.place_id, token.current)
+      if (mine !== pickSeq.current) return
       token.current = newToken()
       setText(place.name)
       onChange(place)
     } catch (err) {
-      setError(formatError(err))
+      if (mine === pickSeq.current) setError(formatError(err))
     }
   }
 
@@ -380,6 +398,7 @@ function PlaceField({ id, label, value, onChange, near }: { id: string; label: s
           aria-autocomplete="list"
           aria-controls={`${id}-results`}
           onChange={(e) => {
+            pickSeq.current++
             setText(e.target.value)
             if (value) onChange(null)
           }}
@@ -426,9 +445,14 @@ function FareChoice({
 }) {
   if (error)
     return (
-      <p role="alert" className="text-sm text-bad">
-        {error}
-      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <p role="alert" className="text-sm text-bad">
+          {error}
+        </p>
+        <Button type="button" variant="secondary" size="sm" onClick={onRefresh} disabled={quoting}>
+          <RefreshCw className={ICON} aria-hidden="true" /> Try again
+        </Button>
+      </div>
     )
   if (!quote) return <p className="text-sm text-fg-3">{quoting ? 'Getting prices…' : 'Prices show once you choose a pickup and a drop-off.'}</p>
   return (

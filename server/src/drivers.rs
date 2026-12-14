@@ -367,6 +367,9 @@ pub struct DriverRide {
     dispatch_note: Option<String>,
     /// False when the passenger has no trip PIN to read out (phone bookings): start without one.
     pin_required: bool,
+    /// False for a phone booking whose caller has no Nova account: in-app chat would reach no
+    /// one but the office, so the driver phones them instead.
+    chat_available: bool,
 }
 
 #[derive(FromRow)]
@@ -402,6 +405,7 @@ struct DriverRideRow {
     dispatched_by_admin: bool,
     dispatch_note: Option<String>,
     pin_required: bool,
+    chat_available: bool,
 }
 
 #[derive(Serialize)]
@@ -630,7 +634,8 @@ async fn driver_ride(st: &AppState, driver: Uuid, id: Option<Uuid>) -> Result<Op
                 COALESCE(c.wait_grace_secs, f.wait_grace_secs) AS wait_grace_secs,
                 r.driver_earnings_cents, r.fare_basis,
                 r.dispatched_by IS NOT NULL AS dispatched_by_admin, r.dispatch_note,
-                r.trip_pin IS NOT NULL AS pin_required
+                r.trip_pin IS NOT NULL AS pin_required,
+                (r.dispatched_by IS NULL OR r.passenger_user_id IS NOT NULL) AS chat_available
          FROM rides r
          JOIN ride_products p ON p.id = r.product_id
          JOIN users u ON u.id = r.rider_id
@@ -680,6 +685,7 @@ async fn driver_ride(st: &AppState, driver: Uuid, id: Option<Uuid>) -> Result<Op
         dispatched_by_admin: r.dispatched_by_admin,
         dispatch_note: r.dispatch_note,
         pin_required: r.pin_required,
+        chat_available: r.chat_available,
     }))
 }
 

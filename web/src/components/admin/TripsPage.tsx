@@ -99,23 +99,32 @@ export function TripDetail({ rideId, onClose, onChanged }: { rideId: string | nu
   // biome-ignore lint/correctness/useExhaustiveDependencies: start fresh whenever another trip is opened
   useEffect(() => {
     setRide(null)
+    setError(null)
+    setCancelling(false)
     setVersion(0)
   }, [rideId])
   useEffect(() => {
+    if (!rideId || version < 0) return
+    // Only this trip's newest read may land: another trip may be open by the time it answers.
+    let current = true
     setError(null)
-    if (rideId && version >= 0)
-      novaAdminApi
-        .getRide(rideId)
-        .then(setRide)
-        .catch((e) => setError(formatError(e)))
+    novaAdminApi
+      .getRide(rideId)
+      .then((r) => current && setRide(r))
+      .catch((e) => current && setError(formatError(e)))
+    return () => {
+      current = false
+    }
   }, [rideId, version])
-  // A phone booking can change under you while the caller is on the line, so keep it current.
+  // A phone booking can change under you while the caller is on the line, so keep it current
+  // until it ends, including while it waits as a scheduled booking.
+  const watch = ride?.dispatched_by_name != null && (isLiveTrip(ride.status) || ride.status === 'scheduled')
   useEffect(() => {
-    if (!rideId || !ride?.dispatched_by_name || !isLiveTrip(ride.status)) return
+    if (!rideId || !watch) return
     const poll = window.setInterval(() => setVersion((v) => v + 1), 10_000)
     return () => window.clearInterval(poll)
-  }, [rideId, ride?.dispatched_by_name, ride?.status])
-  const canCancel = ride?.dispatched_by_name != null && CANCELLABLE.has(ride.status)
+  }, [rideId, watch])
+  const canCancel = ride != null && ride.id === rideId && ride.dispatched_by_name != null && CANCELLABLE.has(ride.status)
 
   const steps = ride
     ? ([

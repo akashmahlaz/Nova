@@ -321,6 +321,8 @@ data class DriverRide(
     @SerialName("dispatch_note") val dispatchNote: String? = null,
     /** Phone bookings have no trip PIN: the caller has no app to read one from. */
     @SerialName("pin_required") val pinRequired: Boolean = true,
+    /** False when the caller of a phone booking has no Nova account: phone them instead. */
+    @SerialName("chat_available") val chatAvailable: Boolean = true,
 ) {
     val riderInitials: String get() = riderName.trim().split(' ').mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("").ifEmpty { "R" }
 }

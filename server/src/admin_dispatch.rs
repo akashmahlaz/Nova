@@ -373,7 +373,11 @@ async fn create(
             .await?;
     }
     tx.commit().await?;
-    consume_quote(&st, req.quote_id).await?;
+    // The ride exists now; a Redis hiccup must not turn it into an error the admin retries.
+    // The quote also runs out by itself, and the ride insert already refuses a reused quote.
+    if let Err(err) = consume_quote(&st, req.quote_id).await {
+        tracing::warn!(error = ?err, ride = %id, "could not clear the used quote");
+    }
 
     tracing::info!(ride = %id, admin = %admin.id, status, assigned = ?req.driver_id, "ride dispatched by admin");
     if status == "requested" {

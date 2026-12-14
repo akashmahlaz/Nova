@@ -14,6 +14,9 @@ ALTER TABLE rides
     -- When the chosen driver says no or doesn't answer: true = find the nearest driver as usual,
     -- false = end the request so the admin can call back or pick someone else.
     ADD COLUMN dispatch_fallback  BOOLEAN NOT NULL DEFAULT true,
+    -- When the chosen driver passed and the ride moved to the usual search. Set once, so the
+    -- search window restarts exactly once even if the server restarts in between.
+    ADD COLUMN dispatch_fallback_at TIMESTAMPTZ,
     -- Note from the admin to the driver (gate code, "ring on arrival", ...).
     ADD COLUMN dispatch_note      TEXT CHECK (char_length(dispatch_note) <= 500),
     -- The caller needs a wheelchair-accessible car. App bookings read this from rider_settings.
