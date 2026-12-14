@@ -2,5 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
   "outputDirectory": "dist/client",
-  "rewrites": [{ "source": "/((?!assets/).*)", "destination": "/index.html" }]
+  "rewrites": [
+    {
+      "source": "/.well-known/assetlinks.json",
+      "destination": "https://api.novataxis.co.nz/.well-known/assetlinks.json"
+    },
+    { "source": "/((?!assets/).*)", "destination": "/index.html" }
+  ]
 }
