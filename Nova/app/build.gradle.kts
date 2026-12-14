@@ -15,9 +15,10 @@ if (hasGoogleServices) {
     apply(plugin = "com.google.gms.google-services")
 }
 
-// Dev API address per machine. Set `nova.api.base.url` in local.properties (not committed):
-//   physical phone:  nova.api.base.url=http://<your Mac's Wi-Fi IP>:3000
-//   emulator:        nova.api.base.url=http://10.0.2.2:3000
+// API addresses. Every build talks to production (https://api.novataxis.co.nz) unless told otherwise.
+// In local.properties (not committed):
+//   nova.api.base.url=https://...   release builds only; must be https
+//   nova.api.dev.url=http://...     debug builds only; set it to use a server on this Mac
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
@@ -25,20 +26,26 @@ val localProps = Properties().apply {
 // Release builds talk to production (api.novataxis.co.nz) unless `nova.api.base.url` overrides it.
 val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", "https://api.novataxis.co.nz")
 
-// Debug builds talk to the server on this Mac. Priority:
+val isReleaseTaskRequested: Boolean = gradle.startParameter.taskNames.any { task ->
+    task.contains("release", ignoreCase = true)
+}
+
+// Debug builds (Android Studio Run) talk to production too, so a phone never calls a laptop that
+// isn't running the server. To use a server on this Mac instead:
 //   1. -Pnova.api.dev.url=...            (one-off, e.g. http://10.0.2.2:3000 for the emulator)
 //   2. nova.api.dev.url in local.properties
-//   3. this Mac's current Wi-Fi/LAN IPv4, detected at build time, port 3000
-// (3) means a phone on the same Wi-Fi reaches `cargo run` without editing files when the IP changes.
+//   3. nova.api.dev.url=lan              this Mac's current Wi-Fi/LAN IPv4, port 3000
 fun lanIpv4(): String? = NetworkInterface.getNetworkInterfaces().toList()
     .filter { it.isUp && !it.isLoopback && !it.isVirtual }
     .sortedBy { if (it.name == "en0") 0 else 1 }
     .flatMap { it.inetAddresses.toList() }
     .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
     ?.hostAddress
-val devApiBaseUrl: String = (findProperty("nova.api.dev.url") as String?)
-    ?: localProps.getProperty("nova.api.dev.url")
-    ?: "http://${lanIpv4() ?: "10.0.2.2"}:3000"
+val devApiBaseUrl: String = ((findProperty("nova.api.dev.url") as String?)
+    ?: localProps.getProperty("nova.api.dev.url"))
+    ?.trim()?.takeIf { it.isNotEmpty() }
+    ?.let { if (it == "lan") "http://${lanIpv4() ?: "10.0.2.2"}:3000" else it }
+    ?: apiBaseUrl
 
 // Android Maps SDK key (map tiles only). Put MAPS_API_KEY=... in local.properties. In Google Cloud,
 // restrict it to "Android apps" with this package name + signing SHA-1, and to "Maps SDK for Android".
@@ -84,6 +91,9 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"$devApiBaseUrl\"")
         }
         release {
+            check(!isReleaseTaskRequested || apiBaseUrl.startsWith("https://")) {
+                "nova.api.base.url must be an https:// address for release builds (found $apiBaseUrl)."
+            }
             buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
             signingConfig = signingConfigs.getByName("release")
         }

@@ -17,7 +17,8 @@ if (hasGoogleServices) {
 
 // Same API addresses as the rider app (see Nova/app/build.gradle.kts). In local.properties:
 //   nova.api.base.url=https://...   release builds; default is production, https://api.novataxis.co.nz
-//   nova.api.dev.url=http://...     debug builds; default is this Mac's Wi-Fi IP, port 3000
+//   nova.api.dev.url=http://...     debug builds; default is production too. "lan" means this Mac's
+//                                   Wi-Fi IP, port 3000, for a phone on the same Wi-Fi as `cargo run`.
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
@@ -32,9 +33,11 @@ fun lanIpv4(): String? = NetworkInterface.getNetworkInterfaces().toList()
     .flatMap { it.inetAddresses.toList() }
     .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
     ?.hostAddress
-val devApiBaseUrl: String = (findProperty("nova.api.dev.url") as String?)
-    ?: localProps.getProperty("nova.api.dev.url")?.trim()?.takeIf { it.isNotEmpty() }
-    ?: "http://${lanIpv4() ?: "10.0.2.2"}:3000"
+val devApiBaseUrl: String = ((findProperty("nova.api.dev.url") as String?)
+    ?: localProps.getProperty("nova.api.dev.url"))
+    ?.trim()?.takeIf { it.isNotEmpty() }
+    ?.let { if (it == "lan") "http://${lanIpv4() ?: "10.0.2.2"}:3000" else it }
+    ?: apiBaseUrl
 
 // Android Maps SDK key (map tiles only). Put MAPS_API_KEY=... in local.properties; when it is missing
 // the rider app's local.properties is used (same Google Cloud project). In Google Cloud the key must
