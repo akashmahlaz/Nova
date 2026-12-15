@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nova Desk · Nova Voice (later)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,25..151,100..1000&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#A33B12}a:hover{color:#3A0B00}
+button{font-family:inherit;cursor:pointer;border:0;padding:0}
+@keyframes ndPulse{0%{transform:scale(.6);opacity:.55}100%{transform:scale(1.5);opacity:0}}
+@keyframes ndSpin{0%{transform:rotate(0) scale(1)}50%{transform:rotate(180deg) scale(.86)}100%{transform:rotate(360deg) scale(1)}}
+.nd-pulse{animation:ndPulse 1.8s ease-out infinite}
+.nd-pulse2{animation:ndPulse 1.8s ease-out .9s infinite}
+.nd-spin{animation:ndSpin 2.4s cubic-bezier(.34,1.56,.64,1) infinite;transform-origin:center}
+@media (prefers-reduced-motion:reduce){.nd-pulse,.nd-pulse2,.nd-spin{animation:none}}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; border-radius: 48px; background: #FBF8FF; font-family: 'Roboto Flex', Roboto, system-ui, sans-serif; color: #1B1B21">
+<div aria-hidden="true" style="position: absolute; top: 0; left: 0; right: 0; height: 40px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 700; z-index: 30; pointer-events: none"><span>10:42</span><span style="display: flex; gap: 6px; align-items: center"><svg width="16" height="12" viewBox="0 0 16 12"><path d="M1 11h2v-2H1zM5 11h2V7H5zM9 11h2V4H9zM13 11h2V1h-2z" fill="currentColor"/></svg><svg width="22" height="12" viewBox="0 0 22 12"><rect x=".5" y=".5" width="18" height="11" rx="3" fill="none" stroke="currentColor"/><rect x="2.5" y="2.5" width="12" height="7" rx="1.5" fill="currentColor"/><rect x="19.5" y="4" width="2" height="4" rx="1" fill="currentColor"/></svg></span></div>
+<header style="position: absolute; top: 48px; left: 16px; right: 16px; height: 52px; display: flex; align-items: center; gap: 10px">
+<a href="More.dc.html" aria-label="Back" style="width: 48px; height: 48px; border-radius: 999px; background: #E9E7F2; color: #1B1B21; display: flex; align-items: center; justify-content: center; flex: none"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></a>
+<h1 style="flex: 1; margin: 0; font-size: 26px; line-height: 30px; font-weight: 1000; letter-spacing: -0.4px">Nova Voice</h1>
+<span style="height: 32px; padding: 0 12px; border-radius: 999px; background: #DFE0FF; color: #0A1A7A; display: flex; align-items: center; font-size: 12px; font-weight: 900">Coming later</span>
+</header>
+<section aria-label="Live call handled by Nova Voice" style="position: absolute; top: 112px; left: 16px; right: 16px; height: 236px; border-radius: 32px; background: #313036; color: #F3EFF7; overflow: hidden">
+<div aria-hidden="true" style="position: absolute; left: 50%; top: 22px; width: 120px; height: 120px; margin-left: -60px; color: #CFF24A; animation: ndSpin 18s linear infinite">M0 -50 L3 -50 L5 -49 L8 -49 L10 -48 L13 -47 L15 -46 L17 -44 L19 -42 L21 -40 L22 -38 L23 -36 L24 -34 L25 -31 L25 -28 L25 -25 L28 -25 L31 -25 L34 -24 L36 -23 L38 -22 L40 -21 L42 -19 L44 -17 L46 -15 L47 -13 L48 -10 L49 -8 L49 -5 L50 -3 L50 -0 L50 3 L49 5 L49 8 L48 10 L47 13 L46 15 L44 17 L42 19 L40 21 L38 22 L36 23 L34 24 L31 25 L28 25 L25 25 L25 28 L25 31 L24 34 L23 36 L22 38 L21 40 L19 42 L17 44 L15 46 L13 47 L10 48 L8 49 L5 49 L3 50 L0 50 L-3 50 L-5 49 L-8 49 L-10 48 L-13 47 L-15 46 L-17 44 L-19 42 L-21 40 L-22 38 L-23 36 L-24 34 L-25 31 L-25 28 L-25 25 L-28 25 L-31 25 L-34 24 L-36 23 L-38 22 L-40 21 L-42 19 L-44 17 L-46 15 L-47 13 L-48 10 L-49 8 L-49 5 L-50 3 L-50 0 L-50 -3 L-49 -5 L-49 -8 L-48 -10 L-47 -13 L-46 -15 L-44 -17 L-42 -19 L-40 -21 L-38 -22 L-36 -23 L-34 -24 L-31 -25 L-28 -25 L-25 -25 L-25 -28 L-25 -31 L-24 -34 L-23 -36 L-22 -38 L-21 -40 L-19 -42 L-17 -44 L-15 -46 L-13 -47 L-10 -48 L-8 -49 L-5 -49 L-3 -50Z</div>
+<div aria-hidden="true" style="position: absolute; left: 50%; top: 52px; width: 60px; height: 60px; margin-left: -30px; color: #313036; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 11.2 3c-1 1.7-2.7 2.4-2.7 4.5A3.5 3.5 0 0 1 8.5 18"/><path d="M9.5 9.5a2.5 2.5 0 1 1 4.3 1.8"/></svg></div>
+<p style="position: absolute; top: 152px; left: 0; right: 0; margin: 0; text-align: center; font-size: 13px; font-weight: 800; opacity: 0.75">Talking with +64 22 318 0907 · 0:41</p>
+<p style="position: absolute; top: 176px; left: 20px; right: 20px; margin: 0; text-align: center; font-size: 17px; line-height: 22px; font-weight: 900">“Can I get a cab from the train station to Karori, about five?”</p>
+</section>
+<section aria-label="What Nova Voice has so far" style="position: absolute; top: 360px; left: 16px; right: 16px; border-radius: 28px; background: #F5F2FC; padding: 16px 18px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+<span style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 900; color: #A33B12"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3l1.9 5.6L18.5 10.5l-5.6 1.9L11 18l-1.9-5.6L3.5 10.5l5.6-1.9z"/><path d="M19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2-2.2-.8 2.2-.8z"/></svg>Trip so far</span>
+<span style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 800"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>Wellington Station, Bunny Street</span>
+<span style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 800"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4h12l-2.5 4.5L17 13H5"/></svg>Karori, street not given yet</span>
+<span style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 800"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Today at 5:00 PM · Go · about $24</span>
+<span style="font-size: 12px; line-height: 16px; font-weight: 700; color: #464652">Still asking: street in Karori, and a name for the booking.</span>
+</section>
+<div role="group" aria-label="Your options on this call" style="position: absolute; top: 566px; left: 16px; right: 16px; display: flex; flex-direction: column; gap: 8px">
+<button style="height: 64px; border-radius: 22px; background: #A33B12; color: #FFFFFF; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 17px; font-weight: 1000"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3.5" y="13.5" width="4" height="6" rx="1.5"/><rect x="16.5" y="13.5" width="4" height="6" rx="1.5"/><path d="M20 19.5a3 3 0 0 1-3 2.5h-3"/></svg>Take over the call</button>
+<div style="display: flex; gap: 8px">
+<button style="flex: 1; height: 52px; border-radius: 18px 8px 8px 18px; background: #E9E7F2; color: #1B1B21; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: 900"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 11.2 3c-1 1.7-2.7 2.4-2.7 4.5A3.5 3.5 0 0 1 8.5 18"/><path d="M9.5 9.5a2.5 2.5 0 1 1 4.3 1.8"/></svg>Listen only</button>
+<button style="flex: 1; height: 52px; border-radius: 8px 18px 18px 8px; background: #E9E7F2; color: #1B1B21; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: 900"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Approve trip</button>
+</div>
+</div>
+<p style="position: absolute; top: 700px; left: 20px; right: 20px; margin: 0; font-size: 12px; line-height: 16px; font-weight: 700; color: #464652">Nova Voice books nothing by itself. Every trip waits for your Approve.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

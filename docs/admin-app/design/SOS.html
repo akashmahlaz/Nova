@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nova Desk · Driver SOS</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,25..151,100..1000&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#A33B12}a:hover{color:#3A0B00}
+button{font-family:inherit;cursor:pointer;border:0;padding:0}
+@keyframes ndPulse{0%{transform:scale(.6);opacity:.55}100%{transform:scale(1.5);opacity:0}}
+@keyframes ndSpin{0%{transform:rotate(0) scale(1)}50%{transform:rotate(180deg) scale(.86)}100%{transform:rotate(360deg) scale(1)}}
+.nd-pulse{animation:ndPulse 1.8s ease-out infinite}
+.nd-pulse2{animation:ndPulse 1.8s ease-out .9s infinite}
+.nd-orbit{animation:ndOrbit 28s linear infinite;transform-origin:center}
+.nd-orbit-r{animation:ndOrbit 28s linear infinite reverse;transform-origin:center}
+.nd-float{animation:ndFloat 4s ease-in-out infinite}
+.nd-float2{animation:ndFloat 4s ease-in-out 2s infinite}
+.nd-travel{animation:ndTravel 6s cubic-bezier(.65,0,.35,1) infinite}
+.nd-blink{animation:ndBlink 1s steps(1) infinite}
+.nd-slide{animation:ndSlide 1.6s cubic-bezier(.65,0,.35,1) infinite}
+@keyframes ndBlink{50%{opacity:0}}
+@keyframes ndSlide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+.nd-drive{animation:ndTravel 9s linear infinite}
+.nd-drive2{animation:ndTravel 12s linear -5s infinite}
+@keyframes ndOrbit{to{transform:rotate(360deg)}}
+@keyframes ndFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+@keyframes ndTravel{0%{offset-distance:0%}100%{offset-distance:100%}}
+.nd-spin{animation:ndSpin 2.4s cubic-bezier(.34,1.56,.64,1) infinite;transform-origin:center}
+@media (prefers-reduced-motion:reduce){.nd-pulse,.nd-pulse2,.nd-spin,.nd-orbit,.nd-orbit-r,.nd-float,.nd-float2,.nd-travel,.nd-drive,.nd-drive2,.nd-morph,.nd-blink,.nd-slide{animation:none}}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; border-radius: 48px; background: #FBF8FF; font-family: 'Roboto Flex', Roboto, system-ui, sans-serif; color: #1B1B21">
+<div aria-hidden="true" style="position: absolute; top: 0; left: 0; right: 0; height: 40px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 700; z-index: 30; pointer-events: none"><span>10:42</span><span style="display: flex; gap: 6px; align-items: center"><svg width="16" height="12" viewBox="0 0 16 12"><path d="M1 11h2v-2H1zM5 11h2V7H5zM9 11h2V4H9zM13 11h2V1h-2z" fill="currentColor"/></svg><svg width="22" height="12" viewBox="0 0 22 12"><rect x=".5" y=".5" width="18" height="11" rx="3" fill="none" stroke="currentColor"/><rect x="2.5" y="2.5" width="12" height="7" rx="1.5" fill="currentColor"/><rect x="19.5" y="4" width="2" height="4" rx="1" fill="currentColor"/></svg></span></div>
+<div style="position: absolute; inset: 0; background: #FFDAD6"></div>
+<svg aria-hidden="true" width="560" height="560" viewBox="-50 -50 100 100" style="position: absolute; left: -85px; top: -170px; opacity: .55"><path d="M0 -50 L3 -49 L5 -47 L7 -44 L9 -41 L10 -39 L13 -39 L16 -41 L19 -43 L22 -44 L25 -43 L27 -41 L28 -38 L28 -34 L28 -31 L28 -28 L31 -28 L34 -28 L38 -28 L41 -27 L43 -25 L44 -22 L43 -19 L41 -16 L39 -13 L39 -10 L41 -9 L44 -7 L47 -5 L49 -3 L50 -0 L49 3 L47 5 L44 7 L41 9 L39 10 L39 13 L41 16 L43 19 L44 22 L43 25 L41 27 L38 28 L34 28 L31 28 L28 28 L28 31 L28 34 L28 38 L27 41 L25 43 L22 44 L19 43 L16 41 L13 39 L10 39 L9 41 L7 44 L5 47 L3 49 L0 50 L-3 49 L-5 47 L-7 44 L-9 41 L-10 39 L-13 39 L-16 41 L-19 43 L-22 44 L-25 43 L-27 41 L-28 38 L-28 34 L-28 31 L-28 28 L-31 28 L-34 28 L-38 28 L-41 27 L-43 25 L-44 22 L-43 19 L-41 16 L-39 13 L-39 10 L-41 9 L-44 7 L-47 5 L-49 3 L-50 0 L-49 -3 L-47 -5 L-44 -7 L-41 -9 L-39 -10 L-39 -13 L-41 -16 L-43 -19 L-44 -22 L-43 -25 L-41 -27 L-38 -28 L-34 -28 L-31 -28 L-28 -28 L-28 -31 L-28 -34 L-28 -38 L-27 -41 L-25 -43 L-22 -44 L-19 -43 L-16 -41 L-13 -39 L-10 -39 L-9 -41 L-7 -44 L-5 -47 L-3 -49Z" fill="#FBF8FF"/></svg><main style="position: absolute; top: 44px; left: 0; right: 0; bottom: 0; padding: 0 16px 0px; display: flex; flex-direction: column; gap: 12px; overflow: hidden"><div style="display: flex; align-items: center; gap: 10px; flex: none; margin-top: 8px; color: #410002"><span style="position: relative; width: 64px; height: 64px; flex: none"><span class="nd-pulse" style="position: absolute; inset: 0; border-radius: 999px; background: #BA1A1A; opacity: .5"></span><span style="position: absolute; inset: 0"><span style="position: relative; width: 64px; height: 64px; flex: none; display: block; color: #FFFFFF"><svg aria-hidden="true" width="64" height="64" viewBox="-50 -50 100 100" style="position: absolute; inset: 0"><path d="M0 -50 L3 -49 L5 -47 L7 -44 L9 -41 L10 -39 L13 -39 L16 -41 L19 -43 L22 -44 L25 -43 L27 -41 L28 -38 L28 -34 L28 -31 L28 -28 L31 -28 L34 -28 L38 -28 L41 -27 L43 -25 L44 -22 L43 -19 L41 -16 L39 -13 L39 -10 L41 -9 L44 -7 L47 -5 L49 -3 L50 -0 L49 3 L47 5 L44 7 L41 9 L39 10 L39 13 L41 16 L43 19 L44 22 L43 25 L41 27 L38 28 L34 28 L31 28 L28 28 L28 31 L28 34 L28 38 L27 41 L25 43 L22 44 L19 43 L16 41 L13 39 L10 39 L9 41 L7 44 L5 47 L3 49 L0 50 L-3 49 L-5 47 L-7 44 L-9 41 L-10 39 L-13 39 L-16 41 L-19 43 L-22 44 L-25 43 L-27 41 L-28 38 L-28 34 L-28 31 L-28 28 L-31 28 L-34 28 L-38 28 L-41 27 L-43 25 L-44 22 L-43 19 L-41 16 L-39 13 L-39 10 L-41 9 L-44 7 L-47 5 L-49 3 L-50 0 L-49 -3 L-47 -5 L-44 -7 L-41 -9 L-39 -10 L-39 -13 L-41 -16 L-43 -19 L-44 -22 L-43 -25 L-41 -27 L-38 -28 L-34 -28 L-31 -28 L-28 -28 L-28 -31 L-28 -34 L-28 -38 L-27 -41 L-25 -43 L-22 -44 L-19 -43 L-16 -41 L-13 -39 L-10 -39 L-9 -41 L-7 -44 L-5 -47 L-3 -49Z" fill="#BA1A1A"/></svg><span style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg></span></span></span></span><span style="display: flex; flex-direction: column"><span style="font-size: 13px; font-weight: 900; letter-spacing: .8px; text-transform: uppercase">Driver SOS · 0:14 ago</span><span style="font-size: 28px; line-height: 32px; font-weight: 1000">Rawiri needs help</span></span></div><section style="flex: none; height: 200px; border-radius: 32px; background: #EEF0F3; position: relative; overflow: hidden; box-shadow: 0 0 0 3px #BA1A1A"><svg aria-hidden="true" width="358" height="200" viewBox="0 0 358 200" style="position: absolute; inset: 0"><path d="M-10 140 C 80 120 150 160 230 130 S 340 70 380 80" stroke="#FFFFFF" stroke-width="18" fill="none"/><path d="M200 -10 L 180 210" stroke="#FFFFFF" stroke-width="12"/><rect x="20" y="16" width="110" height="70" rx="20" fill="#D6EBD0"/></svg>
+<span class="nd-pulse" style="position: absolute; left: 168px; top: 104px; width: 56px; height: 56px; border-radius: 99px; background: #BA1A1A"></span><span style="position: absolute; left: 172px; top: 108px"><span style="position: relative; width: 48px; height: 48px; flex: none; display: block; color: #FFFFFF"><svg aria-hidden="true" width="48" height="48" viewBox="-50 -50 100 100" style="position: absolute; inset: 0"><path d="M0 -50 L4 -49 L8 -45 L11 -41 L14 -38 L17 -37 L21 -37 L26 -38 L31 -37 L35 -35 L37 -31 L38 -26 L37 -21 L37 -17 L38 -14 L41 -11 L45 -8 L49 -4 L50 0 L49 4 L45 8 L41 11 L38 14 L37 17 L37 21 L38 26 L37 31 L35 35 L31 37 L26 38 L21 37 L17 37 L14 38 L11 41 L8 45 L4 49 L0 50 L-4 49 L-8 45 L-11 41 L-14 38 L-17 37 L-21 37 L-26 38 L-31 37 L-35 35 L-37 31 L-38 26 L-37 21 L-37 17 L-38 14 L-41 11 L-45 8 L-49 4 L-50 0 L-49 -4 L-45 -8 L-41 -11 L-38 -14 L-37 -17 L-37 -21 L-38 -26 L-37 -31 L-35 -35 L-31 -37 L-26 -38 L-21 -37 L-17 -37 L-14 -38 L-11 -41 L-8 -45 L-4 -49Z" fill="#BA1A1A"/></svg><span style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l2.2-6h13.6L21 13v5H3z"/><path d="M3 13h18M7 18v2M17 18v2"/></svg></span></span></span>
+<span style="position: absolute; left: 12px; bottom: 12px; right: 12px; min-height: 44px; border-radius: 16px; background: #FBF8FF; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 13px; font-weight: 800"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>Salamanca Rd, Kelburn · moving slowly</span></section><section style="background: #FBF8FF; border-radius: 24px; padding: 16px; display: flex; flex-direction: column; gap: 4px; flex: none; position: relative; overflow: hidden; "><span style="font-size: 12px; line-height: 16px; font-weight: 900; letter-spacing: 0.8px; text-transform: uppercase; color: #464652; ">On a trip with</span><span style="font-size: 16px; font-weight: 900">Mere Tane · Kelburn Park → Hospital</span><span style="font-size: 13px; font-weight: 600; color: #464652">White Prius LKP482 · audio from the car is being saved</span></section></main><div style="position: absolute; left: 16px; right: 16px; bottom: 28px; display: flex; flex-direction: column; gap: 8px; z-index: 20">
+<div style="display: flex; gap: 8px"><button style="height: 60px; border-radius: 999px; padding: 0 20px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 900; text-decoration: none; color: #F3EFF7; background: #313036; flex: 1; "><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>Call Rawiri</button><button style="height: 60px; border-radius: 999px; padding: 0 20px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 17px; font-weight: 900; text-decoration: none; color: #FFFFFF; background: #BA1A1A; flex: 1; "><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg>Call 111</button></div>
+<a href="Main.dc.html" style="height: 52px; border-radius: 999px; padding: 0 20px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 900; text-decoration: none; color: #1B1B21; background: transparent; box-shadow: inset 0 0 0 1.5px #C6C5D0; color: #410002; box-shadow: inset 0 0 0 1.5px #410002">I'm handling it · tell the team</a></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nova Desk · Tell drivers</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,25..151,100..1000&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#A33B12}a:hover{color:#3A0B00}
+button{font-family:inherit;cursor:pointer;border:0;padding:0}
+@keyframes ndPulse{0%{transform:scale(.6);opacity:.55}100%{transform:scale(1.5);opacity:0}}
+@keyframes ndSpin{0%{transform:rotate(0) scale(1)}50%{transform:rotate(180deg) scale(.86)}100%{transform:rotate(360deg) scale(1)}}
+.nd-pulse{animation:ndPulse 1.8s ease-out infinite}
+.nd-pulse2{animation:ndPulse 1.8s ease-out .9s infinite}
+.nd-orbit{animation:ndOrbit 28s linear infinite;transform-origin:center}
+.nd-orbit-r{animation:ndOrbit 28s linear infinite reverse;transform-origin:center}
+.nd-float{animation:ndFloat 4s ease-in-out infinite}
+.nd-float2{animation:ndFloat 4s ease-in-out 2s infinite}
+.nd-travel{animation:ndTravel 6s cubic-bezier(.65,0,.35,1) infinite}
+.nd-blink{animation:ndBlink 1s steps(1) infinite}
+.nd-slide{animation:ndSlide 1.6s cubic-bezier(.65,0,.35,1) infinite}
+@keyframes ndBlink{50%{opacity:0}}
+@keyframes ndSlide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+.nd-drive{animation:ndTravel 9s linear infinite}
+.nd-drive2{animation:ndTravel 12s linear -5s infinite}
+@keyframes ndOrbit{to{transform:rotate(360deg)}}
+@keyframes ndFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+@keyframes ndTravel{0%{offset-distance:0%}100%{offset-distance:100%}}
+.nd-spin{animation:ndSpin 2.4s cubic-bezier(.34,1.56,.64,1) infinite;transform-origin:center}
+@media (prefers-reduced-motion:reduce){.nd-pulse,.nd-pulse2,.nd-spin,.nd-orbit,.nd-orbit-r,.nd-float,.nd-float2,.nd-travel,.nd-drive,.nd-drive2,.nd-morph,.nd-blink,.nd-slide{animation:none}}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; border-radius: 48px; background: #FBF8FF; font-family: 'Roboto Flex', Roboto, system-ui, sans-serif; color: #1B1B21">
+<div aria-hidden="true" style="position: absolute; top: 0; left: 0; right: 0; height: 40px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 700; z-index: 30; pointer-events: none"><span>10:42</span><span style="display: flex; gap: 6px; align-items: center"><svg width="16" height="12" viewBox="0 0 16 12"><path d="M1 11h2v-2H1zM5 11h2V7H5zM9 11h2V4H9zM13 11h2V1h-2z" fill="currentColor"/></svg><svg width="22" height="12" viewBox="0 0 22 12"><rect x=".5" y=".5" width="18" height="11" rx="3" fill="none" stroke="currentColor"/><rect x="2.5" y="2.5" width="12" height="7" rx="1.5" fill="currentColor"/><rect x="19.5" y="4" width="2" height="4" rx="1" fill="currentColor"/></svg></span></div>
+<main style="position: absolute; top: 44px; left: 0; right: 0; bottom: 0; padding: 0 16px 110px; display: flex; flex-direction: column; gap: 10px; overflow: hidden"><header style="display: flex; align-items: center; gap: 12px; min-height: 56px; flex: none"><a href="More.dc.html" aria-label="Back" style="width: 48px; height: 48px; border-radius: 999px; background: #E9E7F2; color: #1B1B21; display: flex; align-items: center; justify-content: center; flex: none"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></a><div style="flex: 1; min-width: 0; display: flex; flex-direction: column"><h1 style="margin: 0; font-size: 22px; line-height: 26px; font-weight: 1000; letter-spacing: -0.4px">Tell drivers</h1><span style="font-size: 13px; line-height: 18px; color: #464652; font-weight: 600">Shows on their phone right away</span></div></header><span style="font-size: 12px; line-height: 16px; font-weight: 900; letter-spacing: 0.8px; text-transform: uppercase; color: #464652; margin: 2px 4px 0">Send to</span><div style="display: flex; gap: 8px; flex-wrap: wrap; flex: none"><button aria-pressed="true" style="height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; white-space: nowrap; background: #DDF39A; color: #253300; border-radius: 12px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Online · 19</button><button aria-pressed="false" style="height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; white-space: nowrap; background: transparent; color: #1B1B21; box-shadow: inset 0 0 0 1px #C6C5D0; border-radius: 8px">Free now · 12</button><button aria-pressed="false" style="height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; white-space: nowrap; background: transparent; color: #1B1B21; box-shadow: inset 0 0 0 1px #C6C5D0; border-radius: 8px">Electric · 6</button><button aria-pressed="false" style="height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; white-space: nowrap; background: transparent; color: #1B1B21; box-shadow: inset 0 0 0 1px #C6C5D0; border-radius: 8px">Airport queue · 5</button></div><section style="flex: none; border-radius: 28px; background: #E9E7F2; box-shadow: inset 0 0 0 2px #A33B12; padding: 16px; display: flex; flex-direction: column; gap: 8px; min-height: 130px">
+<span style="font-size: 12px; font-weight: 900; color: #A33B12">Message</span>
+<span style="font-size: 17px; line-height: 24px; font-weight: 700">Two cruise ships in at 2 PM. Head to Aotea Quay if you're free after 1:30.<span class="nd-blink" style="display: inline-block; width: 2px; height: 20px; background: #A33B12; vertical-align: -3px; margin-left: 2px"></span></span>
+<span style="align-self: flex-end; font-size: 12px; font-weight: 800; color: #464652; font-variation-settings: 'wdth' 125">88 / 160</span></section><div style="display: flex; gap: 8px; flex-wrap: nowrap; flex: none"><button aria-pressed="false" style="height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; white-space: nowrap; background: transparent; color: #1B1B21; box-shadow: inset 0 0 0 1px #C6C5D0; border-radius: 8px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>Busy area</button><button aria-pressed="false" style="height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; white-space: nowrap; background: transparent; color: #1B1B21; box-shadow: inset 0 0 0 1px #C6C5D0; border-radius: 8px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4h12l-2.5 4.5L17 13H5"/></svg>Road closed</button><button aria-pressed="false" style="height: 36px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; white-space: nowrap; background: transparent; color: #1B1B21; box-shadow: inset 0 0 0 1px #C6C5D0; border-radius: 8px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.4v.1"/></svg>Bad weather</button></div><span style="font-size: 12px; line-height: 16px; font-weight: 900; letter-spacing: 0.8px; text-transform: uppercase; color: #464652; margin: 2px 4px 0">How it looks</span><div aria-label="How drivers will see it" style="flex: none; border-radius: 24px; background: #313036; color: #F3EFF7; padding: 12px 14px; display: flex; gap: 12px; align-items: center"><span style="position: relative; width: 40px; height: 40px; flex: none; display: block; color: #1A2400"><svg aria-hidden="true" width="40" height="40" viewBox="-50 -50 100 100" style="position: absolute; inset: 0"><path d="M0 -50 L4 -49 L8 -48 L12 -45 L15 -42 L18 -39 L20 -36 L23 -32 L25 -29 L27 -27 L29 -25 L32 -23 L36 -20 L39 -18 L42 -15 L45 -12 L48 -8 L49 -4 L50 0 L49 4 L48 8 L45 12 L42 15 L39 18 L36 20 L32 23 L29 25 L27 27 L25 29 L23 32 L21 36 L18 39 L15 42 L12 45 L8 48 L4 49 L0 50 L-4 49 L-8 48 L-12 45 L-15 42 L-18 39 L-21 36 L-23 32 L-25 29 L-27 27 L-29 25 L-32 23 L-36 21 L-39 18 L-42 15 L-45 12 L-48 8 L-49 4 L-50 0 L-49 -4 L-48 -8 L-45 -12 L-42 -15 L-39 -18 L-36 -20 L-32 -23 L-29 -25 L-27 -27 L-25 -29 L-23 -32 L-20 -36 L-18 -39 L-15 -42 L-12 -45 L-8 -48 L-4 -49Z" fill="#CFF24A"/></svg><span style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4h4l9 5V5L7 10z"/><path d="M19 9a4 4 0 0 1 0 6M7 14l1 6h3l-1-5"/></svg></span></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 13px; font-weight: 900">Nova Desk · now</span><span style="font-size: 13px; font-weight: 600; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Two cruise ships in at 2 PM. Head to Aotea…</span></span></div></main><div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 16px 28px; background: #FBF8FF; display: flex; gap: 8px; z-index: 20; box-shadow: 0 -1px 0 #C6C5D0"><button style="height: 56px; border-radius: 999px; padding: 0 20px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 900; text-decoration: none; color: #1A2400; background: #CFF24A; flex: 1; "><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12L20 4l-5 16-3-6.5z"/><path d="M12 13.5L20 4"/></svg>Send to 19 drivers</button></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

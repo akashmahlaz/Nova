@@ -1,0 +1,88 @@
+# Side-by-side design check for the Nova Desk admin app (Admin/). Renders every canvas screen in
+# docs/admin-app/design/ with headless Chrome, and the app's own screens with Robolectric
+# (Admin/app/src/test/.../DesignShotsTest.kt), both at 390 x 844 dp and 2x, then uploads both
+# sets of pictures and a side-by-side sheet so differences are easy to see. Needs no secrets.
+name: Admin design check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['admin-design/**']
+    paths:
+      - 'Admin/**'
+      - 'docs/admin-app/design/**'
+      - '.github/workflows/admin-screens.yml'
+
+concurrency:
+  group: admin-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  design:
+    name: Design pictures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Render the canvas with Chrome
+        run: |
+          mkdir -p shots/design
+          for f in docs/admin-app/design/*.html; do
+            n=$(basename "$f" .html)
+            google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
+              --force-device-scale-factor=2 --window-size=390,844 \
+              --virtual-time-budget=4000 --screenshot="shots/design/$n.png" "file://$PWD/$f" >/dev/null 2>&1
+          done
+          ls shots/design | wc -l
+      - uses: actions/upload-artifact@v7
+        with:
+          name: design-shots
+          path: shots/design
+
+  app:
+    name: App pictures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Render the app screens
+        working-directory: Admin
+        run: ./gradlew :app:testDebugUnitTest --tests '*DesignShotsTest*' --stacktrace
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-shots
+          path: |
+            Admin/app/build/shots
+            Admin/app/build/reports/tests
+
+  compare:
+    name: Side by side
+    needs: [design, app]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: in
+      - name: Make side-by-side sheets (design left, app right)
+        run: |
+          sudo apt-get install -y imagemagick >/dev/null
+          mkdir -p sheets
+          for a in in/app-shots/shots/*.png; do
+            n=$(basename "$a")
+            d="in/design-shots/$n"
+            [ -f "$d" ] || continue
+            convert "$d" -resize 780x1688! /tmp/d.png
+            convert "$a" -resize 780x1688! /tmp/a.png
+            convert /tmp/d.png /tmp/a.png +append "sheets/$n"
+            compare -metric AE -fuzz 8% /tmp/d.png /tmp/a.png "sheets/${n%.png}-diff.png" 2>> sheets/scores.txt || true
+            echo " $n" >> sheets/scores.txt
+          done
+          cat sheets/scores.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: side-by-side
+          path: sheets
