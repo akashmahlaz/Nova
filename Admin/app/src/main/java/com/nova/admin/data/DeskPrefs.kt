@@ -51,23 +51,23 @@ object DeskPrefs {
         voiceAi = prefs.getBoolean("voice_ai", false)
     }
 
-    fun setOnboarded(v: Boolean) { onboarded = v; prefs.edit().putBoolean("onboarded", v).apply() }
-    fun setCallRouting(v: String) { callRouting = v; prefs.edit().putString("call_routing", v).apply() }
-    fun setGreeting(v: String) { greeting = v; prefs.edit().putString("greeting", v).apply() }
-    fun setAreaName(v: String) { areaName = v; prefs.edit().putString("area_name", v).apply() }
+    fun saveOnboarded(v: Boolean) { onboarded = v; prefs.edit().putBoolean("onboarded", v).apply() }
+    fun saveCallRouting(v: String) { callRouting = v; prefs.edit().putString("call_routing", v).apply() }
+    fun saveGreeting(v: String) { greeting = v; prefs.edit().putString("greeting", v).apply() }
+    fun saveAreaName(v: String) { areaName = v; prefs.edit().putString("area_name", v).apply() }
     fun setShift(start: String, end: String) {
         shiftStart = start; shiftEnd = end
         prefs.edit().putString("shift_start", start).putString("shift_end", end).apply()
     }
-    fun setTakeCash(v: Boolean) { takeCash = v; prefs.edit().putBoolean("take_cash", v).apply() }
-    fun setBiggerText(v: Boolean) { biggerText = v; prefs.edit().putBoolean("bigger_text", v).apply() }
-    fun setLoudSos(v: Boolean) { loudSos = v; prefs.edit().putBoolean("loud_sos", v).apply() }
-    fun setScreenCalls(v: Boolean) { screenCalls = v; prefs.edit().putBoolean("screen_calls", v).apply() }
-    fun setSignOutAfterShift(v: Boolean) { signOutAfterShift = v; prefs.edit().putBoolean("sign_out_after_shift", v).apply() }
-    fun setRecordCalls(v: Boolean) { recordCalls = v; prefs.edit().putBoolean("record_calls", v).apply() }
-    fun setTotalMobility(v: Boolean) { totalMobility = v; prefs.edit().putBoolean("total_mobility", v).apply() }
-    fun setAppFunctions(v: Boolean) { appFunctions = v; prefs.edit().putBoolean("app_functions", v).apply() }
-    fun setVoiceAi(v: Boolean) { voiceAi = v; prefs.edit().putBoolean("voice_ai", v).apply() }
+    fun saveTakeCash(v: Boolean) { takeCash = v; prefs.edit().putBoolean("take_cash", v).apply() }
+    fun saveBiggerText(v: Boolean) { biggerText = v; prefs.edit().putBoolean("bigger_text", v).apply() }
+    fun saveLoudSos(v: Boolean) { loudSos = v; prefs.edit().putBoolean("loud_sos", v).apply() }
+    fun saveScreenCalls(v: Boolean) { screenCalls = v; prefs.edit().putBoolean("screen_calls", v).apply() }
+    fun saveSignOutAfterShift(v: Boolean) { signOutAfterShift = v; prefs.edit().putBoolean("sign_out_after_shift", v).apply() }
+    fun saveRecordCalls(v: Boolean) { recordCalls = v; prefs.edit().putBoolean("record_calls", v).apply() }
+    fun saveTotalMobility(v: Boolean) { totalMobility = v; prefs.edit().putBoolean("total_mobility", v).apply() }
+    fun saveAppFunctions(v: Boolean) { appFunctions = v; prefs.edit().putBoolean("app_functions", v).apply() }
+    fun saveVoiceAi(v: Boolean) { voiceAi = v; prefs.edit().putBoolean("voice_ai", v).apply() }
 
     /** Bookings made while offline, sent when the connection is back. JSON list of [SavedBooking]. */
     fun savedBookings(): List<SavedBooking> = runCatching {

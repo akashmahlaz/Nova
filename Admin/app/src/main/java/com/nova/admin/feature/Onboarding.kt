@@ -231,7 +231,7 @@ fun VerifyScreen(key: Verify) {
             "Sign me out when my shift ends",
             "Signs you out at ${DeskPrefs.shiftEnd}, so a shared phone is safe",
             DeskPrefs.signOutAfterShift,
-        ) { DeskPrefs.setSignOutAfterShift(it) }
+        ) { DeskPrefs.saveSignOutAfterShift(it) }
     }
 }
 
@@ -271,11 +271,11 @@ fun Onboard1Screen() {
         ChoiceCard(
             "Use this phone's SIM", "Calls ring as normal. Nova Desk shows the caller's card on top.",
             DeskPrefs.callRouting == "sim",
-        ) { DeskPrefs.setCallRouting("sim") }
+        ) { DeskPrefs.saveCallRouting("sim") }
         ChoiceCard(
             "Forward the office line", "Forward the office phone to this mobile when nobody picks up in 3 rings. Set it with your phone company; Nova Desk then shows each caller.",
             DeskPrefs.callRouting == "forward",
-        ) { DeskPrefs.setCallRouting("forward") }
+        ) { DeskPrefs.saveCallRouting("forward") }
         ChoiceCard(
             "Ring in Nova Desk", "Answer over the internet with a shared queue. Needs the Nova phone line, which isn't set up yet.",
             selected = false, enabled = false, badge = "Later",
@@ -364,7 +364,7 @@ fun Onboard3Screen() {
         body = "So callers hear the right name, and you only see your area.",
         primary = "Continue",
         onPrimary = {
-            DeskPrefs.setGreeting(greeting.trim()); DeskPrefs.setAreaName(area); DeskPrefs.setShift(start, end)
+            DeskPrefs.saveGreeting(greeting.trim()); DeskPrefs.saveAreaName(area); DeskPrefs.setShift(start, end)
             nav.go(Onboard4)
         },
         secondary = "Back", onSecondary = { nav.back() },
@@ -385,7 +385,7 @@ fun Onboard3Screen() {
             OutlinedButton(onClick = { picking = "start" }, modifier = Modifier.weight(1f)) { Text("Starts $start") }
             OutlinedButton(onClick = { picking = "end" }, modifier = Modifier.weight(1f)) { Text("Ends $end") }
         }
-        SwitchRow("Take cash bookings", "Drivers collect the fare in the car", DeskPrefs.takeCash) { DeskPrefs.setTakeCash(it) }
+        SwitchRow("Take cash bookings", "Drivers collect the fare in the car", DeskPrefs.takeCash) { DeskPrefs.saveTakeCash(it) }
     }
     picking?.let { which ->
         val initial = (if (which == "start") start else end).split(":").map { it.toIntOrNull() ?: 0 }
@@ -414,7 +414,7 @@ fun Onboard4Screen() {
     val nav = LocalNavigator.current
     var done by rememberSaveable { mutableIntStateOf(0) }
     val steps = listOf("Answer the call", "Find the pickup: Te Papa", "Pick a ride: Go", "Send it to a driver")
-    fun finish() { DeskPrefs.setOnboarded(true); nav.reset(Desk) }
+    fun finish() { DeskPrefs.saveOnboarded(true); nav.reset(Desk) }
     SetupPage(
         step = "4 of 4",
         title = "Try one call first",

@@ -374,7 +374,7 @@ fun VoiceScreen() {
             item { ShapeIcon(NovaIcons.Sparkle, scheme.tertiaryContainer, scheme.onTertiaryContainer, 96) }
             item { Text("An AI that answers the Nova line with you", style = type.headlineSmallEmphasized) }
             item { Text("It would pick up when you're busy, take the booking and hand it to you to send. It needs a phone line that Nova controls and Bhavya's OK on recording calls, so it's switched off for now.", style = type.bodyMedium) }
-            item { SwitchRow("Try it when it's ready", "Saved on this phone only", DeskPrefs.voiceAi) { DeskPrefs.setVoiceAi(it) } }
+            item { SwitchRow("Try it when it's ready", "Saved on this phone only", DeskPrefs.voiceAi) { DeskPrefs.saveVoiceAi(it) } }
         }
     }
 }
@@ -603,19 +603,19 @@ fun SettingsScreen() {
         key(lifecycleTick) {
             PageList(padding) {
                 item { SectionTitle("CALLS") }
-                item { SwitchRow("Show who's calling", "Nova Desk looks up callers on this phone's calls", DeskPrefs.screenCalls) { DeskPrefs.setScreenCalls(it) } }
+                item { SwitchRow("Show who's calling", "Nova Desk looks up callers on this phone's calls", DeskPrefs.screenCalls) { DeskPrefs.saveScreenCalls(it) } }
                 item { SwitchRow("Full-screen calls on the lock screen", if (Notifier.canFullScreen(context)) "Allowed" else "Tap to allow in Android settings", Notifier.canFullScreen(context)) { Notifier.openFullScreenSettings(context) } }
                 item { SwitchRow("Record calls", "Off until Bhavya decides; callers would hear a notice first", DeskPrefs.recordCalls, enabled = false) {} }
-                item { SwitchRow("Loud sound for SOS", "Soft for everything else", DeskPrefs.loudSos) { DeskPrefs.setLoudSos(it) } }
+                item { SwitchRow("Loud sound for SOS", "Soft for everything else", DeskPrefs.loudSos) { DeskPrefs.saveLoudSos(it) } }
                 item { SectionTitle("SHIFT") }
                 item { RowCard("Starts", DeskPrefs.shiftStart, onClick = { pickStart = true }) }
                 item { RowCard("Ends", DeskPrefs.shiftEnd, onClick = { pickEnd = true }) }
-                item { SwitchRow("Sign out when my shift ends", null, DeskPrefs.signOutAfterShift) { DeskPrefs.setSignOutAfterShift(it) } }
-                item { SwitchRow("Take cash bookings", null, DeskPrefs.takeCash) { DeskPrefs.setTakeCash(it) } }
+                item { SwitchRow("Sign out when my shift ends", null, DeskPrefs.signOutAfterShift) { DeskPrefs.saveSignOutAfterShift(it) } }
+                item { SwitchRow("Take cash bookings", null, DeskPrefs.takeCash) { DeskPrefs.saveTakeCash(it) } }
                 item { SectionTitle("SCREEN") }
-                item { SwitchRow("Bigger text", "For long shifts", DeskPrefs.biggerText) { DeskPrefs.setBiggerText(it) } }
+                item { SwitchRow("Bigger text", "For long shifts", DeskPrefs.biggerText) { DeskPrefs.saveBiggerText(it) } }
                 item { RowCard("Live Updates", if (Notifier.canPromote(context)) "Trips can show on the status bar" else "Tap to allow trips on the status bar", onClick = { nav.go(LiveUpdates) }) }
-                item { SwitchRow("Book from Gemini", "Lets Gemini fill a booking for you to check. Needs Android 17's app functions", DeskPrefs.appFunctions) { DeskPrefs.setAppFunctions(it) } }
+                item { SwitchRow("Book from Gemini", "Lets Gemini fill a booking for you to check. Needs Android 17's app functions", DeskPrefs.appFunctions) { DeskPrefs.saveAppFunctions(it) } }
                 item { SectionTitle("ACCOUNT") }
                 item { TextButton(onClick = { signingOut = true }, colors = ButtonDefaults.textButtonColors(contentColor = scheme.error)) { Text("Sign out") } }
             }
