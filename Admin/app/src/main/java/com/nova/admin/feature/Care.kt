@@ -284,7 +284,7 @@ fun FeedbackContent(v: FeedbackView, a: FeedbackActions) {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             v.tiles.forEach { t ->
                 Column(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(t.bg).padding(horizontal = 14.dp, vertical = 12.dp),
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(t.bg).padding(start = 14.dp, end = 14.dp, top = 7.dp, bottom = 13.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     T(t.figure, nd(32, 1000, t.ink, 34, -1, wide = true), maxLines = 1)
