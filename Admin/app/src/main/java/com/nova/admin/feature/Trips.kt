@@ -129,31 +129,37 @@ private fun SmallTag(text: String, bg: Color, ink: Color, modifier: Modifier = M
     ) { T(text, nd(10, 900, ink), maxLines = 1) }
 }
 
+/**
+ * One trip in a list. A trip with a job to do (Re-send, Sort it, Assign) shows its button as a
+ * full-width pill under the row, the way the canvas draws it.
+ */
 @Composable
 internal fun TripLineRow(l: TripLine, index: Int, count: Int, onClick: () -> Unit, onAction: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(groupShape(index == 0, index == count - 1)).background(Nd.card)
-            .clickable(onClick = onClick).padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.width(52.dp)) {
-            T(l.time, nd(18, 1000, Nd.ink, 22, wide = true), maxLines = 1)
-            SmallTag(l.tag, l.tagBg, l.tagInk, Modifier.padding(top = 4.dp))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            T(l.name, nd(15, 900, Nd.ink), ellipsis = true)
-            T(l.route, nd(13, 700, Nd.ink), ellipsis = true)
-            T(l.meta, nd(12, 600, Nd.inkSoft), ellipsis = true)
-            if (l.driver != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                NdIcon(NdIcons.car, 16.dp, Nd.olive)
-                T(l.driver, nd(13, 800, Nd.olive), ellipsis = true)
+    Column(Modifier.fillMaxWidth().clip(groupShape(index == 0, index == count - 1)).background(Nd.card)) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.width(52.dp)) {
+                T(l.time, nd(18, 1000, Nd.ink, 22, wide = true), maxLines = 1)
+                SmallTag(l.tag, l.tagBg, l.tagInk, Modifier.padding(top = 4.dp))
             }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                T(l.name, nd(15, 900, Nd.ink), ellipsis = true)
+                T(l.route, nd(13, 700, Nd.ink), ellipsis = true)
+                T(l.meta, nd(12, 600, Nd.inkSoft), ellipsis = true)
+                if (l.driver != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    NdIcon(NdIcons.car, 16.dp, Nd.olive)
+                    T(l.driver, nd(13, 800, Nd.olive), ellipsis = true)
+                }
+            }
+            if (l.action == null) NdIcon(NdIcons.chevronRight, 20.dp, Nd.inkSoft)
         }
         if (l.action != null) NdPill(
             l.action, if (l.actionTonal) Nd.coralSoft else Nd.field, if (l.actionTonal) Nd.coralInk else Nd.ink, onAction,
-            height = 40.dp, hPad = 14.dp, fontSize = 13,
-        ) else NdIcon(NdIcons.chevronRight, 20.dp, Nd.inkSoft)
+            Modifier.fillMaxWidth(), height = 40.dp, hPad = 14.dp, fontSize = 13,
+        )
     }
 }
 
@@ -420,8 +426,8 @@ private fun RepeatCard(r: RepeatBooking) {
             T(r.title, nd(20, 1000, Nd.indigoInk, 24))
             T(r.line, nd(14, 700, Nd.indigoInk))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ToggleChip("Same driver if free", same, Nd.bg, Nd.indigoInk) { same = !same }
-                ToggleChip("Pause a week", pause, Nd.bg, Nd.indigoInk) { pause = !pause }
+                ToggleChip("Same driver if free", same, Nd.indigoSoft, Nd.indigoInk) { same = !same }
+                ToggleChip("Pause a week", pause, Nd.indigoSoft, Nd.indigoInk) { pause = !pause }
             }
         }
     }
@@ -1064,6 +1070,7 @@ fun CancelTripScreen(key: CancelTrip) {
 fun CancelTripContent(v: CancelView, a: CancelActions) {
     Box(Modifier.fillMaxSize().background(Nd.card)) {
         Box(Modifier.fillMaxSize().clickable(onClickLabel = "Keep trip", onClick = a.keep))
+        if (LocalNdPreview.current) NdStatusBar()
         Column(
             Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)).background(Nd.bg)
