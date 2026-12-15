@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LoadingIndicator
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.nova.admin.data.*
@@ -722,6 +724,8 @@ class TripDetailActions(
     val activity: () -> Unit = {},
     val second: () -> Unit = {},
     val receipt: () -> Unit = {},
+    /** Card trips only: opens the refund / lower-the-fare dialog. */
+    val refund: (() -> Unit)? = null,
 )
 
 @Composable
@@ -744,6 +748,15 @@ fun TripDetailScreen(key: TripDetail) {
         r.driverEarningsCents?.let { add("${driver ?: "Driver"} gets" to Fmt.money(it, r.currency)) }
     }
     val day = Fmt.instant(r.createdAt)?.atZone(ZoneId.systemDefault())?.format(shortDay) ?: ""
+    var refunding by remember { mutableStateOf(false) }
+    if (refunding) RefundDialog(r, run.busy, { refunding = false }) { cents, lowerFare, note, fromDriver ->
+        run.run {
+            val out = if (lowerFare) Api.correctFare(r.id, cents, note) else Api.refund(r.id, cents, note, fromDriver)
+            refunding = false
+            ride.refresh()
+            run.say(refundSaid(out))
+        }
+    }
     val v = TripDetailView(
         title = "Trip ${Fmt.shortId(r.id)}",
         sub = "${Fmt.status(r.status)} · $day · ${shortTime(r.startedAt ?: r.createdAt)} → ${shortTime(r.completedAt ?: r.endedAt).ifBlank { "…" }}",
@@ -773,6 +786,7 @@ fun TripDetailScreen(key: TripDetail) {
             driver = { r.driverId?.let { nav.go(DriverProfile(it)) } },
             activity = { nav.go(Activity) },
             second = { if (retry) run.run("Card payment sent again") { Api.retryPayment(r.id) } else Phone.dial(context, r.callerPhone) },
+            refund = if (card && r.status in listOf("completed", "cancelled")) ({ refunding = true }) else null,
             receipt = {
                 val text = buildString {
                     appendLine("Nova Taxis receipt")
@@ -787,6 +801,48 @@ fun TripDetailScreen(key: TripDetail) {
             },
         ),
     )
+}
+
+private fun refundSaid(o: RefundOutcome): String {
+    val back = o.refundedCents + o.pendingCents
+    return when {
+        o.failedCents > 0 && back == 0L -> "Stripe didn't take the refund. Try again."
+        o.failedCents > 0 -> "${Fmt.money(back, o.currency)} refunded; ${Fmt.money(o.failedCents, o.currency)} didn't go through."
+        back == 0L -> "Fare lowered. Nothing was paid above it, so no refund."
+        o.driverCents > 0 -> "${Fmt.money(back, o.currency)} back to the rider, ${Fmt.money(o.driverCents, o.currency)} of it from the driver."
+        else -> "${Fmt.money(back, o.currency)} back to the rider's card."
+    }
+}
+
+/** Refund part or all of a card trip, or lower its fare (the difference goes back to the rider). */
+@Composable
+private fun RefundDialog(r: AdminRideDetail, busy: Boolean, onDismiss: () -> Unit, onSend: (cents: Long, lowerFare: Boolean, note: String, fromDriver: Boolean) -> Unit) {
+    val canLower = r.status == "completed"
+    var lowerFare by remember { mutableStateOf(false) }
+    var amount by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var fromDriver by remember { mutableStateOf(false) }
+    val cents = amount.replace("$", "").trim().toDoubleOrNull()?.let { Math.round(it * 100) }
+    val ok = cents != null && (if (lowerFare) cents in 0 until r.fareCents else cents > 0) && note.trim().length >= 3
+    NdDialog(if (lowerFare) "Lower the fare" else "Refund the rider", if (lowerFare) "Lower fare" else "Refund", ok, busy, onDismiss, {
+        onSend(cents!!, lowerFare, note.trim(), fromDriver)
+    }) {
+        if (canLower) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NdButton("Refund", { lowerFare = false }, Modifier.weight(1f), kind = if (lowerFare) Btn.Field else Btn.Tonal, height = 44.dp, fontSize = 14)
+            NdButton("New fare", { lowerFare = true }, Modifier.weight(1f), kind = if (lowerFare) Btn.Tonal else Btn.Field, height = 44.dp, fontSize = 14)
+        }
+        T(
+            if (lowerFare) "Fare now ${Fmt.money(r.fareCents, r.currency)}. The rider gets back what they paid above the new fare, and the driver gives back their share of it."
+            else "Goes back to the rider's card. Banks can take 5 to 10 days to show it.",
+            nd(13, 600, Nd.inkSoft, 18),
+        )
+        NdInputField(if (lowerFare) "New fare" else "Amount", amount, { amount = it.take(10) }, "0.00", NdIcons.cash, type = KeyboardType.Decimal)
+        if (!lowerFare && r.driverId != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(fromDriver, { fromDriver = it })
+            T("Take the driver's share back too", nd(14, 700, Nd.ink), Modifier.weight(1f))
+        }
+        NdInputField("Why (rider sees nothing; goes in the activity log)", note, { note = it.take(200) }, "Driver took a long way", NdIcons.edit)
+    }
 }
 
 @Composable
@@ -813,6 +869,7 @@ fun TripDetailContent(v: TripDetailView, a: TripDetailActions) {
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(text = { Text("Copy trip number") }, onClick = { menu = false; a.copy() })
                     DropdownMenuItem(text = { Text("Activity log") }, onClick = { menu = false; a.activity() })
+                    a.refund?.let { open -> DropdownMenuItem(text = { Text("Refund or lower the fare") }, onClick = { menu = false; open() }) }
                 }
             }
         }

@@ -17,7 +17,7 @@ use axum::{
     Json, Router,
 };
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
@@ -31,6 +31,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/v1/admin/payments", get(summary))
         .route("/v1/admin/payments/{ride}/retry", post(retry))
+        .route("/v1/admin/payments/{ride}/refund", post(refund))
+        .route("/v1/admin/rides/{ride}/fare", post(correct_fare))
 }
 
 #[derive(Serialize, FromRow)]
@@ -38,6 +40,7 @@ pub struct Totals {
     currency: String,
     charged_cents: i64,
     tips_cents: i64,
+    refunded_cents: i64,
     service_fee_cents: i64,
     owed_by_riders_cents: i64,
     sent_to_drivers_cents: i64,
@@ -57,6 +60,7 @@ pub struct TripMoney {
     dropoff_name: String,
     fare_cents: i64,
     charged_cents: i64,
+    refunded_cents: i64,
     tip_cents: i64,
     driver_share_cents: i64,
     sent_cents: i64,
@@ -105,6 +109,7 @@ const RIDE_MONEY: &str = "
                EXISTS (SELECT 1 FROM ride_payments p WHERE p.ride_id = r.id AND p.kind = 'fare' AND p.status = 'held') AS held,
                EXISTS (SELECT 1 FROM ride_payments p WHERE p.ride_id = r.id AND p.status = 'failed') AS failed,
                (SELECT p.failure_code FROM ride_payments p WHERE p.ride_id = r.id AND p.status = 'failed' ORDER BY p.created_at DESC LIMIT 1) AS failure_code,
+               COALESCE((SELECT sum(f.amount_cents) FROM ride_refunds f WHERE f.ride_id = r.id AND f.status IN ('pending', 'succeeded', 'requires_action')), 0)::bigint AS refunded,
                (COALESCE(r.driver_earnings_cents, 0) - r.tip_cents)::bigint AS share,
                COALESCE((SELECT sum(t.amount_cents) FROM driver_transfers t WHERE t.ride_id = r.id), 0)::bigint AS sent_amount,
                EXISTS (SELECT 1 FROM driver_transfers t WHERE t.ride_id = r.id AND t.kind = 'earnings') AS earnings_sent,
@@ -122,6 +127,7 @@ async fn summary(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<
                 sum(charged)::bigint AS charged_cents,
                 COALESCE((SELECT sum(p.captured_cents) FROM ride_payments p JOIN m m2 ON m2.id = p.ride_id
                           WHERE p.kind = 'tip' AND p.status = 'succeeded' AND m2.currency = m.currency), 0)::bigint AS tips_cents,
+                sum(refunded)::bigint AS refunded_cents,
                 sum(CASE WHEN status = 'completed' THEN fee ELSE 0 END)::bigint AS service_fee_cents,
                 sum(CASE WHEN failed AND due > charged THEN due - charged ELSE 0 END)::bigint AS owed_by_riders_cents,
                 sum(sent_amount)::bigint AS sent_to_drivers_cents,
@@ -138,7 +144,7 @@ async fn summary(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<
          SELECT m.id AS ride_id, m.ended_at, m.status, m.currency,
                 concat_ws(' ', ru.first_name, ru.last_name) AS rider_name,
                 NULLIF(concat_ws(' ', du.first_name, du.last_name), '') AS driver_name,
-                m.dropoff_name, m.due AS fare_cents, m.charged AS charged_cents, m.tip AS tip_cents,
+                m.dropoff_name, m.due AS fare_cents, m.charged AS charged_cents, m.refunded AS refunded_cents, m.tip AS tip_cents,
                 GREATEST(m.share, 0) AS driver_share_cents, m.sent_amount AS sent_cents,
                 CASE WHEN m.due = 0 AND NOT m.held THEN 'none'
                      WHEN m.held THEN 'held'
@@ -186,4 +192,58 @@ async fn retry(State(st): State<AppState>, headers: HeaderMap, Path(ride): Path<
     audit(&st, admin.id, "payment.retried", "ride", ride, if ok { "Settled the trip's payment again" } else { "Tried to settle the trip's payment again" }, None).await;
     result?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct RefundReq {
+    /// Cents to refund; everything still refundable when left out.
+    amount_cents: Option<i64>,
+    /// Why, in the admin's words (kept on the refund and in the audit log).
+    note: String,
+    /// Take the driver's share of it back too (a trip that went wrong on their side).
+    #[serde(default)]
+    from_driver: bool,
+}
+
+/// `POST /v1/admin/payments/{ride}/refund`: money back to the rider's card. Audited.
+async fn refund(State(st): State<AppState>, headers: HeaderMap, Path(ride): Path<Uuid>, Json(req): Json<RefundReq>) -> Result<Json<crate::payments::RefundOutcome>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    let note = req.note.trim();
+    if note.is_empty() || note.len() > 500 {
+        return Err(ApiError::BadRequest("note_required"));
+    }
+    let out = crate::payments::refund(&st, ride, admin.id, req.amount_cents, note, req.from_driver).await?;
+    audit(
+        &st, admin.id, "payment.refunded", "ride", ride,
+        &format!("Refunded {} to the rider{}", crate::payments::money(out.refunded_cents + out.pending_cents, &out.currency),
+            if out.driver_cents > 0 { format!(", {} from the driver", crate::payments::money(out.driver_cents, &out.currency)) } else { String::new() }),
+        Some(note),
+    )
+    .await;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+pub struct FareReq {
+    fare_cents: i64,
+    note: String,
+}
+
+/// `POST /v1/admin/rides/{ride}/fare`: lowers a finished card trip's fare and refunds the
+/// difference (the driver's share of it comes back too). Audited.
+async fn correct_fare(State(st): State<AppState>, headers: HeaderMap, Path(ride): Path<Uuid>, Json(req): Json<FareReq>) -> Result<Json<crate::payments::RefundOutcome>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    let note = req.note.trim();
+    if note.is_empty() || note.len() > 500 {
+        return Err(ApiError::BadRequest("note_required"));
+    }
+    let out = crate::payments::correct_fare(&st, ride, admin.id, req.fare_cents, note).await?;
+    audit(
+        &st, admin.id, "fare.corrected", "ride", ride,
+        &format!("Fare lowered to {}; {} back to the rider", crate::payments::money(req.fare_cents, &out.currency),
+            crate::payments::money(out.refunded_cents + out.pending_cents, &out.currency)),
+        Some(note),
+    )
+    .await;
+    Ok(Json(out))
 }

@@ -564,6 +564,252 @@ pub(crate) async fn charge_tip(st: &AppState, rider: Uuid, ride: Uuid, amount: i
     charge(st, rider, ride, "tip", amount, currency).await
 }
 
+// ---------- refunds (admin) ----------
+
+/// What a refund did, for the admin who gave it.
+#[derive(Serialize)]
+pub(crate) struct RefundOutcome {
+    pub currency: String,
+    pub refunded_cents: i64,
+    /// Refunds Stripe still has to finish (some cards take a while).
+    pub pending_cents: i64,
+    pub failed_cents: i64,
+    /// Taken back from the driver, in the trip's currency.
+    pub driver_cents: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct Refundable {
+    id: Uuid,
+    intent_id: String,
+    captured: i64,
+    left: i64,
+}
+
+/// What can still be refunded on a card trip's fare (fare and extra charges, not tips).
+async fn refundable<'e>(db: impl sqlx::PgExecutor<'e>, ride: Uuid) -> Result<Vec<Refundable>, ApiError> {
+    Ok(sqlx::query_as::<_, Refundable>(
+        "SELECT p.id, p.intent_id, p.captured_cents::bigint AS captured,
+                (p.captured_cents - COALESCE((SELECT sum(f.amount_cents) FROM ride_refunds f
+                                              WHERE f.payment_id = p.id AND f.status IN ('pending', 'succeeded', 'requires_action')), 0))::bigint AS left
+         FROM ride_payments p
+         WHERE p.ride_id = $1 AND p.kind IN ('fare', 'extra') AND p.status = 'succeeded' AND p.intent_id IS NOT NULL
+         ORDER BY p.created_at DESC",
+    )
+    .bind(ride)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Refunds `amount` of a card trip's fare to the rider's card (everything still refundable when
+/// `None`), newest charge first. With `from_driver`, the driver gives back the same share of the
+/// refund as their share of the fare: reversed from the transfer already sent, or cut from
+/// earnings not sent yet. One refund at a time per trip (the trip row is locked while the rows are
+/// written), and each Stripe call is idempotent on its own row.
+pub(crate) async fn refund(st: &AppState, ride: Uuid, admin: Uuid, amount: Option<i64>, note: &str, from_driver: bool) -> Result<RefundOutcome, ApiError> {
+    stripe(st)?;
+    let mut tx = st.pool.begin().await?;
+    let trip: Option<(String, String, Uuid, String, i64, String)> = sqlx::query_as(
+        "SELECT payment_method, status, rider_id, currency, (COALESCE(driver_earnings_cents, 0) - tip_cents)::bigint, dropoff_name
+         FROM rides WHERE id = $1 FOR UPDATE",
+    )
+    .bind(ride)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((method, status, rider, currency, share, dropoff)) = trip else { return Err(ApiError::NotFound("ride_not_found")) };
+    if method != "card" {
+        return Err(ApiError::Conflict("cash_trip"));
+    }
+    if !matches!(status.as_str(), "completed" | "cancelled") {
+        return Err(ApiError::Conflict("trip_not_finished"));
+    }
+    let charges = refundable(&mut *tx, ride).await?;
+    let captured: i64 = charges.iter().map(|c| c.captured).sum();
+    let left: i64 = charges.iter().map(|c| c.left.max(0)).sum();
+    let want = amount.unwrap_or(left);
+    if left <= 0 {
+        return Err(ApiError::Conflict("nothing_to_refund"));
+    }
+    if want <= 0 || want > left {
+        return Err(ApiError::BadRequest("refund_too_large"));
+    }
+    let mut rows: Vec<(Uuid, String, i64)> = Vec::new();
+    let mut rest = want;
+    for c in charges.iter().filter(|c| c.left > 0) {
+        if rest == 0 {
+            break;
+        }
+        let take = rest.min(c.left);
+        let row = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO ride_refunds (id, ride_id, payment_id, currency, amount_cents, status, note, admin_id)
+             VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7)",
+        )
+        .bind(row)
+        .bind(ride)
+        .bind(c.id)
+        .bind(&currency)
+        .bind(take)
+        .bind(note)
+        .bind(admin)
+        .execute(&mut *tx)
+        .await?;
+        rows.push((row, c.intent_id.clone(), take));
+        rest -= take;
+    }
+    tx.commit().await?;
+
+    let (mut refunded, mut pending, mut failed) = (0i64, 0i64, 0i64);
+    for (row, intent, take) in &rows {
+        let res = call(
+            st,
+            reqwest::Method::POST,
+            "/refunds",
+            &[
+                p("payment_intent", intent),
+                p("amount", take),
+                p("reason", "requested_by_customer"),
+                p("metadata[ride_id]", ride),
+                p("metadata[refund_row]", row),
+            ],
+            Some(&format!("refund-{row}")),
+        )
+        .await;
+        let (state, id) = match &res {
+            Ok(r) => (r["status"].as_str().unwrap_or("pending").to_string(), r["id"].as_str().map(String::from)),
+            Err(_) => ("failed".to_string(), None),
+        };
+        let state = match state.as_str() {
+            "succeeded" | "pending" | "failed" | "requires_action" | "canceled" => state,
+            _ => "pending".to_string(),
+        };
+        match state.as_str() {
+            "succeeded" => refunded += take,
+            "pending" | "requires_action" => pending += take,
+            _ => failed += take,
+        }
+        sqlx::query("UPDATE ride_refunds SET status = $2, refund_id = $3, updated_at = now() WHERE id = $1")
+            .bind(row)
+            .bind(&state)
+            .bind(&id)
+            .execute(&st.pool)
+            .await?;
+    }
+
+    // The driver's part, in proportion to what actually went back to the rider.
+    let mut driver_cents = 0i64;
+    let given = refunded + pending;
+    if from_driver && given > 0 && share > 0 && captured > 0 {
+        let taken_before: i64 = sqlx::query_scalar("SELECT COALESCE(sum(driver_reversed_cents), 0)::bigint FROM ride_refunds WHERE ride_id = $1")
+            .bind(ride)
+            .fetch_one(&st.pool)
+            .await?;
+        let cut = (((share as f64) * (given as f64) / (captured as f64)).round() as i64).min(share - taken_before).max(0);
+        if cut > 0 {
+            let sent: Option<(String, i64)> = sqlx::query_as(
+                "SELECT transfer_id, amount_cents::bigint FROM driver_transfers WHERE ride_id = $1 AND kind = 'earnings' AND transfer_id IS NOT NULL",
+            )
+            .bind(ride)
+            .fetch_optional(&st.pool)
+            .await?;
+            let ok = match sent {
+                // Sent already: reverse the same fraction of the transfer (in the currency it went in).
+                Some((transfer, out)) => {
+                    let back = (((out as f64) * (cut as f64) / (share as f64)).round() as i64).min(out);
+                    back > 0
+                        && call(
+                            st,
+                            reqwest::Method::POST,
+                            &format!("/transfers/{transfer}/reversals"),
+                            &[p("amount", back), p("description", "Nova refund"), p("metadata[ride_id]", ride)],
+                            Some(&format!("reversal-{}", rows[0].0)),
+                        )
+                        .await
+                        .is_ok()
+                }
+                // Not sent yet: pay the driver less when it goes.
+                None => sqlx::query("UPDATE rides SET driver_earnings_cents = driver_earnings_cents - $2 WHERE id = $1 AND driver_earnings_cents >= $2")
+                    .bind(ride)
+                    .bind(cut)
+                    .execute(&st.pool)
+                    .await?
+                    .rows_affected()
+                    == 1,
+            };
+            if ok {
+                driver_cents = cut;
+                sqlx::query("UPDATE ride_refunds SET driver_reversed_cents = $2 WHERE id = $1")
+                    .bind(rows[0].0)
+                    .bind(cut)
+                    .execute(&st.pool)
+                    .await?;
+            } else {
+                tracing::warn!(%ride, cut, "refund given but the driver's part couldn't be taken back");
+            }
+        }
+    }
+
+    if given > 0 {
+        crate::account::notify(
+            st, rider, "rider", "trip", "refund", "Refund on its way",
+            &format!("{} is going back to your card for the trip to {dropoff}. Banks can take 5 to 10 days to show it.", crate::payments::money(given, &currency)),
+            Some(ride),
+        )
+        .await;
+    }
+    tracing::info!(%ride, %admin, refunded, pending, failed, driver_cents, "refund given");
+    Ok(RefundOutcome { currency, refunded_cents: refunded, pending_cents: pending, failed_cents: failed, driver_cents })
+}
+
+/// Lowers a finished card trip's fare and refunds what the rider paid above the new fare (the
+/// driver gives back their share of it). A fare never goes up here.
+pub(crate) async fn correct_fare(st: &AppState, ride: Uuid, admin: Uuid, new_fare: i64, note: &str) -> Result<RefundOutcome, ApiError> {
+    stripe(st)?;
+    let trip: Option<(String, String, i64, String)> =
+        sqlx::query_as("SELECT payment_method, status, fare_cents, currency FROM rides WHERE id = $1").bind(ride).fetch_optional(&st.pool).await?;
+    let Some((method, status, fare, currency)) = trip else { return Err(ApiError::NotFound("ride_not_found")) };
+    if method != "card" {
+        return Err(ApiError::Conflict("cash_trip"));
+    }
+    if status != "completed" {
+        return Err(ApiError::Conflict("trip_not_finished"));
+    }
+    if new_fare < 0 || new_fare >= fare {
+        return Err(ApiError::BadRequest("fare_can_only_go_down"));
+    }
+    let paid: i64 = refundable(&st.pool, ride).await?.iter().map(|c| c.left.max(0)).sum();
+    let back = paid - new_fare;
+    let outcome = if back > 0 {
+        refund(st, ride, admin, Some(back), note, true).await?
+    } else {
+        RefundOutcome { currency, refunded_cents: 0, pending_cents: 0, failed_cents: 0, driver_cents: 0 }
+    };
+    if outcome.failed_cents > 0 {
+        return Err(ApiError::Unavailable("payments_failed"));
+    }
+    // A rider who still owes part of the fare (declined card) now owes against the new fare.
+    sqlx::query(
+        "UPDATE rides SET fare_before_correction_cents = COALESCE(fare_before_correction_cents, fare_cents),
+                fare_cents = $2, fare_change_reason = 'admin_correction', fare_correction_note = $3, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(ride)
+    .bind(new_fare)
+    .bind(note)
+    .execute(&st.pool)
+    .await?;
+    Ok(outcome)
+}
+
+/// "$12.50" style amount for messages (two decimals; the currency code when it isn't a dollar).
+pub(crate) fn money(cents: i64, currency: &str) -> String {
+    let v = format!("{}.{:02}", cents / 100, (cents % 100).abs());
+    match currency.to_ascii_uppercase().as_str() {
+        "NZD" | "AUD" | "USD" | "CAD" => format!("${v}"),
+        other => format!("{v} {other}"),
+    }
+}
+
 // ---------- riders: money owed after a failed charge ----------
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -1088,6 +1334,17 @@ async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
                 }
             }
         }
+        "refund.updated" | "refund.failed" => {
+            if let (Some(refund), Some(status)) = (obj["id"].as_str(), obj["status"].as_str()) {
+                if matches!(status, "succeeded" | "pending" | "failed" | "requires_action" | "canceled") {
+                    sqlx::query("UPDATE ride_refunds SET status = $2, updated_at = now() WHERE refund_id = $1")
+                        .bind(refund)
+                        .bind(status)
+                        .execute(&st.pool)
+                        .await?;
+                }
+            }
+        }
         "charge.dispute.created" => {
             tracing::warn!(charge = ?obj["charge"], amount = ?obj["amount"], "stripe dispute opened");
         }
@@ -1133,6 +1390,13 @@ pub fn spawn_retry_job(st: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn money_reads_like_a_price() {
+        assert_eq!(money(1250, "NZD"), "$12.50");
+        assert_eq!(money(5, "nzd"), "$0.05");
+        assert_eq!(money(900, "INR"), "9.00 INR");
+    }
 
     #[test]
     fn webhook_signature_checks_secret_time_and_payload() {
