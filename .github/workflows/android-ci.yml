@@ -8,6 +8,7 @@ on:
     paths:
       - 'Nova/**'
       - 'NovaDriver/**'
+      - 'Admin/**'
       - '.github/workflows/android-ci.yml'
   workflow_dispatch:
 
@@ -21,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dir: [Nova, NovaDriver]
+        dir: [Nova, NovaDriver, Admin]
     name: ${{ matrix.dir }}
     steps:
       - uses: actions/checkout@v7
