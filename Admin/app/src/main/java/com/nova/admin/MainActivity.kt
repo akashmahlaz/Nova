@@ -69,6 +69,9 @@ object PendingRoute {
     }
 }
 
+/** Tab screens rebuilt on the canvas: they leave room for the floating bar themselves. */
+private val rebuiltTabs = setOf<Route>(Desk, Trips, Later, Calls)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -149,7 +152,7 @@ fun DeskApp() {
                 val floating = tab != null && width == WidthClass.Compact
                 Box(Modifier.weight(1f)) {
                     // Screens not yet rebuilt on the canvas keep clear of the floating bar.
-                    val clear = if (floating && current != Desk) Modifier.padding(bottom = 96.dp).navigationBarsPadding() else Modifier
+                    val clear = if (floating && current !in rebuiltTabs) Modifier.padding(bottom = 96.dp).navigationBarsPadding() else Modifier
                     DeskNav(backStack, nav, Modifier.fillMaxSize().then(clear))
                     if (floating) NdTabBar(
                         tab!!, onTab = { nav.tab(it) },

@@ -262,4 +262,149 @@ class DesignShotsTest {
             busy = false,
         )
     }
+
+    // Batch 4: trips
+
+    private fun tl(time: String, tag: String, bg: Color, ink: Color, name: String, route: String, meta: String, driver: String? = null, action: String? = null, tonal: Boolean = true) =
+        TripLine(name, time, tag, bg, ink, name, route, meta, driver, action, tonal)
+
+    @Test fun trips() = shot("Trips") {
+        Box(Modifier.fillMaxSize()) {
+            TripsContent(
+                TripsView(
+                    sub = "Monday 14 Dec · 84 today",
+                    tabs = listOf("Needs you 2", "Live 7", "Later 9", "Done"), tab = 0,
+                    groups = listOf(
+                        null to listOf(
+                            tl("10:41", "NO DRIVER", Nd.redSoft, Nd.redInk, "Hana Wilson", "Kelburn → Airport", "Go · card · Rawiri said no", action = "Re-send"),
+                            tl("10:37", "WAITING", Nd.indigoSoft, Nd.indigoInk, "Sione Tui", "Kilbirnie shops → Newtown", "Driver waiting 5 min, rider not out", action = "Sort it", tonal = false),
+                        ),
+                        "Live now · 7" to listOf(
+                            tl("10:42", "ON THE WAY", Nd.voltSoft, Nd.voltSoftInk, "Mere Tane", "Kelburn Park → Wellington Hospital", "Go · \$16.90 cash", "Rawiri · 4 min away"),
+                            tl("10:30", "IN CAR", Nd.voltSoft, Nd.voltSoftInk, "Tom Black", "Lambton Quay → Miramar", "Comfort · \$24.10 card", "Lena · drops off 10:49"),
+                            tl("10:22", "IN CAR", Nd.voltSoft, Nd.voltSoftInk, "Airport Group (5)", "Airport → Oriental Bay", "XL · \$38.00 account", "Anil · drops off 10:46"),
+                        ),
+                    ),
+                    empty = null,
+                ),
+                TripsActions(),
+            )
+            NdTabBar(DeskTab.Trips, {}, {}, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+
+    @Test fun later() = shot("Later") {
+        Box(Modifier.fillMaxSize()) {
+            LaterContent(
+                LaterView(
+                    sub = "9 booked for today",
+                    days = listOf("Mon" to "14", "Tue" to "15", "Wed" to "16", "Thu" to "17", "Fri" to "18", "Sat" to "19", "Sun" to "20").map { LaterDay(it.first, it.second) },
+                    day = 0,
+                    repeat = RepeatBooking("Mere Tane · every Mon, Wed, Fri", "8:30 AM Home → Hospital · back at 12:30 PM"),
+                    lines = listOf(
+                        tl("12:30", "REPEAT", Nd.indigoSoft, Nd.indigoInk, "Mere Tane", "Wellington Hospital → 12 Aro St", "Go · cash", "Rawiri asked · said yes"),
+                        tl("2:15", "LATER", Nd.chip, Nd.ink, "Sea Shepherd office", "Te Aro → Airport", "XL · account · 4 people", "Gets a driver at 1:55"),
+                        tl("6:30", "NO DRIVER", Nd.redSoft, Nd.redInk, "Aroha Ngata", "Petone → CBD", "Comfort · card", action = "Assign"),
+                    ),
+                    empty = "",
+                ),
+                LaterActions(),
+            )
+            NdTabBar(DeskTab.Trips, {}, {}, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+
+    @Test fun trip() = shot("Trip") {
+        TripLiveContent(
+            TripLiveView(
+                title = "Trip for Mere Tane", tag = "DRIVER ON THE WAY", tagBg = Nd.voltSoft, tagInk = Nd.voltSoftInk,
+                headline = "Rawiri is 4 min away", progress = .33f, pickup = "12 Aro Street",
+                steps = listOf(
+                    TripStep("Booked by you on the call", "10:42", 0),
+                    TripStep("Rawiri said yes", "10:43", 0),
+                    TripStep("Driving to Aro Street", "~10:51", 1),
+                    TripStep("Picks up Mere", null, 2),
+                    TripStep("Drops off at Wellington Hospital", null, 2),
+                ),
+                rider = "Mere", driver = "Rawiri", fare = "\$16.90 cash · Go.", note = "Ring on arrival, gate code 4471",
+                open = true, canCancel = true, canReassign = true, car = true,
+            ),
+            TripLiveActions(),
+        )
+    }
+
+    @Test fun tripDetail() = shot("TripDetail") {
+        TripDetailContent(
+            TripDetailView(
+                title = "Trip NV-2291", sub = "Done · Mon 14 Dec · 10:46 → 11:00", distance = "6.2 km · 14 min", fare = "\$16.90",
+                lines = listOf("Start + 6.2 km" to "\$20.62", "Regular rider discount" to "−\$3.72"),
+                paid = "Paid in cash to Rawiri", settled = true,
+                rider = PersonLine("MT", "Mere Tane", "Rider · picked up 10:46"),
+                driver = PersonLine("RK", "Rawiri Kereama", "Driver · ABC123 · rated 5★"),
+                second = "Call Mere",
+            ),
+            TripDetailActions(),
+        )
+    }
+
+    @Test fun problem() = shot("Problem") {
+        ProblemContent(
+            ProblemView(
+                sub = "Sione Tui · Kilbirnie shops → Newtown", here = "Rawiri is here", waited = "5:12", rider = "Sione",
+                riderLine = "027 482 1193 · no answer 1 min ago", driver = "Rawiri", canText = true, canCancel = true,
+            ),
+            ProblemActions(),
+        )
+    }
+
+    @Test fun cancelTrip() = shot("CancelTrip") {
+        CancelTripContent(
+            CancelView(
+                title = "Cancel Sione's trip?", sub = "Kilbirnie shops → Newtown · Rawiri waited 5:12",
+                reasons = cancelReasons, reason = 0, rider = "Sione", driver = "Rawiri",
+                textRider = true, canText = true, textPreview = "“Your driver waited 5 min…”", canCancel = true, busy = false,
+            ),
+            CancelActions(),
+        )
+    }
+
+    @Test fun reassign() = shot("Reassign") {
+        ReassignContent(
+            ReassignView(
+                sub = "Mere Tane · Kelburn Park → Hospital", title = "Taking it off Rawiri",
+                line = "Flat tyre on Glenmore St · Mere's pickup is in 6 min",
+                drivers = listOf(
+                    FreeDriver("1", "SP", "Sione Pulu", "Go · drove Mere before", "3 min"),
+                    FreeDriver("2", "LW", "Lena Wu", "Comfort · ★4.8", "5 min"),
+                    FreeDriver("3", "AS", "Anil Shah", "XL · free 10:47", "8 min"),
+                ),
+                loading = false, note = "Mere gets a text with the new car and plate. Rawiri keeps no fee.", canGive = true, busy = false,
+            ),
+            ReassignActions(),
+        )
+    }
+
+    @Test fun calls() = shot("Calls") {
+        Box(Modifier.fillMaxSize()) {
+            CallsContent(
+                CallsView(
+                    sub = "Today · 64 answered · 9 s to answer", tabs = listOf("Missed 3", "Waiting 2", "All"), tab = 0,
+                    first = "04 471 9032",
+                    top = listOf(
+                        CallLine("1", "04 471 9032", "Missed · 6 min ago · rang 4 times", "Waited 1:12", Nd.redSoft, Nd.redInk, "04", false, true),
+                        CallLine("2", "Jo Hapi", "Missed · 9 min ago · Karori", "Regular", Nd.indigoSoft, Nd.indigoInk, "JH", true, true),
+                        CallLine("3", "022 640 1188", "Missed · 14 min ago", "Called 2 times", Nd.redSoft, Nd.redInk, "02", false, true),
+                    ),
+                    earlierLabel = "Earlier",
+                    earlier = listOf(
+                        CallLine("4", "Mere Tane", "10:40 AM · 1:52 · Aroha", "Booked · Go", Nd.voltSoft, Nd.voltSoftInk, "MT", true, false),
+                        CallLine("5", "Pita King", "10:31 AM · 0:44 · Aroha", "Asked a price", Nd.chip, Nd.ink, "PK", true, false),
+                    ),
+                    empty = "",
+                ),
+                CallsActions(),
+            )
+            NdTabBar(DeskTab.Desk, {}, {}, Modifier.align(Alignment.BottomCenter))
+        }
+    }
 }

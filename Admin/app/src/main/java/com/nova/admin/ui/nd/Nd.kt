@@ -573,16 +573,16 @@ fun NdDots(count: Int, current: Int, modifier: Modifier = Modifier) {
 
 /** The canvas switch: 52 x 32; on = coral with a check thumb, off = outlined grey. */
 @Composable
-fun NdSwitch(checked: Boolean, modifier: Modifier = Modifier) {
+fun NdSwitch(checked: Boolean, modifier: Modifier = Modifier, on: Color = Nd.coral) {
     Box(
         modifier.size(52.dp, 32.dp).clip(CircleShape)
-            .background(if (checked) Nd.coral else Nd.chip)
+            .background(if (checked) on else Nd.chip)
             .then(if (checked) Modifier else Modifier.border(2.dp, Nd.inkMute, CircleShape)),
     ) {
         if (checked) Box(
             Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp).size(24.dp).clip(CircleShape).background(Nd.bg),
             contentAlignment = Alignment.Center,
-        ) { NdIcon(NdIcons.check, 14.dp, Nd.coral, 3f) }
+        ) { NdIcon(NdIcons.check, 14.dp, on, 3f) }
         else Box(Modifier.padding(start = 8.dp, top = 8.dp).size(16.dp).clip(CircleShape).background(Nd.inkMute))
     }
 }
