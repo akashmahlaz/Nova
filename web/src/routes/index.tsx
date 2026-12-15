@@ -8,6 +8,7 @@ import {
   Headset,
   LayoutDashboard,
   MapPinned,
+  ShieldAlert,
   Navigation,
   Search,
   Users,
@@ -42,14 +43,15 @@ import { AccountsPage } from '../components/admin/AccountsPage'
 import { FilesPage } from '../components/admin/FilesPage'
 import { SupportPage } from '../components/admin/SupportPage'
 import { PaymentsPage } from '../components/admin/PaymentsPage'
+import { SafetyPage } from '../components/admin/SafetyPage'
 import { ActivityPage, AreasPage } from '../components/admin/AreasActivity'
 import SetFairPriceZoneWiseFlow from '../components/admin/Set-fair-price-zone-wise-flow'
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/react/dialog'
 
 export const Route = createFileRoute('/')({ component: AdminConsole })
 
-type Page = 'overview' | 'dispatch' | 'trips' | 'payments' | 'drivers' | 'accounts' | 'support' | 'areas' | 'set-prices' | 'files' | 'activity'
-const PAGES: Page[] = ['overview', 'dispatch', 'trips', 'payments', 'drivers', 'accounts', 'support', 'areas', 'set-prices', 'files', 'activity']
+type Page = 'overview' | 'dispatch' | 'trips' | 'payments' | 'drivers' | 'accounts' | 'support' | 'safety' | 'areas' | 'set-prices' | 'files' | 'activity'
+const PAGES: Page[] = ['overview', 'dispatch', 'trips', 'payments', 'drivers', 'accounts', 'support', 'safety', 'areas', 'set-prices', 'files', 'activity']
 
 function AdminConsole() {
   const [session, setSession] = useState<Session | null>(null)
@@ -260,11 +262,12 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
   const [openDriver, setOpenDriver] = useState<string | null>(null)
   const [openTrip, setOpenTrip] = useState<string | null>(null)
   const [openAccount, setOpenAccount] = useState<string | null>(null)
+  const [openSos, setOpenSos] = useState(0)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [ov, us, dr, rd, ar, md, au] = await Promise.all([
+      const [ov, us, dr, rd, ar, md, au, sos] = await Promise.all([
         // 180 days covers the chart's longest range (90 days) and the 90 before it.
         novaAdminApi.getOverview(180),
         novaAdminApi.listUsers(),
@@ -273,7 +276,10 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
         novaAdminApi.listServiceAreas(),
         novaAdminApi.listMedia(),
         novaAdminApi.listAudit({ limit: 20 }),
+        // Open SOS alerts for the sidebar badge; never let it break the rest of the console.
+        novaAdminApi.listSos().catch(() => []),
       ])
+      setOpenSos(sos.length)
       setOverview(ov)
       setUsers(us)
       setDrivers(dr)
@@ -331,6 +337,7 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
         { id: 'trips', title: 'Trips', icon: Navigation, badge: overview?.active_rides },
         { id: 'payments', title: 'Payments', icon: Wallet },
         { id: 'support', title: 'Support', icon: Activity },
+        { id: 'safety', title: 'Safety', icon: ShieldAlert, badge: openSos },
       ],
     },
     {
@@ -421,6 +428,7 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
           {page === 'files' && <FilesPage media={media} overview={overview} onChanged={load} onOpenDriver={setOpenDriver} />}
           {page === 'support' && <SupportPage onOpenTrip={setOpenTrip} />}
           {page === 'payments' && <PaymentsPage onOpenTrip={setOpenTrip} />}
+          {page === 'safety' && <SafetyPage onOpenTrip={setOpenTrip} onChanged={load} />}
           {page === 'activity' && <ActivityPage version={version} />}
         </main>
       </SidebarInset>

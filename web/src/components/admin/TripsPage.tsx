@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { type AdminRide, type AdminRideDetail, novaAdminApi } from '../../lib/api'
+import { type AdminRide, type AdminRideDetail, type RefundOutcome, novaAdminApi } from '../../lib/api'
 import { formatError } from '../../lib/errors'
 import { ago, count, dateTime, km, minutes, money, paymentName, productName, time } from '../../lib/format'
-import { Button, ConfirmAction, DataTable, PageHeader, Plate, Segmented, SidePanel, StatusTag, isLiveTrip, notify } from './ui'
+import { Button, ConfirmAction, DataTable, Field, Modal, PageHeader, Plate, Segmented, SidePanel, StatusTag, TextArea, TextInput, isLiveTrip, notify } from './ui'
 import { splitVehicle } from './DriversPage'
 
 type Filter = 'all' | 'live' | 'scheduled' | 'completed' | 'cancelled'
@@ -125,6 +125,10 @@ export function TripDetail({ rideId, onClose, onChanged }: { rideId: string | nu
     return () => window.clearInterval(poll)
   }, [rideId, watch])
   const canCancel = ride != null && ride.id === rideId && ride.dispatched_by_name != null && CANCELLABLE.has(ride.status)
+  const canReassign = ride != null && ride.id === rideId && ride.dispatched_by_name != null && ['requested', 'accepted', 'arriving'].includes(ride.status)
+  const canRefund = ride != null && ride.id === rideId && ride.payment_method === 'card' && (ride.status === 'completed' || ride.status === 'cancelled')
+  const [reassigning, setReassigning] = useState(false)
+  const [refunding, setRefunding] = useState(false)
 
   const steps = ride
     ? ([
@@ -146,13 +150,51 @@ export function TripDetail({ rideId, onClose, onChanged }: { rideId: string | nu
       title={ride ? `${ride.pickup_name} → ${ride.dropoff_name}` : 'Loading…'}
       meta={ride && <StatusTag status={ride.status} />}
       footer={
-        canCancel ? (
-          <Button variant="danger" onClick={() => setCancelling(true)}>
-            Cancel phone booking
-          </Button>
+        canCancel || canReassign || canRefund ? (
+          <>
+            {canRefund && <Button onClick={() => setRefunding(true)}>Refund or lower fare</Button>}
+            {canReassign && <Button onClick={() => setReassigning(true)}>Find another driver</Button>}
+            {canCancel && (
+              <Button variant="danger" onClick={() => setCancelling(true)}>
+                Cancel phone booking
+              </Button>
+            )}
+          </>
         ) : undefined
       }
     >
+      {ride && canRefund && (
+        <RefundDialog
+          ride={ride}
+          open={refunding}
+          onOpenChange={setRefunding}
+          onDone={() => {
+            setVersion((v) => v + 1)
+            onChanged?.()
+          }}
+        />
+      )}
+      {ride && canReassign && (
+        <ConfirmAction
+          open={reassigning}
+          onOpenChange={setReassigning}
+          title="Send this booking to another driver?"
+          description={
+            ride.driver_name
+              ? `${ride.driver_name} is told the job was taken off them, and Nova offers it to the nearest other driver.`
+              : 'Open offers are withdrawn and Nova starts looking again from the nearest driver.'
+          }
+          confirmLabel="Find another driver"
+          reason={{ label: 'Reason', placeholder: 'For example: driver stuck in traffic', required: true }}
+          formatError={formatError}
+          onConfirm={async (reason) => {
+            await novaAdminApi.reassignRide(ride.id, reason)
+            notify.done('Looking for another driver')
+            setVersion((v) => v + 1)
+            onChanged?.()
+          }}
+        />
+      )}
       {ride && canCancel && (
         <ConfirmAction
           open={cancelling}
@@ -323,5 +365,114 @@ function Item({ label, value, sub }: { label: string; value: React.ReactNode; su
       <dd className="mt-1 text-sm text-fg">{value}</dd>
       {sub && <dd className="font-mono text-xs text-fg-3">{sub}</dd>}
     </div>
+  )
+}
+
+function refundSaid(o: RefundOutcome): [string, string | undefined] {
+  const back = o.refunded_cents + o.pending_cents
+  if (o.failed_cents > 0 && back === 0) return ['Refund failed', 'Stripe didn’t take it. Try again.']
+  if (back === 0) return ['Fare lowered', 'The rider hadn’t paid above the new fare, so nothing was refunded.']
+  const parts = [`${money(back, o.currency)} back to the rider’s card.`]
+  if (o.driver_cents > 0) parts.push(`${money(o.driver_cents, o.currency)} of it from the driver.`)
+  if (o.failed_cents > 0) parts.push(`${money(o.failed_cents, o.currency)} didn’t go through.`)
+  return [o.failed_cents > 0 ? 'Partly refunded' : 'Refunded', parts.join(' ')]
+}
+
+/** Refund part or all of a card trip, or lower its fare (the difference goes back to the rider). */
+function RefundDialog({ ride, open, onOpenChange, onDone }: { ride: AdminRideDetail; open: boolean; onOpenChange: (o: boolean) => void; onDone: () => void }) {
+  const [mode, setMode] = useState<'refund' | 'fare'>('refund')
+  const [amount, setAmount] = useState('')
+  const [note, setNote] = useState('')
+  const [fromDriver, setFromDriver] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    if (open) {
+      setMode('refund')
+      setAmount('')
+      setNote('')
+      setFromDriver(false)
+      setError(null)
+      setBusy(false)
+    }
+  }, [open])
+  const value = Number.parseFloat(amount.replace('$', '').trim())
+  const cents = Number.isFinite(value) ? Math.round(value * 100) : null
+  const amountOk = cents != null && (mode === 'fare' ? cents >= 0 && cents < ride.fare_cents : cents > 0)
+  const ok = amountOk && note.trim().length >= 3
+  const canLower = ride.status === 'completed'
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(o) => !busy && onOpenChange(o)}
+      title={mode === 'fare' ? 'Lower the fare' : 'Refund the rider'}
+      description={
+        mode === 'fare'
+          ? `The fare is now ${money(ride.fare_cents, ride.currency)}. The rider gets back what they paid above the new fare, and the driver gives back their share of it.`
+          : 'The money goes back to the rider’s card. Banks can take 5 to 10 days to show it. The rider is told in the app.'
+      }
+      footer={
+        <>
+          <Button variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            disabled={busy || !ok}
+            onClick={async () => {
+              if (cents == null) return
+              setBusy(true)
+              setError(null)
+              try {
+                const out =
+                  mode === 'fare'
+                    ? await novaAdminApi.correctFare(ride.id, cents, note.trim())
+                    : await novaAdminApi.refund(ride.id, cents, note.trim(), fromDriver)
+                const [title, body] = refundSaid(out)
+                if (out.failed_cents > 0 && out.refunded_cents + out.pending_cents === 0) notify.failed(title, body)
+                else notify.done(title, body)
+                onOpenChange(false)
+                onDone()
+              } catch (e) {
+                setError(formatError(e))
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            {busy ? 'Working…' : mode === 'fare' ? 'Lower fare' : 'Refund'}
+          </Button>
+        </>
+      }
+    >
+      {canLower && (
+        <Segmented
+          label="What to do"
+          value={mode}
+          onValueChange={setMode}
+          options={[
+            { value: 'refund', label: 'Refund an amount' },
+            { value: 'fare', label: 'Set a new fare' },
+          ]}
+        />
+      )}
+      <Field label={mode === 'fare' ? `New fare (${ride.currency})` : `Amount (${ride.currency})`} htmlFor="refund-amount">
+        <TextInput id="refund-amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      </Field>
+      {mode === 'refund' && ride.driver_id && (
+        <label className="flex items-center gap-2 text-sm text-fg">
+          <input type="checkbox" checked={fromDriver} onChange={(e) => setFromDriver(e.target.checked)} />
+          Take the driver’s share of it back too
+        </label>
+      )}
+      <Field label="Why" htmlFor="refund-note" hint="Required. Saved in the activity log; the rider doesn’t see it.">
+        <TextArea id="refund-note" rows={3} maxLength={500} value={note} placeholder="For example: driver took a long way round" onChange={(e) => setNote(e.target.value)} />
+      </Field>
+      {error && (
+        <p role="alert" className="text-sm text-bad">
+          {error}
+        </p>
+      )}
+    </Modal>
   )
 }

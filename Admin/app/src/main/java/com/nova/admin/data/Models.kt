@@ -556,3 +556,12 @@ data class Broadcast(
     val recipients: Int = 0,
     @SerialName("created_at") val createdAt: String = "",
 )
+
+@Serializable
+data class RefundOutcome(
+    val currency: String = "NZD",
+    @SerialName("refunded_cents") val refundedCents: Long = 0,
+    @SerialName("pending_cents") val pendingCents: Long = 0,
+    @SerialName("failed_cents") val failedCents: Long = 0,
+    @SerialName("driver_cents") val driverCents: Long = 0,
+)

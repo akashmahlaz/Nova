@@ -98,6 +98,11 @@ async fn create_ticket(
             .await?;
     }
     tx.commit().await?;
+    crate::push::notify_admins(
+        &st, crate::push::DESK, "New support request".into(),
+        if subject.is_empty() { "A rider or driver needs help.".into() } else { subject.clone() },
+        vec![("event".into(), "support_ticket".into()), ("ticket_id".into(), ticket.id.to_string())],
+    );
     Ok(Json(ticket))
 }
 

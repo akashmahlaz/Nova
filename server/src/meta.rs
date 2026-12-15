@@ -29,6 +29,42 @@ pub struct AppConfig {
     /// Which build is newest, for a future "update available" prompt. Not enforced yet.
     min_rider_version: &'static str,
     min_driver_version: &'static str,
+    /// Which outside services this server has keys for, so an operator can check a deploy
+    /// without reading logs. Booleans and the Stripe mode only, never a key.
+    services: Services,
+}
+
+#[derive(Serialize)]
+pub struct Services {
+    /// Card payments: Stripe secret and publishable keys are both set.
+    payments: bool,
+    /// "test", "live", or "mismatch" when the two keys are from different modes; null when off.
+    payments_mode: Option<&'static str>,
+    /// Stripe webhook secret set (card results and driver payout status arrive by webhook).
+    payments_webhook: bool,
+    /// Push notifications: an FCM service account is set.
+    push: bool,
+}
+
+/// Test or live, from the key prefixes; "mismatch" when they disagree (cards then fail in the sheet).
+pub(crate) fn stripe_mode(st: &AppState) -> Option<&'static str> {
+    let c = st.cfg.stripe.as_ref()?;
+    let secret_live = c.secret_key.starts_with("sk_live_") || c.secret_key.starts_with("rk_live_");
+    let publishable_live = c.publishable_key.starts_with("pk_live_");
+    Some(match (secret_live, publishable_live) {
+        (true, true) => "live",
+        (false, false) => "test",
+        _ => "mismatch",
+    })
+}
+
+pub(crate) fn services(st: &AppState) -> Services {
+    Services {
+        payments: st.cfg.stripe.is_some(),
+        payments_mode: stripe_mode(st),
+        payments_webhook: st.cfg.stripe.as_ref().is_some_and(|c| c.webhook_secret.is_some()),
+        push: crate::push::is_configured(st),
+    }
 }
 
 async fn app_config(State(st): State<AppState>) -> impl IntoResponse {
@@ -39,7 +75,8 @@ async fn app_config(State(st): State<AppState>) -> impl IntoResponse {
         terms_url: st.cfg.terms_url.clone(),
         min_rider_version: "1.0",
         min_driver_version: "1.0",
+        services: services(&st),
     };
-    // Public and rarely changing: let phones and any CDN keep it for an hour.
-    ([(axum::http::header::CACHE_CONTROL, "public, max-age=3600")], Json(body))
+    // Public and rarely changing: let phones and any CDN keep it for five minutes.
+    ([(axum::http::header::CACHE_CONTROL, "public, max-age=300")], Json(body))
 }

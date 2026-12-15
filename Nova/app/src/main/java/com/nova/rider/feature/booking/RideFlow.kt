@@ -308,9 +308,13 @@ fun RideOptionsScreen(nav: Navigator) {
                                         }
                                         // Home's "Schedule": pick the time next, booking happens there.
                                         // No saved card yet: add one first (Stripe's sheet), then book.
-                                        if (com.nova.rider.data.payments.Payments.chargedCard == null) { nav.go(com.nova.rider.navigation.AddCard); return@LeadingButton }
-                                        if (scheduling) nav.go(Schedule)
-                                        else scope.launch { if (TripStore.book() != null) nav.go(FindingDriver) }
+                                        scope.launch {
+                                            // Cards may not have loaded yet (slow start): read them before deciding.
+                                            com.nova.rider.data.payments.Payments.refreshIfNeeded()
+                                            if (com.nova.rider.data.payments.Payments.chargedCard == null) { nav.go(com.nova.rider.navigation.AddCard); return@launch }
+                                            if (scheduling) nav.go(Schedule)
+                                            else if (TripStore.book() != null) nav.go(FindingDriver)
+                                        }
                                     }
                                 },
                                 enabled = selected != null && !TripStore.booking &&

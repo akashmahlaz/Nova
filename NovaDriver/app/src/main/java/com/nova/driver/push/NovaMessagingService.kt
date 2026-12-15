@@ -17,6 +17,9 @@ class NovaMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val notification = message.notification ?: return
+        val isOffer = message.data["event"] == "offer"
+        // The request screen is already showing (it chimes and buzzes itself).
+        if (isOffer && PushChannels.appVisible) return
         PushChannels.ensure(this)
         val intent = Intent(this, MainActivity::class.java)
         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -27,11 +30,15 @@ class NovaMessagingService : FirebaseMessagingService() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = NotificationCompat.Builder(this, PushChannels.DRIVER)
+        val builder = NotificationCompat.Builder(this, if (isOffer) PushChannels.OFFERS else PushChannels.DRIVER)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(notification.title ?: getString(R.string.app_name))
             .setContentText(notification.body ?: "")
             .setContentIntent(contentIntent)
-        NotificationManagerCompat.from(this).notify(0, builder.build())
+            .setAutoCancel(true)
+            .setCategory(if (isOffer) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+        // Offers and other updates get their own slot, so one doesn't replace the other.
+        runCatching { NotificationManagerCompat.from(this).notify(if (isOffer) 1 else 0, builder.build()) }
     }
 }

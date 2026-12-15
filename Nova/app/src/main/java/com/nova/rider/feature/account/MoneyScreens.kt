@@ -441,7 +441,7 @@ fun WalletScreen(nav: Navigator) {
     var busy by rememberSaveable { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by androidx.compose.runtime.remember { mutableStateOf<NovaApi.SavedCard?>(null) }
-    val addCard = rememberAddCardSheet(onDone = { message = it; busy = false })
+    val addCard = rememberAddCardSheet(onDone = { msg, _ -> message = msg; busy = false })
     TabPage("Wallet", RiderTab.Wallet, nav::tab) {
         // Hero: what the next ride is charged to.
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(c.onSurface)) {
@@ -527,10 +527,11 @@ fun WalletScreen(nav: Navigator) {
 /**
  * Stripe PaymentSheet in SetupIntent mode with a customer session: the card is typed into Stripe's
  * own sheet (card data never touches Nova), saved to the rider's Stripe customer, then the list is
- * re-read from the server. Returns a suspend launcher; [onDone] gets a short message (or null).
+ * re-read from the server. Returns a suspend launcher; [onDone] gets a short message (or null) and
+ * whether a card was saved.
  */
 @Composable
-private fun rememberAddCardSheet(onDone: (String?) -> Unit): suspend () -> Unit {
+private fun rememberAddCardSheet(onDone: (message: String?, saved: Boolean) -> Unit): suspend () -> Unit {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val sheet = com.stripe.android.paymentsheet.rememberPaymentSheet { result ->
@@ -538,42 +539,91 @@ private fun rememberAddCardSheet(onDone: (String?) -> Unit): suspend () -> Unit 
             is com.stripe.android.paymentsheet.PaymentSheetResult.Completed -> scope.launch {
                 com.nova.rider.data.payments.Payments.refresh()
                 TripStore.paymentMethod = "card"
-                onDone("Card saved. Rides you book by card are charged to it.")
+                onDone("Card saved. Your rides are charged to it.", true)
             }
             is com.stripe.android.paymentsheet.PaymentSheetResult.Canceled -> scope.launch {
                 // Removing a card inside the sheet also ends as Canceled: refresh either way.
                 com.nova.rider.data.payments.Payments.refresh()
-                onDone(null)
+                onDone(null, com.nova.rider.data.payments.Payments.cards.isNotEmpty())
             }
-            is com.stripe.android.paymentsheet.PaymentSheetResult.Failed -> onDone(result.error.localizedMessage ?: "Couldn't save the card. Try again.")
+            is com.stripe.android.paymentsheet.PaymentSheetResult.Failed -> {
+                android.util.Log.w("NovaPayments", "PaymentSheet failed", result.error)
+                onDone(result.error.localizedMessage ?: "Couldn't save the card. Try again.", false)
+            }
         }
     }
     return remember@{
         val setup = runCatching { NovaApi.paymentsSetup() }
-        setup.onFailure { onDone(tripErrorMessage(it)); return@remember }
+        setup.onFailure {
+            android.util.Log.w("NovaPayments", "payments/setup failed", it)
+            onDone(addCardErrorMessage(it), false)
+            return@remember
+        }
         val s = setup.getOrThrow()
-        com.stripe.android.PaymentConfiguration.init(context, s.publishableKey)
-        val user = com.nova.rider.data.auth.AuthStore.session?.user
-        @OptIn(com.stripe.android.paymentsheet.ExperimentalCustomerSessionApi::class)
-        val config = com.stripe.android.paymentsheet.PaymentSheet.Configuration.Builder("Nova")
-            .customer(com.stripe.android.paymentsheet.PaymentSheet.CustomerConfiguration.createWithCustomerSession(s.customerId, s.customerSessionClientSecret))
-            .defaultBillingDetails(com.stripe.android.paymentsheet.PaymentSheet.BillingDetails(
-                name = listOfNotNull(user?.firstName, user?.lastName).joinToString(" ").ifBlank { null },
-                email = user?.email,
-            ))
-            .allowsDelayedPaymentMethods(false)
-            .build()
-        sheet.presentWithSetupIntent(s.setupIntentClientSecret, config)
+        runCatching {
+            com.stripe.android.PaymentConfiguration.init(context, s.publishableKey)
+            val user = com.nova.rider.data.auth.AuthStore.session?.user
+            @OptIn(com.stripe.android.paymentsheet.ExperimentalCustomerSessionApi::class)
+            val config = com.stripe.android.paymentsheet.PaymentSheet.Configuration.Builder("Nova")
+                .customer(com.stripe.android.paymentsheet.PaymentSheet.CustomerConfiguration.createWithCustomerSession(s.customerId, s.customerSessionClientSecret))
+                .defaultBillingDetails(com.stripe.android.paymentsheet.PaymentSheet.BillingDetails(
+                    name = listOfNotNull(user?.firstName, user?.lastName).joinToString(" ").ifBlank { null },
+                    email = user?.email,
+                ))
+                .allowsDelayedPaymentMethods(false)
+                .build()
+            sheet.presentWithSetupIntent(s.setupIntentClientSecret, config)
+        }.onFailure {
+            android.util.Log.w("NovaPayments", "PaymentSheet could not open", it)
+            onDone("Couldn't open the card form. Try again.", false)
+        }
     }
 }
 
-/** The old typed card form is replaced by Stripe's sheet: this route opens it and returns. */
+/** Add card errors: the server's reason in plain words, with its code when it's one we don't map. */
+private fun addCardErrorMessage(error: Throwable): String {
+    val code = (error as? com.nova.rider.data.auth.ApiException)?.code
+    return when (code) {
+        "payments_unavailable" -> "Card payments aren't switched on yet. Please try again later."
+        "payments_failed" -> "Our card provider didn't respond. Try again in a moment."
+        null -> "No connection. Check your internet and try again."
+        else -> tripErrorMessage(code).let { if (it == "Something went wrong. Try again.") "Couldn't open the card form ($code). Try again." else it }
+    }
+}
+
+/**
+ * Opened from booking when the rider has no card yet: Stripe's sheet opens at once. A saved card
+ * returns to booking; anything else stays here with the reason and a way to try again.
+ */
 @Composable
 fun AddCardScreen(nav: Navigator) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var started by rememberSaveable { mutableStateOf(false) }
-    val addCard = rememberAddCardSheet(onDone = { nav.back() })
+    var busy by rememberSaveable { mutableStateOf(true) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    val addCard = rememberAddCardSheet(onDone = { msg, saved ->
+        busy = false
+        if (saved) nav.back() else error = msg ?: "No card was added. You need a card to book a ride."
+    })
     androidx.compose.runtime.LaunchedEffect(Unit) { if (!started) { started = true; addCard() } }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
-        androidx.compose.material3.LoadingIndicator()
+    SubPage("Add a card", onBack = { nav.back() }) {
+        if (busy) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.LoadingIndicator()
+            }
+        } else {
+            Text(
+                error ?: "",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+            NovaButton(
+                "Try again",
+                onClick = { busy = true; error = null; scope.launch { addCard() } },
+                modifier = Modifier.fillMaxWidth(),
+                leadingIcon = NovaIcons.Card,
+            )
+        }
     }
 }

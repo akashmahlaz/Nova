@@ -75,6 +75,12 @@ export function PaymentsPage({ onOpenTrip }: { onOpenTrip: (id: string) => void 
     { id: 'fare', header: 'Fare', align: 'right', cell: (r) => <span className="tabular-nums">{money(r.fare_cents, r.currency)}</span> },
     { id: 'charged', header: 'Charged', align: 'right', cell: (r) => <span className="tabular-nums">{money(r.charged_cents, r.currency)}</span> },
     {
+      id: 'refunded',
+      header: 'Refunded',
+      align: 'right',
+      cell: (r) => <span className="tabular-nums">{r.refunded_cents > 0 ? money(r.refunded_cents, r.currency) : '—'}</span>,
+    },
+    {
       id: 'rider_state',
       header: 'Rider payment',
       cell: (r) => {
@@ -149,7 +155,11 @@ export function PaymentsPage({ onOpenTrip }: { onOpenTrip: (id: string) => void 
         return (
           <Panel key={t?.currency ?? i} title={t ? `Money in ${t.currency}` : 'Money'} meta={t ? `${t.trips} completed card trips` : 'No card trips yet'}>
             <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
-              <Figure label="Charged to riders" value={m(t?.charged_cents)} note={`Plus ${m(t?.tips_cents)} in tips`} />
+              <Figure
+                label="Charged to riders"
+                value={m(t?.charged_cents)}
+                note={`Plus ${m(t?.tips_cents)} in tips${t && t.refunded_cents > 0 ? `, ${m(t.refunded_cents)} refunded` : ''}`}
+              />
               <Figure label="Nova's service fees" value={m(t?.service_fee_cents)} note="Kept from completed trips" />
               <Figure label="Sent to drivers" value={m(t?.sent_to_drivers_cents)} note="Fare shares and tips, transferred on Stripe" />
               <Figure

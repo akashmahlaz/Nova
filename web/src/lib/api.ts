@@ -484,6 +484,7 @@ export interface AdminPaymentTotals {
   currency: string
   charged_cents: number
   tips_cents: number
+  refunded_cents: number
   service_fee_cents: number
   owed_by_riders_cents: number
   sent_to_drivers_cents: number
@@ -502,6 +503,7 @@ export interface AdminTripMoney {
   dropoff_name: string
   fare_cents: number
   charged_cents: number
+  refunded_cents: number
   tip_cents: number
   driver_share_cents: number
   sent_cents: number
@@ -526,6 +528,41 @@ export interface AdminPayments {
   balance: { currency: string; available_cents: number; pending_cents: number }[]
   trips: AdminTripMoney[]
   drivers: AdminDriverOwed[]
+}
+
+/** What a refund or fare correction did. */
+export interface RefundOutcome {
+  currency: string
+  refunded_cents: number
+  pending_cents: number
+  failed_cents: number
+  driver_cents: number
+}
+
+export interface AdminSos {
+  id: string
+  user_id: string
+  user_name: string
+  user_phone: string | null
+  role: 'rider' | 'driver'
+  ride_id: string | null
+  lat: number | null
+  lng: number | null
+  status: 'open' | 'closed'
+  created_at: string
+  resolved_at: string | null
+  resolved_by_name: string | null
+  resolution_note: string | null
+}
+
+export interface AdminBroadcast {
+  id: string
+  admin_name: string
+  audience: 'online' | 'approved'
+  title: string
+  body: string
+  recipients: number
+  created_at: string
 }
 
 export const novaAdminApi = {
@@ -692,6 +729,24 @@ export const novaAdminApi = {
 
   payments: () => requestJson<AdminPayments>('/v1/admin/payments', {}, true),
   retryPayment: (rideId: string) => requestJson<{ ok: boolean }>(`/v1/admin/payments/${rideId}/retry`, { method: 'POST' }, true),
+  /** Money back to the rider's card; `amountCents` null refunds everything still refundable. */
+  refund: (rideId: string, amountCents: number | null, note: string, fromDriver: boolean) =>
+    requestJson<RefundOutcome>(
+      `/v1/admin/payments/${rideId}/refund`,
+      { method: 'POST', body: JSON.stringify({ amount_cents: amountCents ?? undefined, note, from_driver: fromDriver }) },
+      true,
+    ),
+  /** Lowers a finished card trip's fare; what the rider paid above it goes back to their card. */
+  correctFare: (rideId: string, fareCents: number, note: string) =>
+    requestJson<RefundOutcome>(`/v1/admin/rides/${rideId}/fare`, { method: 'POST', body: JSON.stringify({ fare_cents: fareCents, note }) }, true),
+  /** Sends a phone booking that hasn't started back to the nearest-driver search. */
+  reassignRide: (rideId: string, reason: string) =>
+    requestJson<{ ride_id: string; status: string }>(`/v1/admin/rides/${rideId}/reassign`, { method: 'POST', body: JSON.stringify({ reason }) }, true),
+  listSos: (all = false) => requestJson<AdminSos[]>(`/v1/admin/sos${all ? '?status=all' : ''}`, {}, true),
+  closeSos: (id: string, note: string) => requestJson<void>(`/v1/admin/sos/${id}/close`, { method: 'POST', body: JSON.stringify({ note }) }, true),
+  listBroadcasts: () => requestJson<AdminBroadcast[]>('/v1/admin/broadcasts', {}, true),
+  sendBroadcast: (audience: 'online' | 'approved', title: string, body: string) =>
+    requestJson<AdminBroadcast>('/v1/admin/broadcast', { method: 'POST', body: JSON.stringify({ audience, title, body }) }, true),
   listSupportTickets: () => requestJson<AdminSupportTicket[]>('/v1/admin/support', {}, true),
   getSupportMessages: (id: string) => requestJson<AdminSupportMessage[]>(`/v1/admin/support/${id}`, {}, true),
   replySupportTicket: (id: string, body: string) =>

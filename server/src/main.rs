@@ -248,11 +248,24 @@ async fn main() {
                 .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::OPTIONS])
                 .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT]),
         )
-        .with_state(state);
+        .with_state(state.clone());
+    let state_for_log = state;
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
         .expect("failed to bind listener");
     tracing::info!("nova api listening on http://{bind_addr}");
+    {
+        let svc = serde_json::to_value(meta::services(&state_for_log)).unwrap_or_default();
+        if state_for_log.cfg.stripe.is_none() {
+            tracing::warn!("STRIPE_SECRET_KEY / STRIPE_PUBLISHABLE_KEY not set: riders can't add cards or book");
+        } else if meta::stripe_mode(&state_for_log) == Some("mismatch") {
+            tracing::warn!("Stripe secret and publishable keys are from different modes (test vs live): Add card will fail");
+        }
+        if !push::is_configured(&state_for_log) {
+            tracing::warn!("FCM_SERVICE_ACCOUNT_JSON not set or invalid: no push notifications are sent");
+        }
+        tracing::info!(services = %svc, "outside services");
+    }
     axum::serve(listener, app).await.expect("server error");
 }

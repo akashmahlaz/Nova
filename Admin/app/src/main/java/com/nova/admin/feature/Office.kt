@@ -87,7 +87,7 @@ private fun PageNote(text: String) = T(text, nd(13, 600, Nd.inkSoft, 18))
 
 /** A muted dialog in the page colours with a coral Save. */
 @Composable
-private fun NdDialog(title: String, confirm: String, enabled: Boolean, busy: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+internal fun NdDialog(title: String, confirm: String, enabled: Boolean, busy: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Nd.bg,
@@ -501,7 +501,7 @@ fun MoneyContent(v: MoneyView, a: MoneyActions) {
                     onClick = { a.driver(l.driverId) })
             }
         }
-        PageNote("Settling cash with drivers isn't in Nova yet, so it comes off Friday's payout by hand. Only Bhavya can change or refund a fare.")
+        PageNote("Settling cash with drivers isn't in Nova yet, so it comes off Friday's payout by hand. Refunds and fare changes are on each card trip, under the three dots.")
     }
 }
 
@@ -666,7 +666,8 @@ internal val teamCan = listOf(
     "Answer calls, book and send trips" to true,
     "Call riders and drivers" to true,
     "Change fares and approve drivers" to true,
-    "Refunds and payouts (Bhavya, in Stripe)" to false,
+    "Refund card trips and lower fares" to true,
+    "Payouts to drivers (Bhavya, in Stripe)" to false,
 )
 
 @Composable

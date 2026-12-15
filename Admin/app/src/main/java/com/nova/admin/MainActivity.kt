@@ -55,6 +55,12 @@ object PendingRoute {
         }
         val id = intent.getStringExtra(Notifier.EXTRA_ID)
         val phone = intent.getStringExtra(Notifier.EXTRA_PHONE)
+        // A tapped push from the server (app was closed): its data arrives as extras.
+        when (intent.getStringExtra("event")) {
+            "sos" -> return Sos(intent.getStringExtra("incident_id"))
+            "no_drivers" -> return intent.getStringExtra("ride_id")?.let { TripLive(it) }
+            "support_ticket" -> return Inbox
+        }
         return when (intent.getStringExtra(Notifier.EXTRA_ROUTE)) {
             "incoming" -> phone?.let { Incoming(it) }
             "trip" -> id?.let { TripLive(it) }
@@ -107,7 +113,7 @@ fun DeskApp() {
 
     // Signed out anywhere (expired refresh, sign-out, shift end): back to Welcome.
     LaunchedEffect(signedIn) {
-        if (signedIn) DeskWatcher.start(context.applicationContext)
+        if (signedIn) { DeskWatcher.start(context.applicationContext); com.nova.admin.platform.DeskPush.registerCurrentToken() }
         else { DeskWatcher.stop(); val c = nav.current; if (c != null && c !is Splash) nav.reset(Welcome) }
     }
     // Deep links from notifications, the bubble and shared text, once signed in and set up.

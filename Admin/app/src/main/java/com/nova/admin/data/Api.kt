@@ -161,6 +161,10 @@ object Api {
         }
     }
 
+    /** Registers this phone's FCM token so SOS, support and unmatched-trip alerts reach it when the app is closed. */
+    suspend fun registerPushToken(token: String) =
+        sendNoContent("POST", "/v1/push/token", buildJsonObject { put("token", token); put("kind", "admin") })
+
     // ---------- overview, people ----------
 
     suspend fun overview(days: Int = 14): AdminOverview = get("/v1/admin/overview?days=$days", AdminOverview.serializer())
@@ -291,6 +295,21 @@ object Api {
     suspend fun payments(): AdminPayments = get("/v1/admin/payments", AdminPayments.serializer())
     suspend fun retryPayment(rideId: String) { raw("POST", "/v1/admin/payments/$rideId/retry", null, true) }
 
+    /** Money back to the rider's card: [amountCents] (all that's left when null), optionally taking the driver's share back too. */
+    suspend fun refund(rideId: String, amountCents: Long?, note: String, fromDriver: Boolean): RefundOutcome =
+        json.decodeFromString(RefundOutcome.serializer(), raw("POST", "/v1/admin/payments/$rideId/refund", buildJsonObject {
+            amountCents?.let { put("amount_cents", it) }
+            put("note", note)
+            put("from_driver", fromDriver)
+        }.toString(), true))
+
+    /** Lowers a finished card trip's fare; the server refunds what the rider paid above it. */
+    suspend fun correctFare(rideId: String, fareCents: Long, note: String): RefundOutcome =
+        json.decodeFromString(RefundOutcome.serializer(), raw("POST", "/v1/admin/rides/$rideId/fare", buildJsonObject {
+            put("fare_cents", fareCents)
+            put("note", note)
+        }.toString(), true))
+
     // ---------- support, lost property ----------
 
     suspend fun tickets(): List<AdminSupportTicket> = get("/v1/admin/support", ListSerializer(AdminSupportTicket.serializer()))
@@ -349,6 +368,14 @@ fun Throwable.friendly(): String {
         "reason_required" -> "Add a short reason (3 letters or more)."
         "message_required" -> "Write a title and a message."
         "schedule_in_past" -> "That time has passed. Pick a later time."
+        "nothing_to_refund" -> "Nothing left to refund on this trip."
+        "refund_too_large" -> "That's more than is left to refund on this trip."
+        "fare_can_only_go_down" -> "The new fare has to be lower than the old one."
+        "cash_trip" -> "This was a cash trip, so there's no card to refund."
+        "trip_not_finished" -> "The trip has to be finished first."
+        "note_required" -> "Add a short note saying why."
+        "payments_unavailable" -> "Card payments aren't switched on for Nova yet."
+        "payments_failed" -> "Stripe didn't take it. Try again in a minute."
         else -> "Nova said: ${code.replace('_', ' ')}."
     }
 }

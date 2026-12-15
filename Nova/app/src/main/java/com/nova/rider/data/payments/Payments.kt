@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 import com.nova.rider.data.auth.NovaApi
 
 /**
- * How the rider can pay: cash always, card when the server has Stripe on, the trip's currency is
+ * How the rider pays: by card (riders can't pay cash), when the server has Stripe on, the trip's currency is
  * one it charges in, and the rider has a saved card (the server charges the newest one).
  */
 object Payments {
@@ -36,10 +36,12 @@ object Payments {
     val chargedCard: NovaApi.SavedCard? get() = cards.firstOrNull()
 
     suspend fun refresh() {
-        runCatching { NovaApi.paymentsConfig() }.onSuccess { config = it }
-        if (cardsEnabled) runCatching { NovaApi.paymentMethods() }.onSuccess { cards = it }
-        else cards = emptyList()
-        loaded = true
+        val gotConfig = runCatching { NovaApi.paymentsConfig() }.onSuccess { config = it }.isSuccess
+        val gotCards = if (cardsEnabled) runCatching { NovaApi.paymentMethods() }.onSuccess { cards = it }.isSuccess
+        else { cards = emptyList(); true }
+        // A failed read (no signal at app start) is tried again next time instead of leaving
+        // cards switched off for the whole session.
+        loaded = gotConfig && gotCards
     }
 
     suspend fun refreshIfNeeded() { if (!loaded) refresh() }
