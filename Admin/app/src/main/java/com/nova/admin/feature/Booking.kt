@@ -123,7 +123,7 @@ fun NdCallBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) Box(
-            Modifier.size(40.dp).clip(CircleShape).background(Nd.white.copy(alpha = .12f))
+            Modifier.size(40.dp).clip(CircleShape)
                 .clickable(role = Role.Button, onClickLabel = "Back", onClick = onBack)
                 .semantics { contentDescription = "Back" },
             contentAlignment = Alignment.Center,
@@ -346,7 +346,10 @@ fun PickupContent(
                     i, shown.size, s.primaryText,
                     listOfNotNull(s.secondaryText.ifBlank { null }, s.distanceMeters?.let { Fmt.km(it) + " away" }).joinToString(" · ").ifBlank { null },
                     minHeight = 64.dp,
-                    leading = { BlobIcon(NdShapes.gem, 40.dp, if (top) Nd.coralSoft else Nd.chip, NdIcons.pin, 20.dp, if (top) Nd.coralInk else Nd.ink) },
+                    leading = {
+                        val icon = if (Regex("(?i)universit|hospital|school|station|airport|mall|centre|center|college").containsMatchIn(s.primaryText)) NdIcons.building else NdIcons.pin
+                        BlobIcon(NdShapes.gem, 40.dp, if (top) Nd.coralSoft else Nd.chip, icon, 20.dp, if (top) Nd.coralInk else Nd.ink)
+                    },
                     trailing = if (top) ({ NdIcon(NdIcons.chevronRight, 20.dp, Nd.inkSoft) }) else null,
                     onClick = { onChoose(s) },
                 )
@@ -357,7 +360,7 @@ fun PickupContent(
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PickTile(
                 Modifier.weight(1f).fillMaxHeight(), Nd.indigoSoft, Nd.indigoInk, NdIcons.link, "Text them a\nlocation link",
-                if (canText) "They send their pin back" else "Not on a landline", Nd.indigoInk, canText, onTextLink,
+                if (canText) "They reply with a pin from their maps app" else "Not on a landline", Nd.indigoInk, canText, onTextLink,
             )
             var open by remember { mutableStateOf(false) }
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -1231,7 +1234,7 @@ fun ConfirmScreen(key: Confirm) {
         else AnnotatedString(if (failed) "“I'm sorry, every car near you is busy. Let me find you another one.”" else "“I'm sending it to a driver now. It usually takes under a minute.”"),
         stuck = failed || waiting,
         first = first, driver = driver,
-        phoneLine = if (landline) "This is a landline, so no texts" else "To ${Fmt.phone(phone)} · when you end the call",
+        phoneLine = if (landline) "This is a landline, so no texts" else "To ${Fmt.phone(phone)} · after the call",
         landline = landline, textIt = textIt, follow = follow, alert = alert,
         onEnd = {
             if (CallDraft.callStartedAt > 0) InCall.end(context)
@@ -1307,7 +1310,7 @@ fun ConfirmContent(
             HearRow(0, "Text the booking", phoneLine, NdIcons.message, Nd.indigoSoft, Nd.indigoInk, textIt, !landline, onText)
             HearRow(
                 1, "Follow it on my lock screen",
-                if (driver != null) "Shows when $driver is outside, so you can ring $first" else "Shows when the driver is outside",
+                if (driver != null) "Shows when $driver is outside" else "Shows when the driver is outside",
                 NdIcons.phone, Nd.indigoSoft, Nd.indigoInk, follow, true, onFollow,
             )
             HearRow(2, "Tell me if no driver takes it", "After 2 minutes", NdIcons.bell, Nd.coralSoft, Nd.coralInk, alert, true, onAlert)
@@ -1354,7 +1357,7 @@ fun NoDriversScreen() {
         waitFor = nextBusy?.let { Fmt.firstName(it.name.ifBlank { "the driver" }) },
         waitLine = nextBusy?.let { b -> (if (b.deciding) "Deciding on another trip" else "On a trip") + (etaMinutes(b.distanceMeters)?.let { " · $it min away" } ?: "") },
         canOffer = d.quote != null && pickup != null && d.dropoff != null && d.option != null,
-        say = "“All our cars are busy near you.${nearestMin?.let { " The next one is about $it minutes away." } ?: ""} Shall I book it?”",
+        say = "“All our cars are busy near you.${nearestMin?.let { " The next one is about $it minutes." } ?: ""} Shall I book it?”",
         busy = run.busy,
         onBack = { nav.back() },
         onAsk = { nextBusy?.phone?.let { Phone.dial(context, it) } ?: run.say("No number for this driver") },
@@ -1425,7 +1428,7 @@ fun NoDriversContent(
                 trailing = { NdPill("Ask", Nd.coralSoft, Nd.coralInk, onAsk, height = 40.dp, hPad = 14.dp, fontSize = 13) },
             )
             NdGroupRow(
-                i++, rows, "Offer it to every driver", "Nova keeps offering it, nearest first", minHeight = 68.dp,
+                i++, rows, "Offer it to every driver", "Every free driver can take it", minHeight = 68.dp,
                 leading = { BlobIcon(NdShapes.cookie, 44.dp, Nd.volt, NdIcons.send, 22.dp, Nd.voltInk) },
                 trailing = {
                     if (busy) LoadingIndicator(Modifier.size(32.dp), color = Nd.coral)
@@ -1514,10 +1517,12 @@ fun CallDroppedContent(
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Nd.redSoft)) {
             BackBlob(NdShapes.burst, 190.dp, Nd.red, Alignment.TopEnd, 50.dp, (-60).dp, .2f, Modifier.ndSpin())
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                BlobIcon(NdShapes.puffy, 56.dp, Nd.red, NdIcons.hangup, 26.dp, Nd.white)
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    NdLabel("Call ended" + (callLength?.let { " · $it in" } ?: ""), Nd.redInk)
-                    T("$first hung up before booking", nd(22, 1000, Nd.redInk, 26))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BlobIcon(NdShapes.puffy, 56.dp, Nd.red, NdIcons.hangup, 26.dp, Nd.white)
+                    Column(Modifier.weight(1f)) {
+                        NdLabel("Call ended" + (callLength?.let { " · $it in" } ?: ""), Nd.redInk)
+                        T("$first hung up before booking", nd(22, 1000, Nd.redInk, 26))
+                    }
                 }
                 T("Nothing is lost. What you had is saved below, so the call back takes seconds.", nd(14, 700, Nd.redInk, 19))
             }
@@ -1590,8 +1595,8 @@ fun OfflineContent(
         top = 44.dp, gap = 10.dp, bottomSpace = 10.dp,
         bottomBar = {
             NdBottomBar {
-                BarAction("Call a driver", NdIcons.phone, Btn.Field, 1f, onClick = onDrivers)
-                BarAction(if (saved.isNotEmpty() && online) "Send now" else "Try again", NdIcons.repeat, Btn.Filled, 1.2f, busy = busy, onClick = onRetry)
+                BarAction("Call a driver", NdIcons.phone, Btn.Field, 1.16f, onClick = onDrivers)
+                BarAction(if (saved.isNotEmpty() && online) "Send now" else "Try again", NdIcons.repeat, Btn.Filled, 1.34f, busy = busy, onClick = onRetry)
             }
         },
     ) {
@@ -1648,8 +1653,10 @@ fun OfflineContent(
                         val who = b.callerName.ifBlank { Fmt.phone(b.callerPhone) }
                         BlobText(NdShapes.puffy, 40.dp, Nd.indigoSoft, Nd.indigoInk, Fmt.initials(who))
                         Column(Modifier.weight(1f)) {
-                            T("$who · ${Fmt.time(Instant.ofEpochMilli(b.savedAt).toString())}", nd(15, 900, Nd.ink), ellipsis = true)
-                            T("${b.pickup.name} → ${b.dropoff.name} · ${b.productName}", nd(13, 600, Nd.inkSoft), ellipsis = true)
+                            val at = Instant.ofEpochMilli(b.savedAt).atZone(java.time.ZoneId.systemDefault())
+                                .format(java.time.format.DateTimeFormatter.ofPattern("h:mm"))
+                            T("$who · $at", nd(15, 900, Nd.ink), maxLines = 2)
+                            T("${b.pickup.name} → ${b.dropoff.name} · ${b.productName}", nd(13, 600, Nd.inkSoft), maxLines = 3)
                         }
                         NdTag("Waiting to send", Nd.chip, Nd.ink, NdIcons.clock)
                     }

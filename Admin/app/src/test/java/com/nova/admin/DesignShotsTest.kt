@@ -208,7 +208,7 @@ class DesignShotsTest {
         DispatchDriver("sp", "Sione Pulu", vehicle = "Hyundai Ioniq", plate = "NZT771", distanceMeters = 2100),
         DispatchDriver("tw", "Tama Walker", distanceMeters = 2500, onTrip = true),
         DispatchDriver("lh", "Lena Hart", distanceMeters = 3400),
-        DispatchDriver("jm", "Jo Moana", distanceMeters = 3800, onTrip = true),
+        DispatchDriver("jm", "Jo Moana", distanceMeters = 3800),
     )
     private val dispatchSpots = mapOf(
         "rk" to Offset(218f, 82f), "sp" to Offset(84f, 205f), "tw" to Offset(141f, 47f), "lh" to Offset(330f, 178f), "jm" to Offset(32f, 94f),
@@ -227,7 +227,7 @@ class DesignShotsTest {
             name = "Mere Tane", clock = "On call · 1:52", live = true, ok = true, title = "Rawiri said yes",
             sub = "Trip NV-2481 · Kelburn Park → Hospital", readLabel = "Booked · read this to Mere",
             read = readBack("Rawiri", "white Prius, LKP 482", "Kelburn Park", 4, "$16.90 cash"),
-            stuck = false, first = "Mere", driver = "Rawiri", phoneLine = "To 021 555 0142 · when you end the call",
+            stuck = false, first = "Mere", driver = "Rawiri", phoneLine = "To 021 555 0142 · after the call",
             landline = false, textIt = true, follow = true, alert = true,
         )
     }
@@ -236,7 +236,7 @@ class DesignShotsTest {
         NoDriversContent(
             sub = "Tom Black · Karori → CBD", area = "Karori", nearest = "Nearest free: 14 min",
             waitFor = "Sione", waitLine = "On a trip · 6 min away", canOffer = true,
-            say = "“All our cars are busy near you. The next one is about 14 minutes away. Shall I book it?”", busy = false,
+            say = "“All our cars are busy near you. The next one is about 14 minutes. Shall I book it?”", busy = false,
         )
     }
 
@@ -258,7 +258,7 @@ class DesignShotsTest {
         val hospital = PlaceDetails(name = "Hospital", lat = -41.31, lng = 174.78)
         OfflineContent(
             date = "Mon 14 Dec", online = false, lostAgo = "0:42",
-            saved = listOf(SavedBooking("s1", System.currentTimeMillis(), "Mere Tane", "+6421448920", kelburn, hospital, "go", "Go", null, false)),
+            saved = listOf(SavedBooking("s1", java.time.LocalDate.now().atTime(10, 43).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), "Mere Tane", "+6421448920", kelburn, hospital, "go", "Go", null, false)),
             busy = false,
         )
     }

@@ -386,13 +386,15 @@ fun Modifier.ndPulse(second: Boolean = false, millis: Int = 1800): Modifier = co
 
 /** nd-orbit: a full turn every 28 s, linear. Returns degrees. */
 @Composable
-fun rememberOrbit(millis: Int = 28_000): Float = rememberClock(millis) * 360f
+fun rememberOrbit(millis: Int = 28_000): Float =
+    // The canvas pictures catch CSS animations at their first frame, so previews start the orbit there too.
+    if (LocalNdPreview.current) 0f else rememberClock(millis) * 360f
 
 private val SlideEase = CubicBezierEasing(.65f, 0f, .35f, 1f)
 
 /** nd-slide: slides its own width from -100% to +340% every 1.6 s (the indeterminate bar). */
 fun Modifier.ndSlide(): Modifier = composed {
-    val p = SlideEase.transform(rememberClock(1600))
+    val p = if (LocalNdPreview.current) SlideEase.transform(.12f) else SlideEase.transform(rememberClock(1600))
     graphicsLayer { translationX = size.width * (-1f + 4.4f * p) }
 }
 
