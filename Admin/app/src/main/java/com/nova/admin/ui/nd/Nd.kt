@@ -281,6 +281,8 @@ fun BlobIcon(
 /** Linear 0..1 clock repeating every [millis] ms, starting [delayMillis] late (CSS animation-delay). */
 @Composable
 fun rememberClock(millis: Int, delayMillis: Int = 0): Float {
+    // Screenshot tests show the first frame, as the canvas does when it is captured.
+    if (LocalNdPreview.current) return 0f
     val t = rememberInfiniteTransition(label = "clock")
     val p by t.animateFloat(
         0f, 1f,
@@ -327,26 +329,20 @@ fun rememberMorph(a: NdPolygon, b: NdPolygon, millis: Int): NdPolygon {
     return if (back) b.lerp(a, e) else a.lerp(b, e)
 }
 
-/** nd-pulse / nd-pulse2: scale .6 -> 1.5 and fade .55 -> 0 every 1.8 s. */
+/** nd-pulse / nd-pulse2: scale .6 -> 1.5 and fade .55 -> 0 every 1.8 s, ease-out; the second .9 s late. */
 fun Modifier.ndPulse(second: Boolean = false): Modifier = composed {
-    val t = rememberInfiniteTransition(label = "pulse")
-    val p by t.animateFloat(
-        0f, 1f,
-        infiniteRepeatable(
-            tween(1800, easing = CubicBezierEasing(0f, 0f, .58f, 1f)),
-            initialStartOffset = StartOffset(if (second) 900 else 0),
-        ),
-        label = "pulse",
-    )
+    val p = rememberClock(1800, if (second) 900 else 0)
     graphicsLayer {
-        val k = .6f + .9f * p
-        scaleX = k; scaleY = k; alpha = .55f * (1f - p)
+        val e = CubicBezierEasing(0f, 0f, .58f, 1f).transform(p)
+        val k = .6f + .9f * e
+        scaleX = k; scaleY = k; alpha = .55f * (1f - e)
     }
 }
 
 /** Progress (0..1) along an offset-path, repeating every [millis]. */
 @Composable
 fun rememberTravel(millis: Int, easing: androidx.compose.animation.core.Easing = LinearEasing, delayMillis: Int = 0): Float {
+    if (LocalNdPreview.current) return 0f
     val t = rememberInfiniteTransition(label = "travel")
     val p by t.animateFloat(
         0f, 1f,

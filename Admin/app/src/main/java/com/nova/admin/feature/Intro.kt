@@ -425,7 +425,8 @@ fun VerifyScreen(key: Verify, startCode: String = "", startWait: Int = 30) {
     val run = rememberRunner()
     var code by rememberSaveable { mutableStateOf(startCode) }
     var wait by remember { mutableIntStateOf(startWait) }
-    LaunchedEffect(wait) { if (wait > 0) { delay(1000); wait-- } }
+    val preview = LocalNdPreview.current
+    LaunchedEffect(wait) { if (!preview && wait > 0) { delay(1000); wait-- } }
     fun verify() {
         if (code.length != 6) { run.say("Type all 6 digits"); return }
         run.run(onError = { code = "" }) {
