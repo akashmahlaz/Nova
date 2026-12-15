@@ -650,4 +650,95 @@ class DesignShotsTest {
             ActivityActions(),
         )
     }
+
+    // Batch 7
+
+    @Test fun lostProperty() = shot("LostProperty") {
+        LostPropertyContent(
+            LostView(
+                sub = "4 items · kept 30 days",
+                hero = LostHero("Likely match", "Tom Black called about a black umbrella", "Lena found one after the 10:30 trip to Miramar.", "Call Tom", "Ask Lena to drop it", NdIcons.phone),
+                lines = listOf(
+                    LostLine("1", "Black umbrella", "Lena's car · after 10:30 trip", "Found", Nd.voltSoft, Nd.voltSoftInk, NdShapes.gem, Nd.voltSoft, Nd.voltSoftInk),
+                    LostLine("2", "Phone, blue case", "Rider asked at 9:05", "Lost", Nd.redSoft, Nd.redInk, NdShapes.cookie, Nd.chip, Nd.ink),
+                    LostLine("3", "Child's backpack", "At the office since Sat", "At office", Nd.chip, Nd.ink, NdShapes.flower, Nd.chip, Nd.ink),
+                    LostLine("4", "House keys", "Back with Aroha Ngata", "Returned", Nd.greenSoft, Nd.greenInk, NdShapes.puffy, Nd.greenSoft, Nd.greenInk),
+                ),
+            ),
+            LostActions(),
+        )
+    }
+
+    @Test fun feedback() = shot("Feedback") {
+        FeedbackContent(
+            FeedbackView(
+                sub = "Ratings and complaints",
+                tiles = listOf(
+                    FeedbackTile("4.9★", "This week", "212 ratings", Nd.voltSoft, Nd.voltSoftInk),
+                    FeedbackTile("1", "Complaint open", "Answer by 5 PM", Nd.redSoft, Nd.redInk),
+                ),
+                card = FeedbackCard(
+                    "t", "TB", NdShapes.puffy, "Tom Black · 2★", "Lambton Quay → Miramar · Lena · 8:05", "Open",
+                    "“The driver went the long way round the bays. It cost $6 more than usual.”",
+                    "Route was 3.1 km longer than the quickest", "021", "r", primary = "Refund $6", tripLabel = "Tell Lena",
+                ),
+                label = "Kind words · 6 today",
+                lines = listOf(
+                    FeedbackLine("a", "MT", NdShapes.puffy, "Mere Tane · 5★", "“Rawiri helped me with my walker”"),
+                    FeedbackLine("b", "AN", NdShapes.flower, "Aroha Ngata · 5★", "“Fast pickup in the rain”"),
+                ),
+            ),
+            FeedbackActions(),
+        )
+    }
+
+    @Test fun broadcast() = shot("Broadcast") {
+        BroadcastContent(
+            BroadcastView(
+                audiences = listOf("Online · 19", "Free now · 12", "Electric · 6", "Airport queue · 5"),
+                audience = 0,
+                message = "Two cruise ships in at 2 PM. Head to Aotea Quay if you're free after 1:30.",
+                preset = null, count = 19,
+            ),
+            BroadcastActions(),
+        )
+    }
+
+    @Test fun queues() = shot("Queues") {
+        QueuesContent(
+            QueuesView(
+                card = QueueCard(
+                    NdIcons.plane, "Wellington Airport", "5 cars · next flights 11:05 and 11:20",
+                    listOf(QueueRow("a", "Anil Shah", "waiting 24 min"), QueueRow("l", "Lena Wu", "18 min"), QueueRow("w", "Wiremu Tipene", "9 min")),
+                    "+ 2 more · first in line gets the next airport call",
+                ),
+                ranks = listOf(
+                    RankLine("Railway Station rank", "2 cars · longest wait 11 min", 2, NdShapes.gem),
+                    RankLine("Courtenay Place rank", "No cars · busy after 10 PM", 0, NdShapes.puffy),
+                ),
+                note = null,
+            ),
+            QueuesActions(),
+        )
+    }
+
+    @Test fun settings() = shot("Settings") {
+        SettingsContent(
+            SettingsView(
+                "Aroha Rangi · Dispatcher",
+                listOf(
+                    SettingGroup("Calls", listOf(
+                        SettingRow(NdIcons.phone, "Ring on this phone", "Nova line 04 380 1000", true),
+                        SettingRow(recordIcon, "Record calls", "Callers hear a short notice first", true),
+                        SettingRow(NdIcons.bell, "Alert sound", "Loud for SOS, soft for the rest"),
+                    )),
+                    SettingGroup("Screen", listOf(
+                        SettingRow(NdIcons.eye, "Bigger text", "For long shifts", false),
+                        SettingRow(NdIcons.fingerprint, "Unlock with fingerprint", "After 5 min away", true),
+                    )),
+                ),
+            ),
+            SettingsActions(),
+        )
+    }
 }
