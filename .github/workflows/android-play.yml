@@ -1,18 +1,20 @@
-# Builds signed release bundles (AAB) of the Nova rider and driver apps and uploads them to
-# Google Play with fastlane supply (Google Play Developer API).
+# Builds signed release bundles (AAB) of the Nova rider, driver and admin apps and uploads them
+# to Google Play with fastlane supply (Google Play Developer API).
 #
 # Push to main (app folders changed) -> internal testing track.
 # Run manually (Actions > Android to Google Play > Run workflow) to pick the app and the track.
 #
 # Repository secrets (Settings > Secrets and variables > Actions):
 #   PLAY_SERVICE_ACCOUNT_JSON     Play service account key, whole JSON file
-#   NOVA_UPLOAD_KEYSTORE_BASE64   upload keystore (release-key.jks), base64: `base64 -i release-key.jks`
-#   NOVA_KEYSTORE_PASSWORD        keystore.password
+#   NOVA_UPLOAD_KEYSTORE_BASE64   rider/driver upload keystore (Nova/app/release-key.jks), base64
+#   ADMIN_UPLOAD_KEYSTORE_BASE64  admin upload keystore (Admin/admin.jks), base64
+#   NOVA_KEYSTORE_PASSWORD        keystore.password (same for all three apps)
 #   NOVA_KEY_ALIAS                key.alias
 #   NOVA_KEY_PASSWORD             key.password
 #   MAPS_API_KEY                  optional, Maps SDK for Android key
 #   GOOGLE_SERVICES_JSON_RIDER    optional, google-services.json for com.nova.kiwiriders (FCM)
 #   GOOGLE_SERVICES_JSON_DRIVER   optional, google-services.json for com.nova.drivers (FCM)
+#   GOOGLE_SERVICES_JSON_ADMIN    optional, google-services.json for com.nova.admin (FCM)
 name: Android to Google Play
 
 on:
@@ -21,13 +23,14 @@ on:
     paths:
       - 'Nova/**'
       - 'NovaDriver/**'
+      - 'Admin/**'
       - '.github/workflows/android-play.yml'
   workflow_dispatch:
     inputs:
       app:
         description: Which app
         type: choice
-        options: [both, rider, driver]
+        options: [both, rider, driver, admin]
         default: both
       track:
         description: Play track
@@ -52,15 +55,20 @@ jobs:
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           NOVA_UPLOAD_KEYSTORE_BASE64: ${{ secrets.NOVA_UPLOAD_KEYSTORE_BASE64 }}
+          ADMIN_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ADMIN_UPLOAD_KEYSTORE_BASE64 }}
           NOVA_KEYSTORE_PASSWORD: ${{ secrets.NOVA_KEYSTORE_PASSWORD }}
           NOVA_KEY_ALIAS: ${{ secrets.NOVA_KEY_ALIAS }}
           NOVA_KEY_PASSWORD: ${{ secrets.NOVA_KEY_PASSWORD }}
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+          APP: ${{ inputs.app || 'both' }}
         run: |
           missing=0
           for n in PLAY_SERVICE_ACCOUNT_JSON NOVA_UPLOAD_KEYSTORE_BASE64 NOVA_KEYSTORE_PASSWORD NOVA_KEY_ALIAS NOVA_KEY_PASSWORD; do
             if [ -z "${!n}" ]; then echo "::error title=Missing secret::$n"; missing=1; else echo "::notice title=Secret present::$n"; fi
           done
+          if [ "$APP" = "admin" ] || [ "$APP" = "both" ]; then
+            if [ -z "$ADMIN_UPLOAD_KEYSTORE_BASE64" ]; then echo "::warning title=Optional secret missing::ADMIN_UPLOAD_KEYSTORE_BASE64 (admin build will fail)"; fi
+          fi
           if [ -z "$MAPS_API_KEY" ]; then echo "::warning title=Optional secret missing::MAPS_API_KEY (map shows the drawn backdrop)"; fi
           exit $missing
 
@@ -79,10 +87,12 @@ jobs:
         run: |
           rider='{"app":"rider","dir":"Nova","package":"com.nova.kiwiriders"}'
           driver='{"app":"driver","dir":"NovaDriver","package":"com.nova.drivers"}'
+          admin='{"app":"admin","dir":"Admin","package":"com.nova.admin"}'
           case "$APP" in
             rider)  list="[$rider]" ;;
             driver) list="[$driver]" ;;
-            *)      list="[$rider,$driver]" ;;
+            admin)  list="[$admin]" ;;
+            *)      list="[$rider,$driver,$admin]" ;;
           esac
           echo "matrix={\"include\":$list}" >> "$GITHUB_OUTPUT"
 
@@ -109,38 +119,44 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Write google-services.json (optional FCM config)
+        # Each app gets only its own file. The per-app files Google exports can also list the
+        # other apps' packages; writing every secret into every app made the last write win.
         env:
-          GOOGLE_SERVICES_JSON_RIDER: ${{ secrets.GOOGLE_SERVICES_JSON_RIDER }}
-          GOOGLE_SERVICES_JSON_DRIVER: ${{ secrets.GOOGLE_SERVICES_JSON_DRIVER }}
+          RIDER: ${{ secrets.GOOGLE_SERVICES_JSON_RIDER }}
+          DRIVER: ${{ secrets.GOOGLE_SERVICES_JSON_DRIVER }}
+          ADMIN: ${{ secrets.GOOGLE_SERVICES_JSON_ADMIN }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON_RIDER" ]; then
-            echo "$GOOGLE_SERVICES_JSON_RIDER" > "${{ matrix.dir }}/app/google-services.json"
-          fi
-          if [ -n "$GOOGLE_SERVICES_JSON_DRIVER" ]; then
-            echo "$GOOGLE_SERVICES_JSON_DRIVER" > "${{ matrix.dir }}/app/google-services.json"
+          case "${{ matrix.app }}" in
+            rider)  json="$RIDER" ;;
+            driver) json="$DRIVER" ;;
+            admin)  json="$ADMIN" ;;
+          esac
+          if [ -n "$json" ]; then
+            echo "$json" > "${{ matrix.dir }}/app/google-services.json"
           fi
 
       - name: Write signing key and local.properties
         env:
           NOVA_UPLOAD_KEYSTORE_BASE64: ${{ secrets.NOVA_UPLOAD_KEYSTORE_BASE64 }}
+          ADMIN_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ADMIN_UPLOAD_KEYSTORE_BASE64 }}
           NOVA_KEYSTORE_PASSWORD: ${{ secrets.NOVA_KEYSTORE_PASSWORD }}
           NOVA_KEY_ALIAS: ${{ secrets.NOVA_KEY_ALIAS }}
           NOVA_KEY_PASSWORD: ${{ secrets.NOVA_KEY_PASSWORD }}
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: |
-          echo "$NOVA_UPLOAD_KEYSTORE_BASE64" | base64 -d > "${{ matrix.dir }}/app/release-key.jks"
-          # The driver app reads the signing passwords from Nova/local.properties and the API URL
-          # from its own, so both files get the same values.
-          for d in Nova NovaDriver; do
-            {
-              echo "keystore.password=$NOVA_KEYSTORE_PASSWORD"
-              echo "key.alias=$NOVA_KEY_ALIAS"
-              echo "key.password=$NOVA_KEY_PASSWORD"
-              # Production API, pinned here so release builds can never point at an old server.
-              echo "nova.api.base.url=https://api.novataxis.co.nz"
-              if [ -n "$MAPS_API_KEY" ]; then echo "MAPS_API_KEY=$MAPS_API_KEY"; fi
-            } > "$d/local.properties"
-          done
+          if [ "${{ matrix.app }}" = "admin" ]; then
+            echo "$ADMIN_UPLOAD_KEYSTORE_BASE64" | base64 -d > "${{ matrix.dir }}/app/release-key.jks"
+          else
+            echo "$NOVA_UPLOAD_KEYSTORE_BASE64" | base64 -d > "${{ matrix.dir }}/app/release-key.jks"
+          fi
+          {
+            echo "keystore.password=$NOVA_KEYSTORE_PASSWORD"
+            echo "key.alias=$NOVA_KEY_ALIAS"
+            echo "key.password=$NOVA_KEY_PASSWORD"
+            # Production API, pinned here so release builds can never point at an old server.
+            echo "nova.api.base.url=https://api.novataxis.co.nz"
+            if [ -n "$MAPS_API_KEY" ]; then echo "MAPS_API_KEY=$MAPS_API_KEY"; fi
+          } > "${{ matrix.dir }}/local.properties"
           echo "VERSION_CODE=$(( 100 + VERSION_CODE ))" >> "$GITHUB_ENV"
 
       - name: Build release bundle
@@ -185,4 +201,6 @@ jobs:
 
       - name: Remove signing files
         if: always()
-        run: rm -f Nova/app/release-key.jks NovaDriver/app/release-key.jks Nova/local.properties NovaDriver/local.properties
+        run: |
+          rm -f Nova/app/release-key.jks NovaDriver/app/release-key.jks Admin/app/release-key.jks
+          rm -f Nova/local.properties NovaDriver/local.properties Admin/local.properties

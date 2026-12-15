@@ -42,7 +42,7 @@ Every step marked **(paid)** creates a billable resource. Review the plan first.
    gh variable set AWS_REGION --body "ap-southeast-6"
    ```
 
-6. **Domain.** Create an `A` record `api.<domain>` → `terraform output -raw api_public_ip`. Then set `/nova/prod/API_DOMAIN` to `api.<domain>`, and run the workflow again (`workflow_dispatch`). Caddy gets the certificate on the first request. Also set the `NOVA_API_BASE_URL` GitHub secret used by the Play build to `https://api.<domain>`.
+6. **Domain.** Create an `A` record `api.<domain>` → `terraform output -raw api_public_ip`. Then set `/nova/prod/API_DOMAIN` to `api.<domain>`, and run the workflow again (`workflow_dispatch`). Caddy gets the certificate on the first request. No `NOVA_API_BASE_URL` GitHub secret is needed: the Play build pins the API URL in `Nova/local.properties` / `NovaDriver/local.properties` (`nova.api.base.url`).
 
 7. **First deploy.** Push to `main`, or run **Server test and deploy** from the Actions tab. The first run also creates `/opt/nova/.env`.
 

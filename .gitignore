@@ -115,3 +115,12 @@ pnpm-debug.log*
 
 .vercel
 .env*
+handover.config.md
+
+# --- Firebase config ---
+# Injected at build time from GitHub secrets (GOOGLE_SERVICES_JSON_*) by android-play.yml.
+# Local copies are dropped in by hand; never commit them.
+google-services.json
+
+# Admin app (Android Studio); the project only needs gradle + app sources in git.
+Admin/.idea/
