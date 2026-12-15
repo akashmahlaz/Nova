@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.Admin" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Compose draws everything; this only sets the window before the first frame. -->
+    <style name="Theme.NovaDesk" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/desk_background</item>
+    </style>
 </resources>
