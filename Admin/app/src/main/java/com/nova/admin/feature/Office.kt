@@ -226,7 +226,7 @@ fun MoreContent(v: MoreView, a: MoreActions) {
             BlobText(NdShapes.gem, 60.dp, Nd.coral, Nd.white, initialsOf(v.name))
             Column(Modifier.weight(1f)) {
                 T(v.name, nd(20, 1000, Nd.coralInk, 24), ellipsis = true)
-                T(v.role, nd(13, 700, Nd.coralInk), ellipsis = true)
+                T(v.role, nd(13, 700, Nd.coralInk))
                 T(v.shift, nd(13, 700, Nd.coralInk, wide = true), Modifier.padding(top = 2.dp), ellipsis = true)
             }
             NdPill("End shift", Nd.coral, Nd.white, a.endShift, height = 44.dp, hPad = 14.dp, fontSize = 13)
@@ -589,9 +589,9 @@ fun FaresContent(v: FaresView, a: FaresActions) {
                 Art {
                     svgPath("M0 40 C60 20 90 60 140 50 S220 10 260 30 S330 70 358 50 V148 H0z", Nd.mapLand)
                     svgPath("M40 70 C80 50 140 80 170 70 S250 55 300 90 L280 140 H60z", Nd.coral, alpha = .18f)
-                    svgPath("M40 70 C80 50 140 80 170 70 S250 55 300 90 L280 140 H60z", Nd.coral, 2f, dash = floatArrayOf(6f, 6f))
+                    svgPath("M40 70 C80 50 140 80 170 70 S250 55 300 90 L280 140 H60z", Nd.coral, 2f, dash = floatArrayOf(6f, 6f), alpha = .18f)
                     svgPath("M220 100 l40 -10 l20 30 l-50 12z", Nd.indigo, alpha = .25f)
-                    svgPath("M220 100 l40 -10 l20 30 l-50 12z", Nd.indigo, 2f)
+                    svgPath("M220 100 l40 -10 l20 30 l-50 12z", Nd.indigo, 2f, alpha = .25f)
                 }
             }
             Box(Modifier.padding(start = 14.dp, top = 12.dp).height(28.dp).clip(CircleShape).background(Nd.bg).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
@@ -938,7 +938,7 @@ fun VoiceContent(back: () -> Unit = {}, soon: () -> Unit = {}) {
                 }
                 T("Still asking: street in Karori, and a name for the booking.", nd(12, 700, Nd.inkSoft, 16))
             }
-            VSpace(12.dp)
+            VSpace(30.dp)
             NdPill("Take over the call", Nd.coral, Nd.white, soon, Modifier.fillMaxWidth(), height = 64.dp, radius = 22.dp, fontSize = 17, weight = 1000, icon = NdIcons.headset, iconSize = 22.dp, gap = 10.dp)
             VSpace(8.dp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -951,7 +951,7 @@ fun VoiceContent(back: () -> Unit = {}, soon: () -> Unit = {}) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
                 ) { NdIcon(NdIcons.check, 18.dp, Nd.ink); T("Approve trip", nd(14, 900, Nd.ink)) }
             }
-            VSpace(14.dp)
+            VSpace(8.dp)
             T("Nova Voice books nothing by itself. Every trip waits for your Approve. This is an example: it needs a phone line Nova controls and Bhavya's OK on recording calls.", nd(12, 700, Nd.inkSoft, 16), Modifier.padding(horizontal = 4.dp))
         }
     }
@@ -1001,7 +1001,7 @@ fun AccountsContent(back: () -> Unit = {}) {
 // ---------------------------------------------------------------------------------------------
 // 44 Activity
 
-data class ActivityLine(val id: String, val time: String, val who: String, val what: String, val note: String?, val tag: String?, val shape: NdPolygon, val fill: Color, val ink: Color)
+data class ActivityLine(val id: String, val time: String, val who: String, val initials: String, val what: String, val note: String?, val tag: String?, val shape: NdPolygon, val fill: Color, val ink: Color)
 
 data class ActivityView(val chip: Int, val me: String, val lines: List<ActivityLine>, val loading: Boolean = false, val wider: String? = null)
 
@@ -1054,7 +1054,7 @@ fun ActivityScreen() {
                 ActivityLine(
                     e.id,
                     Fmt.instant(e.createdAt)?.atZone(zone)?.let { t -> if (chip == 0) t.format(clock12) else t.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)) } ?: "",
-                    who, e.summary.replaceFirstChar { it.lowercase() }, e.reason?.let { "Reason: $it" }, tag,
+                    who, initialsOf(e.adminName.ifBlank { who }), e.summary.replaceFirstChar { it.lowercase() }, e.reason?.let { "Reason: $it" }, tag,
                     shapeFor(e.adminId), if (tag != null && !mine) Nd.coral else if (mine) Nd.coralSoft else Nd.chip,
                     if (tag != null && !mine) Nd.white else if (mine) Nd.coralInk else Nd.ink,
                 )
@@ -1092,7 +1092,7 @@ fun ActivityContent(v: ActivityView, a: ActivityActions) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     T(l.time, nd(12, 900, Nd.inkSoft, wide = true), Modifier.width(44.dp).padding(top = 10.dp), maxLines = 1)
                     Column(Modifier.fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        BlobText(l.shape, 36.dp, l.fill, l.ink, initialsOf(l.who).take(2))
+                        BlobText(l.shape, 36.dp, l.fill, l.ink, l.initials)
                         if (i < v.lines.size - 1) Box(Modifier.padding(top = 4.dp).width(2.dp).weight(1f).background(Nd.line))
                     }
                     Column(Modifier.weight(1f).padding(top = 2.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -640,11 +640,11 @@ class DesignShotsTest {
             ActivityView(
                 chip = 0, me = "Aroha",
                 lines = listOf(
-                    ActivityLine("1", "10:44", "Aroha", "saved a draft booking for Mere Tane", "Call dropped at 0:31", null, NdShapes.gem, Nd.coralSoft, Nd.coralInk),
-                    ActivityLine("2", "10:32", "Aroha", "changed a fare from $18.40 to $16.90", "Reason: regular rider discount", "Fare change", NdShapes.gem, Nd.coralSoft, Nd.coralInk),
-                    ActivityLine("3", "10:05", "Bhavya", "refunded $12.00 to Tom Black", "Trip NV-2270 · longer route", "Refund", NdShapes.burst, Nd.coral, Nd.white),
-                    ActivityLine("4", "9:50", "Tama", "signed in on a new phone", "Pixel 9 · Lower Hutt", null, NdShapes.cookie, Nd.chip, Nd.ink),
-                    ActivityLine("5", "9:12", "Aroha", "approved Anaru Hohaia's licence photo", null, null, NdShapes.gem, Nd.coralSoft, Nd.coralInk),
+                    ActivityLine("1", "10:44", "Aroha", "AR", "saved a draft booking for Mere Tane", "Call dropped at 0:31", null, NdShapes.gem, Nd.coralSoft, Nd.coralInk),
+                    ActivityLine("2", "10:32", "Aroha", "AR", "changed a fare from $18.40 to $16.90", "Reason: regular rider discount", "Fare change", NdShapes.gem, Nd.coralSoft, Nd.coralInk),
+                    ActivityLine("3", "10:05", "Bhavya", "BS", "refunded $12.00 to Tom Black", "Trip NV-2270 · longer route", "Refund", NdShapes.burst, Nd.coral, Nd.white),
+                    ActivityLine("4", "9:50", "Tama", "TK", "signed in on a new phone", "Pixel 9 · Lower Hutt", null, NdShapes.cookie, Nd.chip, Nd.ink),
+                    ActivityLine("5", "9:12", "Aroha", "AR", "approved Anaru Hohaia's licence photo", null, null, NdShapes.gem, Nd.coralSoft, Nd.coralInk),
                 ),
             ),
             ActivityActions(),
