@@ -12,7 +12,9 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.size
+import com.nova.admin.data.AdminServiceArea
 import com.nova.admin.data.DeskPrefs
+import com.nova.admin.data.RateCard
 import com.nova.admin.data.DispatchDriver
 import com.nova.admin.data.FareOption
 import com.nova.admin.data.PlaceDetails
@@ -537,6 +539,115 @@ class DesignShotsTest {
                 ),
             ),
             InboxActions(),
+        )
+    }
+
+    // ---------- batch 6: the office pages ----------
+
+    @Test fun more() = shot("More") {
+        Box(Modifier.fillMaxSize()) {
+            MoreContent(
+                MoreView(
+                    name = "Aroha Rangi", role = "Dispatcher · 7 AM to 3 PM", shift = "4:18 left · 38 calls taken",
+                    tiles = moreTiles("84 trips", "$1,180 cash out", "From $4.50", "2 on now", "9 today", "1 alert", true),
+                    badges = mapOf("Feedback" to 3),
+                ),
+                MoreActions(),
+            )
+            NdTabBar(DeskTab.Desk, {}, {}, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+
+    @Test fun reports() = shot("Reports") {
+        val hours = listOf("7", "8", "9", "10", "11", "12", "1", "2")
+        val heights = listOf(61f, 96f, 74f, 48f, 34f, 39f, 56f, 43f)
+        ReportsContent(
+            ReportsView(
+                sub = "Mon 14 Dec · up to 10:42 AM", fares = "$3,412", faresNote = "84 trips · up 12% on last Monday",
+                answer = "9 s" to "to answer a call", answerNote = "Goal: under 15 s",
+                pickup = "6 min" to "to pickup", pickupNote = "Goal: under 8 min",
+                busiest = "Busiest 8–9 AM · 22",
+                bars = hours.mapIndexed { i, h -> HourBar(h, heights[i] / 96f, i == 1, i in 0..3) },
+                small = listOf("3" to "calls missed", "2" to "trips cancelled", "4.9★" to "rider rating"),
+            ),
+        ) {}
+    }
+
+    @Test fun money() = shot("Money") {
+        MoneyContent(
+            MoneyView(
+                cash = "$1,180", cashNote = "From 52 cash trips", card = "$6,920", payout = "Friday payout",
+                payoutNote = "$5,410 to 17 drivers, less their cash",
+                lines = listOf(
+                    CashLine("1", "RK", NdShapes.cookie, "Rawiri Kereama", 7, "$186"),
+                    CashLine("2", "SP", NdShapes.puffy, "Sione Pulu", 5, "$142"),
+                    CashLine("3", "WT", NdShapes.gem, "Wiremu Tipene", 4, "$98"),
+                ),
+            ),
+            MoneyActions(),
+        )
+    }
+
+    @Test fun fares() = shot("Fares") {
+        fun rc(id: String, name: String) = RateCard(id, name)
+        FaresContent(
+            FaresView(
+                areas = listOf(AdminServiceArea("w", "Wellington and Hutt Valley", active = true)),
+                area = AdminServiceArea("w", "Wellington and Hutt Valley", active = true),
+                lines = listOf(
+                    FareLine(rc("ev", "Electric"), "Electric", "$4.50 + $2.80/km · min $12", NdIcons.sparkle, true),
+                    FareLine(rc("go", "Go"), "Go", "$4.50 + $2.60/km · min $11", NdIcons.car, false),
+                    FareLine(rc("comfort", "Comfort"), "Comfort", "$6.00 + $3.10/km · min $15", NdIcons.star, false),
+                    FareLine(rc("xl", "XL"), "XL · 6 seats", "$8.00 + $3.60/km · min $20", NdIcons.people, false),
+                ),
+                busy = false, busySub = "Off · callers always get the normal fare",
+            ),
+            FaresActions(),
+        )
+    }
+
+    @Test fun team() = shot("Team") {
+        TeamContent(
+            TeamView(
+                lines = listOf(
+                    TeamLine("b", "BS", NdShapes.burst, Nd.coral, Nd.white, "Bhavya Sahota", "Owner · everything", false, "Off"),
+                    TeamLine("a", "AR", NdShapes.gem, Nd.coralSoft, Nd.coralInk, "Aroha Rangi", "Dispatcher · you", true, "On shift"),
+                    TeamLine("s", "SM", NdShapes.cookie, Nd.indigoSoft, Nd.indigoInk, "Sam Morrow", "Dispatcher · nights", false, "Off"),
+                    TeamLine("k", "KT", NdShapes.flower, Nd.voltSoft, Nd.voltSoftInk, "Kiri Toa", "Dispatcher · weekends", true, "On shift"),
+                ),
+                can = teamCan,
+            ),
+            TeamActions(),
+        )
+    }
+
+    @Test fun sos() = shot("SOS") {
+        SosContent(
+            SosView(
+                id = "1", kicker = "Driver SOS · 0:14 ago", title = "Rawiri needs help", where = "Salamanca Rd, Kelburn · moving slowly",
+                tripTitle = "Mere Tane · Kelburn Park → Hospital", tripSub = "White Prius LKP482", first = "Rawiri", canCall = true,
+            ),
+            SosActions(),
+        )
+    }
+
+    @Test fun voice() = shot("Voice") { VoiceContent() }
+
+    @Test fun accounts() = shot("Accounts") { AccountsContent() }
+
+    @Test fun activity() = shot("Activity") {
+        ActivityContent(
+            ActivityView(
+                chip = 0, me = "Aroha",
+                lines = listOf(
+                    ActivityLine("1", "10:44", "Aroha", "saved a draft booking for Mere Tane", "Call dropped at 0:31", null, NdShapes.gem, Nd.coralSoft, Nd.coralInk),
+                    ActivityLine("2", "10:32", "Aroha", "changed a fare from $18.40 to $16.90", "Reason: regular rider discount", "Fare change", NdShapes.gem, Nd.coralSoft, Nd.coralInk),
+                    ActivityLine("3", "10:05", "Bhavya", "refunded $12.00 to Tom Black", "Trip NV-2270 · longer route", "Refund", NdShapes.burst, Nd.coral, Nd.white),
+                    ActivityLine("4", "9:50", "Tama", "signed in on a new phone", "Pixel 9 · Lower Hutt", null, NdShapes.cookie, Nd.chip, Nd.ink),
+                    ActivityLine("5", "9:12", "Aroha", "approved Anaru Hohaia's licence photo", null, null, NdShapes.gem, Nd.coralSoft, Nd.coralInk),
+                ),
+            ),
+            ActivityActions(),
         )
     }
 }
