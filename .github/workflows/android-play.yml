@@ -4,6 +4,9 @@
 # Push to main (app folders changed) -> internal testing track.
 # Run manually (Actions > Android to Google Play > Run workflow) to pick the app and the track.
 #
+# versionCode: the job asks Play for the highest code already uploaded for that app and builds
+# max + 1 (a new app starts at 1). If Play cannot be read yet it falls back to 100 + run number.
+#
 # Repository secrets (Settings > Secrets and variables > Actions):
 #   PLAY_SERVICE_ACCOUNT_JSON     Play service account key, whole JSON file
 #   NOVA_UPLOAD_KEYSTORE_BASE64   rider/driver upload keystore (Nova/app/release-key.jks), base64
@@ -106,8 +109,9 @@ jobs:
     env:
       TRACK: ${{ inputs.track || 'internal' }}
       RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}
-      # Rider already has versionCode 1 on Play; every run uploads a higher one.
-      VERSION_CODE: ${{ github.run_number }}
+      # Only used when Play cannot report the app's version codes (no uploads yet, or the
+      # service account has no access): 100 + the run number stays unique and increasing.
+      FALLBACK_VERSION_CODE: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v7
 
@@ -117,6 +121,31 @@ jobs:
           java-version: '17'
 
       - uses: gradle/actions/setup-gradle@v6
+
+      # Play rejects a versionCode that is not higher than every code already uploaded for the
+      # app (across all tracks), so ask Play for the highest one and build the next integer.
+      # That keeps numbering contiguous per app (a new app starts at 1) instead of one shared
+      # counter jumping with every workflow run.
+      - name: Resolve versionCode (highest on Play + 1)
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          key="$RUNNER_TEMP/play.json"
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$key"
+          set +e
+          highest=$(ruby .github/scripts/play_version_code.rb "$PACKAGE" "$key" 2>"$RUNNER_TEMP/play_err")
+          code=$?
+          set -e
+          rm -f "$key"
+          if [ "$code" -eq 0 ] && [ -n "$highest" ]; then
+            version=$(( highest + 1 ))
+            echo "::notice title=versionCode::$PACKAGE highest on Play is $highest, building $version"
+          else
+            version=$(( 100 + FALLBACK_VERSION_CODE ))
+            echo "::warning title=versionCode fallback::$(head -1 "$RUNNER_TEMP/play_err") — using $version for $PACKAGE"
+          fi
+          echo "VERSION_CODE=$version" >> "$GITHUB_ENV"
 
       - name: Write google-services.json (optional FCM config)
         # Each app gets only its own file. The per-app files Google exports can also list the
@@ -161,7 +190,6 @@ jobs:
               if [ -n "$MAPS_API_KEY" ]; then echo "MAPS_API_KEY=$MAPS_API_KEY"; fi
             } > "$d/local.properties"
           done
-          echo "VERSION_CODE=$(( 100 + VERSION_CODE ))" >> "$GITHUB_ENV"
 
       - name: Build release bundle
         working-directory: ${{ matrix.dir }}
