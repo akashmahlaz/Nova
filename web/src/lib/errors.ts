@@ -46,6 +46,19 @@ const MESSAGES: Record<string, string> = {
   schedule_in_past: 'That pickup time has already passed. Choose a later time, or Now.',
   driver_cannot_take_ride: 'That driver can’t take this ride type, or doesn’t have a suitable car.',
   ride_not_cancellable: 'This trip has started or already ended, so it can’t be cancelled.',
+  ride_not_reassignable: 'This trip has started or ended, so it can’t go to another driver.',
+  nothing_to_refund: 'Nothing is left to refund on this trip.',
+  refund_too_large: 'That’s more than is left to refund on this trip.',
+  fare_can_only_go_down: 'The new fare has to be lower than the current one.',
+  cash_trip: 'This was a cash trip, so there’s no card to refund.',
+  trip_not_finished: 'The trip has to be finished first.',
+  note_required: 'Add a short note saying why. It goes in the activity log.',
+  payments_unavailable: 'Card payments aren’t switched on for Nova (Stripe keys missing on the server).',
+  payments_failed: 'Stripe didn’t take it. Try again in a minute.',
+  sos_not_open: 'Someone already closed this SOS.',
+  sos_not_found: 'That SOS no longer exists.',
+  message_required: 'Write a title and a message.',
+  invalid_audience: 'Choose who gets the message.',
 }
 
 export function formatError(err: unknown): string {
