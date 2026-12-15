@@ -324,7 +324,7 @@ private fun HeroCard(h: HomeHero, a: HomeActions) {
         Modifier.fillMaxWidth().height(170.dp).clip(shape).background(Nd.coral)
             .clickable(role = Role.Button, onClick = a.openHero),
     ) {
-        Blob(NdShapes.cookie, 260.dp, Nd.white, Modifier.align(Alignment.TopEnd).offset(70.dp, (-70).dp).graphicsLayer { alpha = .14f })
+        BackBlob(NdShapes.cookie, 260.dp, Nd.white, Alignment.TopEnd, 70.dp, (-70).dp, .14f)
         Row(
             Modifier.padding(start = 18.dp, top = 18.dp, end = 18.dp).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(14.dp),

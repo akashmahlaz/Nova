@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.nova.admin.feature
 
 import android.content.Context
@@ -155,7 +157,7 @@ fun IncomingKnownContent(
     onAnswer: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize().background(Nd.coralSoft)) {
-        Blob(NdShapes.cookie, 560.dp, Nd.bg, Modifier.offset((-85).dp, 70.dp).graphicsLayer { alpha = .35f })
+        BackBlob(NdShapes.cookie, 560.dp, Nd.bg, Alignment.TopStart, (-85).dp, 70.dp, .35f)
         if (LocalNdPreview.current) NdStatusBar(Nd.coralInk)
         Row(
             Modifier.ndTop(16.dp).padding(horizontal = 24.dp).fillMaxWidth(),
@@ -230,7 +232,7 @@ fun IncomingKnownContent(
 fun IncomingNewContent(phone: String, loading: Boolean, onDecline: () -> Unit, onMissed: () -> Unit, onAnswer: () -> Unit) {
     val landline = Fmt.isLandline(phone)
     Box(Modifier.fillMaxSize().background(Nd.indigoSoft)) {
-        Blob(NdShapes.flower, 520.dp, Nd.bg, Modifier.offset((-65).dp, 60.dp).graphicsLayer { alpha = .5f })
+        BackBlob(NdShapes.flower, 520.dp, Nd.bg, Alignment.TopStart, (-65).dp, 60.dp, .5f)
         if (LocalNdPreview.current) NdStatusBar(Nd.indigoInk)
         Column(
             Modifier.ndTop(80.dp).fillMaxWidth().padding(horizontal = 24.dp),
@@ -243,7 +245,11 @@ fun IncomingNewContent(phone: String, loading: Boolean, onDecline: () -> Unit, o
             }
             T("NEW CALLER · NOVA LINE", nd(13, 900, Nd.indigoInk, tracking = 1), Modifier.padding(top = 8.dp))
             T(Fmt.phone(phone), nd(40, 1000, Nd.indigoInk, 44, -1, wide = true, align = TextAlign.Center))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 NewChip(if (landline) NdIcons.deskPhone else NdIcons.phone, listOfNotNull(if (landline) "Landline" else "Mobile", landlineRegion(phone)).joinToString(" · "))
                 NewChip(NdIcons.history, if (loading) "Checking…" else "Never called before")
             }
@@ -330,8 +336,8 @@ fun LockCallContent(
     val preview = LocalNdPreview.current
     val landline = Fmt.isLandline(c.phone)
     Box(Modifier.fillMaxSize().background(Nd.chipLight)) {
-        Blob(NdShapes.cookie, 520.dp, Nd.coralSoft, Modifier.offset((-170).dp, (-120).dp).graphicsLayer { alpha = .55f })
-        Blob(NdShapes.puffy, 420.dp, Nd.indigoSoft, Modifier.align(Alignment.BottomEnd).offset(190.dp, (-60).dp).graphicsLayer { alpha = .6f })
+        BackBlob(NdShapes.cookie, 520.dp, Nd.coralSoft, Alignment.TopStart, (-170).dp, (-120).dp, .55f)
+        BackBlob(NdShapes.puffy, 420.dp, Nd.indigoSoft, Alignment.BottomEnd, 190.dp, (-60).dp, .6f)
         if (preview) {
             NdStatusBar()
             Row(

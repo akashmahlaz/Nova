@@ -372,10 +372,7 @@ fun Onboard4Content(done: Int, onStep: (Int) -> Unit, onSkip: () -> Unit, onStar
         "Skip", onSkip, "Start my shift", onStart, nextIcon = NdIcons.headset,
     ) {
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Nd.coral)) {
-            Blob(
-                NdShapes.cookie, 200.dp, Nd.white,
-                Modifier.align(Alignment.TopEnd).offset(50.dp, (-60).dp).graphicsLayer { alpha = .14f },
-            )
+            BackBlob(NdShapes.cookie, 200.dp, Nd.white, Alignment.TopEnd, 50.dp, (-60).dp, .14f)
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 NdLabel("Practice call · nobody is charged", Nd.white, Modifier.alpha(.9f))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

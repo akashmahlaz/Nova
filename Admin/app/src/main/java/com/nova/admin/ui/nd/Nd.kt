@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -282,6 +284,18 @@ fun Blob(
         content = content,
     )
 }
+
+/**
+ * A background shape bigger than its parent (the canvas' `position: absolute` svg that spills out of
+ * an `overflow: hidden` box): it keeps its own size, never stretches or squeezes the parent, and is
+ * pinned by [alignment] then shifted by [x], [y] like CSS left/top (or right/bottom for End/Bottom).
+ */
+@Composable
+fun BoxScope.BackBlob(poly: NdPolygon, size: Dp, fill: Color, alignment: Alignment, x: Dp, y: Dp, alpha: Float = 1f) =
+    Blob(
+        poly, size, fill,
+        Modifier.matchParentSize().wrapContentSize(alignment, unbounded = true).offset(x, y).graphicsLayer { this.alpha = alpha },
+    )
 
 /** The canvas' "shape + icon" badge: [poly] in [fill], icon in [ink]. */
 @Composable
