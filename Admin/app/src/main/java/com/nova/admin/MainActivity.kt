@@ -136,21 +136,6 @@ fun DeskApp() {
         Scaffold(
             snackbarHost = { SnackbarHost(snack) },
             contentWindowInsets = WindowInsets(0),
-            bottomBar = {
-                if (tab != null && width == WidthClass.Compact) {
-                    NavigationBar {
-                        DeskTab.entries.forEach { t ->
-                            NavigationBarItem(
-                                selected = tab == t, onClick = { nav.tab(t) },
-                                icon = { Icon(t.icon(), null) }, label = { Text(t.label) },
-                            )
-                        }
-                    }
-                }
-            },
-            floatingActionButton = {
-                if (tab != null && width == WidthClass.Compact) NewTripFab(nav, expanded = current == Desk)
-            },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 if (tab != null && width != WidthClass.Compact) {
@@ -161,7 +146,17 @@ fun DeskApp() {
                         }
                     }
                 }
-                DeskNav(backStack, nav, Modifier.weight(1f))
+                val floating = tab != null && width == WidthClass.Compact
+                Box(Modifier.weight(1f)) {
+                    // Screens not yet rebuilt on the canvas keep clear of the floating bar.
+                    val clear = if (floating && current != Desk) Modifier.padding(bottom = 96.dp).navigationBarsPadding() else Modifier
+                    DeskNav(backStack, nav, Modifier.fillMaxSize().then(clear))
+                    if (floating) NdTabBar(
+                        tab!!, onTab = { nav.tab(it) },
+                        onNew = { if (CallDraft.active) nav.go(CallSheet) else { CallDraft.reset(); CallDraft.callStartedAt = System.currentTimeMillis(); nav.go(CallSheet) } },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
             }
         }
     }

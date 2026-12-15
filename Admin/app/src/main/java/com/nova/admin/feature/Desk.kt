@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 
 /** Rides in the dispatcher's area (all areas when none is picked). */
 internal fun List<AdminRide>.inMyArea(): List<AdminRide> =
-    if (DeskPrefs.areaName.isBlank()) this else filter { it.serviceAreaName.isBlank() || it.serviceAreaName == DeskPrefs.areaName }
+    DeskPrefs.areas.let { mine -> if (mine.isEmpty()) this else filter { it.serviceAreaName.isBlank() || it.serviceAreaName in mine } }
 
 internal fun AdminRide.isLive() = status in listOf("accepted", "arriving", "in_progress")
 internal fun AdminRide.needsDriver() = status == "requested"
@@ -72,116 +72,6 @@ internal fun List<DeskCall>.unansweredMissed(): List<DeskCall> {
         c.outcome == "missed" && c.direction == "in" && isToday(c.startedAt) &&
             sorted.none { o -> o.phone == c.phone && o.startedAt > c.startedAt && (o.direction == "out" || o.outcome != "missed") }
     }.distinctBy { it.phone }
-}
-
-// 11 Switchboard
-@Composable
-fun SwitchboardScreen() {
-    val nav = LocalNavigator.current
-    val context = LocalContext.current
-    val board = rememberLoad(pollMs = 10_000) { loadBoard() }
-    var newCall by remember { mutableStateOf(false) }
-    Scaffold(
-        containerColor = scheme.surface,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = scheme.surface),
-                title = {
-                    Column {
-                        Text("Nova Desk", style = type.titleLargeEmphasized)
-                        Text(
-                            listOf(DeskPrefs.areaName.ifBlank { "All areas" }, Fmt.day(java.time.Instant.now().toString())).joinToString(" · "),
-                            style = type.bodySmall, color = scheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { nav.go(Search) }) { Icon(NovaIcons.Search, "Search") }
-                    BadgedBox(badge = {
-                        val n = board.data?.let { it.sos.size + it.rides.count { r -> r.needsDriver() || r.failed() && isToday(r.createdAt) } } ?: 0
-                        if (n > 0) Badge { Text("$n") }
-                    }) { IconButton(onClick = { nav.go(Inbox) }) { Icon(NovaIcons.Bell, "Alerts") } }
-                    IconButton(onClick = { nav.go(More) }) { Icon(NovaIcons.Menu, "More") }
-                },
-            )
-        },
-    ) { padding ->
-        LoadedContent(board, padding) { b ->
-            val waiting = b.rides.filter { it.needsDriver() }
-            val live = b.rides.filter { it.isLive() }
-            val failed = b.rides.filter { it.failed() && Fmt.minutesSince(it.createdAt) < 60 }
-            val missed = b.calls.unansweredMissed()
-            PageList(padding) {
-                if (!Net.online) item { OfflineBanner { nav.go(Offline) } }
-                b.sos.forEach { s ->
-                    item(key = "sos" + s.id) {
-                        RowCard(
-                            "${if (s.role == "driver") "Driver" else "Rider"} SOS: ${s.userName.ifBlank { "unknown" }}",
-                            "Pressed ${Fmt.ago(s.createdAt)} · tap to help",
-                            container = scheme.errorContainer,
-                            leading = { ShapeIcon(NovaIcons.Warning, scheme.error, scheme.onError) },
-                            onClick = { nav.go(Sos(s.id)) },
-                        )
-                    }
-                }
-                if (CallDraft.active) item {
-                    val d = CallDraft
-                    RowCard(
-                        d.callerName.ifBlank { Fmt.phone(d.callerPhone).ifBlank { "Booking in progress" } },
-                        if (d.dropped) "Call dropped · draft saved, ${d.filled} of 4" else "On a call · ${d.filled} of 4 done",
-                        overline = if (d.dropped) "NOT FINISHED" else "ON CALL",
-                        container = scheme.primaryContainer,
-                        leading = { Avatar(d.callerName.ifBlank { "?" }, container = scheme.primary, content = scheme.onPrimary) },
-                        trailing = { FilledTonalButton(onClick = { nav.go(if (d.dropped) CallDropped else CallSheet) }) { Text(if (d.dropped) "Finish" else "Open") } },
-                    )
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatTile("${missed.size}", "missed, need a call back", Modifier.weight(1f), if (missed.isEmpty()) Tone.Neutral else Tone.Bad) { nav.go(Calls) }
-                        StatTile("${waiting.size}", if (waiting.isEmpty()) "waiting for a driver" else "waiting · longest ${waiting.maxOf { Fmt.minutesSince(it.createdAt) }} min", Modifier.weight(1f), if (waiting.isEmpty()) Tone.Neutral else Tone.Warn) { nav.go(Trips) }
-                    }
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatTile("${live.size}", "live trips", Modifier.weight(1f), Tone.Info) { nav.go(Trips) }
-                        StatTile("${b.freeDrivers}", "drivers free of ${b.onlineDrivers} online", Modifier.weight(1f), Tone.Good) { nav.go(Drivers) }
-                    }
-                }
-                val needs = failed + waiting.filter { Fmt.minutesSince(it.createdAt) >= 2 }
-                if (needs.isNotEmpty() || b.pendingDrivers > 0 || b.openTickets > 0) item { SectionTitle("Needs you", "${needs.size + (if (b.pendingDrivers > 0) 1 else 0) + (if (b.openTickets > 0) 1 else 0)}") }
-                items(needs, key = { "n" + it.id }) { r ->
-                    RowCard(
-                        if (r.failed()) "No driver took ${Fmt.firstName(r.riderName ?: "the")}'s trip" else "${Fmt.firstName(r.riderName ?: "A rider")} is waiting for a driver",
-                        "${r.pickupName} → ${r.dropoffName} · ${Fmt.ago(r.createdAt)}",
-                        leading = { ShapeIcon(NovaIcons.Car, Brand.colors.cautionContainer, Brand.colors.caution) },
-                        trailing = { FilledTonalButton(onClick = { nav.go(Reassign(r.id)) }) { Text(if (r.failed()) "Re-send" else "Assign") } },
-                        onClick = { nav.go(TripDetail(r.id)) },
-                    )
-                }
-                if (b.pendingDrivers > 0) item {
-                    RowCard("${b.pendingDrivers} new driver${if (b.pendingDrivers == 1) "" else "s"} to check", "Licence, endorsement and car papers",
-                        leading = { ShapeIcon(NovaIcons.People, scheme.secondaryContainer, scheme.onSecondaryContainer) }, onClick = { nav.go(Approvals) })
-                }
-                if (b.openTickets > 0) item {
-                    RowCard("${b.openTickets} open complaint${if (b.openTickets == 1) "" else "s"}", "Riders and drivers waiting for an answer",
-                        leading = { ShapeIcon(NovaIcons.Msg, scheme.secondaryContainer, scheme.onSecondaryContainer) }, onClick = { nav.go(Feedback) })
-                }
-                if (needs.isEmpty() && b.sos.isEmpty() && missed.isEmpty()) item { EmptyState("All calm", "Nothing needs you right now.") }
-                item { SectionTitle("Live now", "${live.size}") }
-                items(live.take(6), key = { "l" + it.id }) { r -> RideRow(r) { nav.go(TripLive(r.id)) } }
-                item {
-                    OutlinedButton(onClick = { newCall = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                        Icon(NovaIcons.PhoneIn, null); Spacer(Modifier.width(8.dp)); Text("Caller on the line? Start a booking")
-                    }
-                }
-            }
-        }
-    }
-    if (newCall) NewCallDialog(onDismiss = { newCall = false }) { phone, name ->
-        newCall = false
-        Notifier.clearIncomingCall(context)
-        nav.go(Incoming(phone, name))
-    }
 }
 
 @Composable
@@ -231,87 +121,6 @@ fun NewCallDialog(onDismiss: () -> Unit, onStart: (String, String) -> Unit) {
 
 internal fun kotlinx.coroutines.CoroutineScope.launchPick(context: android.content.Context, uri: android.net.Uri, onPicked: (String, String) -> Unit) {
     launch { com.nova.admin.platform.ContactPicker.read(context, uri)?.let { onPicked(it.name, it.phone) } }
-}
-
-// 12 Incoming call (known caller) and 13 New caller
-@Composable
-fun IncomingScreen(key: Incoming) {
-    val nav = LocalNavigator.current
-    val context = LocalContext.current
-    val caller = rememberLoad(key.phone) { Api.caller(key.phone) }
-    var name by rememberSaveable { mutableStateOf(key.name) }
-    fun answer(then: Route, seedPickup: String = "", seedDropoff: String = "") {
-        Notifier.clearIncomingCall(context)
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
-        if (granted) runCatching {
-            @Suppress("DEPRECATION")
-            context.getSystemService(TelecomManager::class.java)?.acceptRingingCall()
-        }
-        val info = caller.data
-        if (CallDraft.callerPhone != (info?.phone ?: key.phone) || !CallDraft.active) CallDraft.startCall(info?.phone ?: key.phone)
-        CallDraft.callerName = info?.account?.name?.takeIf { it.isNotBlank() } ?: name.trim()
-        CallDraft.caller = info
-        CallDraft.seedPickup = seedPickup
-        CallDraft.seedDropoff = seedDropoff
-        nav.replaceTop(then)
-    }
-    DeskPage("Nova line", subtitle = "Ringing") { padding ->
-        LoadedContent(caller, padding) { c ->
-            val known = c.known
-            PageList(padding) {
-                item {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Avatar(c.account?.name ?: name.ifBlank { "?" }, size = 96)
-                        Text(c.account?.name ?: if (known) "Caller" else "New caller", style = type.headlineSmallEmphasized)
-                        Text(Fmt.phone(c.phone) + if (Fmt.isLandline(c.phone)) " · landline" else " · mobile", style = type.bodyLarge, color = scheme.onSurfaceVariant)
-                        Text(
-                            if (known) listOfNotNull("${c.tripsCount} trips", c.callsCount.takeIf { it > 0 }?.let { "$it calls" }, c.lastCall?.let { "last called ${Fmt.ago(it.startedAt)}" }).joinToString(" · ")
-                            else "Never called before",
-                            style = type.bodyMedium, color = scheme.onSurfaceVariant,
-                        )
-                        if (c.account?.deactivated == true) Pill("Account blocked", Tone.Bad)
-                        if (c.openSos) Pill("Has an open SOS", Tone.Bad)
-                    }
-                }
-                if (known && c.recentTrips.isNotEmpty()) {
-                    item { SectionTitle("Answer and book their usual") }
-                    items(c.recentTrips.distinctBy { it.pickupName to it.dropoffName }.take(3), key = { it.rideId }) { t ->
-                        RowCard(
-                            "${t.pickupName} → ${t.dropoffName}",
-                            "Last ${Fmt.dayTime(t.createdAt)} · ${Fmt.money(t.fareCents, t.currency)}",
-                            leading = { ShapeIcon(NovaIcons.Route, scheme.secondaryContainer, scheme.onSecondaryContainer) },
-                            onClick = { answer(Pickup("pickup"), t.pickupName, t.dropoffName) },
-                        )
-                    }
-                }
-                if (!known) item {
-                    Panel {
-                        Text("Nova Desk will handle this caller", style = type.titleSmallEmphasized)
-                        if (Fmt.isLandline(c.phone)) Text("Landlines can't get texts. Call them back when the driver is outside and read out the plate.", style = type.bodySmall, color = scheme.onSurfaceVariant)
-                        Text("Ask their name first. It goes on the booking.", style = type.bodySmall, color = scheme.onSurfaceVariant)
-                    }
-                }
-                if (c.account == null) item {
-                    OutlinedTextField(name, { name = it.take(60) }, label = { Text("Caller's name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = {
-                            Notifier.clearIncomingCall(context)
-                            caller.data?.let { info ->
-                                CallLog.launchLog(LogCallRequest(phone = info.phone, callerName = name.ifBlank { null }, direction = "in", outcome = "missed"))
-                            }
-                            nav.back()
-                        }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text("Missed it") }
-                        Button(onClick = { answer(Pickup("pickup")) }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text("Answer", style = type.labelLargeEmphasized) }
-                    }
-                }
-                if (c.account != null) item {
-                    TextButton(onClick = { nav.go(RiderProfile(c.account.userId, c.phone)) }) { Text("Open ${Fmt.firstName(c.account.name)}'s profile") }
-                }
-            }
-        }
-    }
 }
 
 /** Fire-and-forget call logging that outlives the screen. */

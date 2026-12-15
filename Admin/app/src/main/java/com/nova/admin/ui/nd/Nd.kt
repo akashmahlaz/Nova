@@ -398,24 +398,24 @@ val LocalNdPreview = staticCompositionLocalOf { false }
 
 /** The canvas' mock status bar (10:42, signal, battery), used only in screenshot tests. */
 @Composable
-fun NdStatusBar() {
+fun NdStatusBar(ink: Color = Nd.ink) {
     Row(
         Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        T("10:42", nd(14, 700, Nd.ink))
+        T("10:42", nd(14, 700, ink))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Canvas(Modifier.size(16.dp, 12.dp)) {
                 val u = size.width / 16f
                 listOf(floatArrayOf(1f, 9f, 2f, 2f), floatArrayOf(5f, 7f, 2f, 4f), floatArrayOf(9f, 4f, 2f, 7f), floatArrayOf(13f, 1f, 2f, 10f))
-                    .forEach { (x, y, w, h) -> drawRect(Nd.ink, Offset(x * u, y * u), Size(w * u, h * u)) }
+                    .forEach { (x, y, w, h) -> drawRect(ink, Offset(x * u, y * u), Size(w * u, h * u)) }
             }
             Canvas(Modifier.size(22.dp, 12.dp)) {
                 val u = size.width / 22f
-                drawRoundRect(Nd.ink, Offset(.5f * u, .5f * u), Size(18f * u, 11f * u), androidx.compose.ui.geometry.CornerRadius(3f * u), style = Stroke(u))
-                drawRoundRect(Nd.ink, Offset(2.5f * u, 2.5f * u), Size(12f * u, 7f * u), androidx.compose.ui.geometry.CornerRadius(1.5f * u))
-                drawRoundRect(Nd.ink, Offset(19.5f * u, 4f * u), Size(2f * u, 4f * u), androidx.compose.ui.geometry.CornerRadius(u))
+                drawRoundRect(ink, Offset(.5f * u, .5f * u), Size(18f * u, 11f * u), androidx.compose.ui.geometry.CornerRadius(3f * u), style = Stroke(u))
+                drawRoundRect(ink, Offset(2.5f * u, 2.5f * u), Size(12f * u, 7f * u), androidx.compose.ui.geometry.CornerRadius(1.5f * u))
+                drawRoundRect(ink, Offset(19.5f * u, 4f * u), Size(2f * u, 4f * u), androidx.compose.ui.geometry.CornerRadius(u))
             }
         }
     }

@@ -55,6 +55,10 @@ object DeskPrefs {
     fun saveCallRouting(v: String) { callRouting = v; prefs.edit().putString("call_routing", v).apply() }
     fun saveGreeting(v: String) { greeting = v; prefs.edit().putString("greeting", v).apply() }
     fun saveAreaName(v: String) { areaName = v; prefs.edit().putString("area_name", v).apply() }
+
+    /** The areas this desk covers (none = all areas). Kept in area_name, "|" between names. */
+    val areas: List<String> get() = areaName.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+    fun saveAreas(v: List<String>) = saveAreaName(v.joinToString("|"))
     fun setShift(start: String, end: String) {
         shiftStart = start; shiftEnd = end
         prefs.edit().putString("shift_start", start).putString("shift_end", end).apply()

@@ -379,7 +379,7 @@ fun InviteScreen() {
 // ---------------------------------------------------------------------------------------------
 // 6 Verify
 
-private fun twelveHour(hhmm: String): String {
+internal fun twelveHour(hhmm: String): String {
     val (h, m) = hhmm.split(":").let { (it.getOrNull(0)?.toIntOrNull() ?: 0) to (it.getOrNull(1)?.toIntOrNull() ?: 0) }
     val h12 = if (h % 12 == 0) 12 else h % 12
     return "%d:%02d %s".format(h12, m, if (h < 12) "AM" else "PM")

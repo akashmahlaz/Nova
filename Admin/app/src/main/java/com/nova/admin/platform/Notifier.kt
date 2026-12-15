@@ -132,6 +132,7 @@ object Notifier {
     // ---------- incoming call ----------
 
     fun showIncomingCall(context: Context, phone: String, info: CallerInfo?) {
+        Ringing.start(phone, info)
         val name = info?.account?.name?.takeIf { it.isNotBlank() } ?: "New caller"
         val usual = info?.recentTrips?.firstOrNull()?.let { "Usually ${it.pickupName} → ${it.dropoffName}" }
             ?: if (info?.known == true) "${info.tripsCount} trips" else "Never called before"
@@ -185,7 +186,7 @@ object Notifier {
         post(context, ID_CALL, n)
     }
 
-    fun clearIncomingCall(context: Context) = cancel(context, ID_CALL)
+    fun clearIncomingCall(context: Context) { Ringing.clear(); cancel(context, ID_CALL) }
 
     // ---------- live trip (Live Updates) ----------
 
