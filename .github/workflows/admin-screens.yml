@@ -63,6 +63,8 @@ jobs:
     name: Side by side
     needs: [design, app]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -70,19 +72,24 @@ jobs:
       - name: Make side-by-side sheets (design left, app right)
         run: |
           sudo apt-get install -y imagemagick >/dev/null
-          mkdir -p sheets
+          mkdir -p out/design out/app out/sheets
           for a in in/app-shots/shots/*.png; do
             n=$(basename "$a")
             d="in/design-shots/$n"
             [ -f "$d" ] || continue
-            convert "$d" -resize 780x1688! /tmp/d.png
-            convert "$a" -resize 780x1688! /tmp/a.png
-            convert /tmp/d.png /tmp/a.png +append "sheets/$n"
-            compare -metric AE -fuzz 8% /tmp/d.png /tmp/a.png "sheets/${n%.png}-diff.png" 2>> sheets/scores.txt || true
-            echo " $n" >> sheets/scores.txt
+            convert "$d" -resize 780x1688! "out/design/$n"
+            convert "$a" -resize 780x1688! "out/app/$n"
+            convert "out/design/$n" "out/app/$n" +append -resize 50% "out/sheets/$n"
+            score=$(compare -metric AE -fuzz 8% "out/design/$n" "out/app/$n" null: 2>&1 || true)
+            echo "$n $score" >> out/scores.txt
           done
-          cat sheets/scores.txt
-      - uses: actions/upload-artifact@v7
-        with:
-          name: side-by-side
-          path: sheets
+          cat out/scores.txt
+      - name: Publish the pictures to the design-shots branch
+        run: |
+          cd out
+          git init -q -b design-shots
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Design check pictures for ${GITHUB_SHA::7}"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" design-shots
