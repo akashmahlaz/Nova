@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -173,13 +174,15 @@ private val roadB by lazy { TravelPath(ROAD_B) }
 
 @Composable
 private fun IntroCard(
-    height: Dp, radius: Dp, margin: Dp, modifier: Modifier = Modifier,
+    height: Dp, radius: Dp, margin: Dp, modifier: Modifier = Modifier, opacity: Float = 1f,
     content: @Composable RowScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(radius)
+    // CSS opacity fades the card and its shadow without clipping the shadow to the card.
     Row(
         modifier.padding(horizontal = margin).fillMaxWidth().height(height)
-            .ndShadow(shape, 10.dp, 28.dp, .14f).clip(shape).background(Nd.bg).padding(horizontal = 12.dp),
+            .ndShadow(shape, 10.dp, 28.dp, .14f * opacity).clip(shape)
+            .graphicsLayer { alpha = opacity }.background(Nd.bg).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -223,7 +226,7 @@ fun Intro3Screen() {
                     BlobIcon(NdShapes.gem, 36.dp, Nd.indigoSoft, NdIcons.timer, 18.dp, Nd.indigoInk)
                     T("Sione's driver waiting 5 min", nd(14, 900, Nd.ink), Modifier.weight(1f), ellipsis = true)
                 }
-                IntroCard(48.dp, 20.dp, 30.dp, Modifier.alpha(.85f)) {
+                IntroCard(48.dp, 20.dp, 30.dp, opacity = .85f) {
                     BlobIcon(NdShapes.gem, 30.dp, Nd.chip, NdIcons.doc, 15.dp, Nd.ink)
                     T("Rawiri's car papers: 26 days left", nd(13, 800, Nd.ink), Modifier.weight(1f), ellipsis = true)
                 }
