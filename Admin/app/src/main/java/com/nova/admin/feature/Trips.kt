@@ -214,7 +214,7 @@ private fun Navigator.newBooking() {
 
 /** A plain page while a trip loads, or when it can't. */
 @Composable
-internal fun LoadingPage(failed: Boolean, onBack: () -> Unit, retry: () -> Unit, what: String = "this trip") {
+internal fun LoadingPage(failed: Boolean, onBack: () -> Unit, what: String = "this trip", retry: () -> Unit) {
     NdPage(top = 44.dp, gap = 16.dp) {
         Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) { NdIconButton(NdIcons.back, "Back", onBack) }
         if (!failed) Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) { LoadingIndicator(color = Nd.coral) }

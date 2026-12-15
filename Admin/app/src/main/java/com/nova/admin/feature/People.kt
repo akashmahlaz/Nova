@@ -364,7 +364,7 @@ fun DriverProfileScreen(key: DriverProfile) {
     val live = rememberLoad(key.driverId, pollMs = 15_000) { Api.dispatchDrivers(null, null).firstOrNull { it.id == key.driverId } }
     var asking by remember { mutableStateOf(false) }
     val d = detail.data
-    if (d == null) { LoadingPage(detail.error != null, { nav.back() }, { detail.refresh() }, "this driver"); return }
+    if (d == null) { LoadingPage(detail.error != null, { nav.back() }, "this driver") { detail.refresh() }; return }
     val first = Fmt.firstName(d.driver.name)
     val today = trips.data.orEmpty().filter { isToday(it.createdAt) && it.status == "completed" }
     val cash = today.filter { it.paymentMethod == "cash" }
@@ -835,7 +835,7 @@ fun RiderProfileScreen(key: RiderProfile) {
     }
     var asking by remember { mutableStateOf(false) }
     val r = load.data
-    if (r == null) { LoadingPage(load.error != null, { nav.back() }, { load.refresh() }, "this rider"); return }
+    if (r == null) { LoadingPage(load.error != null, { nav.back() }, "this rider") { load.refresh() }; return }
     val u = r.user
     val c = r.caller
     val phone = u?.phone ?: c?.phone ?: key.phone
