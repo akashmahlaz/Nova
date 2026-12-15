@@ -31,6 +31,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -103,6 +109,19 @@ private fun RowTag(text: String, bg: Color, ink: Color) {
 @Composable
 private fun RowCall(name: String, onClick: () -> Unit) =
     NdRoundButton(NdIcons.phone, "Call $name", Nd.field, Nd.ink, 44.dp, 44.dp, 14.dp, 22.dp, onClick = onClick)
+
+/** A 56 dp bottom-bar pill whose label may take two centred lines, like a CSS flex button. */
+@Composable
+private fun WrapPill(text: String, icon: NdIconData, bg: Color, ink: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.height(56.dp).clip(CircleShape).background(bg).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NdIcon(icon, 20.dp, ink, 2.4f)
+        T(text, nd(16, 900, ink, 19, align = TextAlign.Center), maxLines = 2)
+    }
+}
 
 /** A calm row for an empty list. */
 @Composable
@@ -428,11 +447,9 @@ fun DriverProfileScreen(key: DriverProfile) {
 fun DriverProfileContent(v: DriverProfileView, a: DriverProfileActions) {
     NdPage(top = 44.dp, gap = 12.dp, bottomBar = {
         NdBottomBar {
-            NdPill("Message", Nd.field, Nd.ink, a.message, Modifier.weight(1f), height = 56.dp, hPad = 20.dp, fontSize = 16, icon = NdIcons.message, iconStroke = 2.4f)
-            NdPill(
-                "Call ${v.first}", Nd.volt, Nd.voltInk, a.call, Modifier.weight(1.3f).alpha(if (v.canCall) 1f else .5f),
-                height = 56.dp, hPad = 20.dp, fontSize = 16, icon = NdIcons.phone, iconStroke = 2.4f,
-            )
+            // As in the canvas' flex row: Message keeps its own width and Call takes the rest, wrapping a long name.
+            NdPill("Message", Nd.field, Nd.ink, a.message, height = 56.dp, hPad = 20.dp, fontSize = 16, icon = NdIcons.message, iconStroke = 2.4f)
+            WrapPill("Call ${v.first}", NdIcons.phone, Nd.volt, Nd.voltInk, a.call, Modifier.weight(1f).alpha(if (v.canCall) 1f else .5f))
             when (v.driverStatus) {
                 "approved" -> NdRoundButton(NdIcons.pause, "Pause ${v.first}", Nd.field, Nd.ink, 56.dp, 56.dp, 18.dp, 22.dp, onClick = a.pause)
                 "suspended" -> NdRoundButton(NdIcons.check, "Let ${v.first} drive again", Nd.field, Nd.ink, 56.dp, 56.dp, 18.dp, 22.dp, onClick = a.resume)
@@ -474,8 +491,8 @@ fun DriverProfileContent(v: DriverProfileView, a: DriverProfileActions) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 v.stats.forEach { (fig, label) ->
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Nd.bg).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        T(fig, nd(22, 1000, Nd.ink, 26, wide = true), maxLines = 1)
+                    Column(Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(18.dp)).background(Nd.bg).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        T(fig, nd(22, 1000, Nd.ink, 26, wide = true), Modifier.height(26.dp), maxLines = 1)
                         T(label, nd(12, 800, Nd.inkSoft), ellipsis = true)
                     }
                 }
@@ -630,14 +647,21 @@ fun ApprovalsContent(v: ApprovalsView, a: ApprovalsActions) {
             c == null -> NdGroup { EmptyRow("No new drivers to check", NdIcons.check) }
             else -> {
                 Row(
-                    Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(28.dp)).background(Nd.dark).padding(16.dp),
+                    Modifier.fillMaxWidth().height(182.dp).clip(RoundedCornerShape(28.dp)).background(Nd.dark).padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Box(
                         Modifier.size(92.dp, 118.dp).clip(RoundedCornerShape(18.dp)).background(Nd.chip)
                             .clickable(role = Role.Button, onClickLabel = "Open the photo", onClick = a.photo),
                         contentAlignment = Alignment.Center,
-                    ) { NdIcon(NdIcons.person, 52.dp, Nd.inkMute) }
+                    ) {
+                        // The canvas' grey head-and-shoulders stand-in for the licence photo.
+                        Canvas(Modifier.fillMaxSize()) {
+                            val u = size.width / 92f
+                            drawCircle(Nd.inkMute, 22f * u, Offset(46f * u, 44f * u))
+                            drawOval(Nd.inkMute, Offset(6f * u, 76f * u), Size(80f * u, 84f * u))
+                        }
+                    }
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         T(c.over.uppercase(), nd(12, 900, Nd.chipSoft.copy(alpha = .7f), 16, .8), ellipsis = true)
                         T(c.name, nd(22, 1000, Nd.chipSoft, 26), ellipsis = true)
@@ -812,6 +836,7 @@ data class RiderProfileView(
 
 class RiderProfileActions(
     val back: () -> Unit = {},
+    val edit: () -> Unit = {},
     val call: () -> Unit = {},
     val book: () -> Unit = {},
     val block: () -> Unit = {},
@@ -834,6 +859,7 @@ fun RiderProfileScreen(key: RiderProfile) {
         RiderView(user, byPhone ?: user?.phone?.let { runCatching { Api.caller(it) }.getOrNull() })
     }
     var asking by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     val r = load.data
     if (r == null) { LoadingPage(load.error != null, { nav.back() }, "this rider") { load.refresh() }; return }
     val u = r.user
@@ -881,11 +907,27 @@ fun RiderProfileScreen(key: RiderProfile) {
                 CallDraft.caller = c
                 nav.go(CallSheet)
             },
+            edit = { editing = true },
             block = { asking = true },
             sos = { nav.go(Sos()) },
             trip = { nav.go(TripDetail(it.id)) },
         ),
     )
+    if (editing && u != null) EditRiderDialog(
+        u, busy = run.busy,
+        onDismiss = { editing = false },
+        onBlock = { editing = false; asking = true },
+    ) { fullName, mobile, email ->
+        run.run("Saved") {
+            Api.updateUser(
+                u.id, fullName.substringBefore(' '), fullName.substringAfter(' ', "").trim(),
+                mobile.takeIf { it.isNotBlank() }?.let { Fmt.toE164(it) }?.takeIf { it != u.phone },
+                email.trim().takeIf { it != (u.email ?: "") },
+            )
+            editing = false
+            load.refresh()
+        }
+    }
     if (asking && u != null) ReasonDialog(
         if (u.active) "Block $first?" else "Unblock $first?", if (u.active) "Block" else "Unblock",
         destructive = u.active, minLength = 3, onDismiss = { asking = false },
@@ -898,6 +940,35 @@ fun RiderProfileScreen(key: RiderProfile) {
     }
 }
 
+/** Change a rider's name, mobile or email; blocking sits at the bottom. */
+@Composable
+private fun EditRiderDialog(u: AdminUser, busy: Boolean, onDismiss: () -> Unit, onBlock: () -> Unit, onSave: (String, String, String) -> Unit) {
+    var name by remember { mutableStateOf(u.name.takeIf { u.firstName.isNotBlank() } ?: "") }
+    var mobile by remember { mutableStateOf(Fmt.phone(u.phone)) }
+    var email by remember { mutableStateOf(u.email ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Nd.bg,
+        shape = RoundedCornerShape(28.dp),
+        title = { T("Edit ${Fmt.firstName(u.name)}", nd(22, 1000, Nd.ink, 28)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                NdInputField("Name", name, { name = it.take(60) }, "First and last name", NdIcons.person)
+                NdInputField("Mobile", mobile, { mobile = it.take(20) }, "021 …", NdIcons.phone, type = KeyboardType.Phone)
+                NdInputField("Email", email, { email = it.take(80) }, "Optional", NdIcons.mail, type = KeyboardType.Email)
+                NdButton(
+                    if (u.active) "Block ${Fmt.firstName(u.name)}" else "Unblock ${Fmt.firstName(u.name)}", onBlock,
+                    kind = Btn.Text, height = 44.dp, fontSize = 15, hPad = 4.dp,
+                )
+            }
+        },
+        confirmButton = {
+            NdButton("Save", { onSave(name.trim(), mobile, email) }, height = 48.dp, fontSize = 15, enabled = name.isNotBlank(), busy = busy)
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
 @Composable
 fun RiderProfileContent(v: RiderProfileView, a: RiderProfileActions) {
     NdPage(top = 44.dp, gap = 12.dp, bottomBar = {
@@ -906,17 +977,11 @@ fun RiderProfileContent(v: RiderProfileView, a: RiderProfileActions) {
                 "Call", Nd.field, Nd.ink, a.call, Modifier.weight(1f).alpha(if (v.canCall) 1f else .5f),
                 height = 56.dp, hPad = 20.dp, fontSize = 16, icon = NdIcons.phone, iconStroke = 2.4f,
             )
-            NdPill("Book for ${v.first}", Nd.coral, Nd.white, a.book, Modifier.weight(1.6f), height = 56.dp, hPad = 20.dp, fontSize = 16, icon = NdIcons.plus, iconStroke = 2.4f)
+            NdPill("Book for ${v.first}", Nd.coral, Nd.white, a.book, Modifier.weight(1.43f), height = 56.dp, hPad = 20.dp, fontSize = 16, icon = NdIcons.plus, iconStroke = 2.4f)
         }
     }) {
         NdBackHeader("", null, a.back) {
-            if (v.blocked != null) Box {
-                var menu by remember { mutableStateOf(false) }
-                NdIconButton(NdIcons.moreVert, "More options", { menu = true })
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text(if (v.blocked) "Unblock ${v.first}" else "Block ${v.first}") }, onClick = { menu = false; a.block() })
-                }
-            }
+            if (v.blocked != null) NdIconButton(NdIcons.edit, "Edit ${v.first}", a.edit)
         }
         Hero(Nd.indigoSoft, NdShapes.puffy, Nd.indigo, .35f, 12.dp) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -180,6 +180,15 @@ object Api {
     suspend fun reactivateUser(id: String, reason: String) =
         sendNoContent("POST", "/v1/admin/users/$id/reactivate", buildJsonObject { put("reason", reason) })
 
+    /** Changes a person's name, phone or email. Blank email clears it; null leaves a field as it is. */
+    suspend fun updateUser(id: String, firstName: String?, lastName: String?, phone: String?, email: String?) =
+        sendNoContent("PATCH", "/v1/admin/users/$id", buildJsonObject {
+            firstName?.let { put("first_name", it) }
+            lastName?.let { put("last_name", it) }
+            phone?.let { put("phone_e164", it) }
+            email?.let { put("email", it) }
+        })
+
     suspend fun setRole(id: String, role: String) =
         sendNoContent("PATCH", "/v1/admin/users/$id/role", buildJsonObject { put("role", role) })
 
