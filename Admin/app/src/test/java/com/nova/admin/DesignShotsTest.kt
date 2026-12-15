@@ -31,7 +31,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Renders each screen at the canvas' 390 x 844 phone size (2x) with the canvas' sample data,
  * for the side-by-side check against the design (.github/workflows/admin-screens.yml).
- * Run: ./gradlew :app:testDebugUnitTest --tests '*DesignShotsTest*'  ->  app/build/shots/*.png
+ * Run: ./gradlew :app:testDebugUnitTest --tests 'com.nova.admin.DesignShotsTest' (pictures in app/build/shots)
  */
 @OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
