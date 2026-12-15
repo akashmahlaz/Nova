@@ -82,7 +82,7 @@ internal fun NdBigHeader(title: String, sub: String, actions: @Composable RowSco
 
 /** The canvas' connected tabs: 44 dp, 3 dp apart; the chosen one coral and a little wider. */
 @Composable
-internal fun NdTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, check: Boolean = false) {
+internal fun NdTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, check: Boolean = false, on: Color = Nd.coral, onInk: Color = Nd.white) {
     Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         labels.forEachIndexed { i, label ->
             val first = i == 0
@@ -91,15 +91,15 @@ internal fun NdTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit
                 topStart = if (first) 22.dp else 8.dp, topEnd = if (last) 22.dp else 8.dp,
                 bottomEnd = if (last) 22.dp else 8.dp, bottomStart = if (first) 22.dp else 8.dp,
             )
-            val on = i == selected
+            val sel = i == selected
             Row(
-                Modifier.weight(if (on) 1.25f else 1f).fillMaxHeight().clip(shape).background(if (on) Nd.coral else Nd.field)
+                Modifier.weight(if (sel) 1.25f else 1f).fillMaxHeight().clip(shape).background(if (sel) on else Nd.field)
                     .clickable(role = Role.Tab) { onSelect(i) },
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (on && check) NdIcon(NdIcons.check, 16.dp, Nd.white, 3f)
-                T(label, nd(14, if (on) 900 else 800, if (on) Nd.white else Nd.ink), ellipsis = true)
+                if (sel && check) NdIcon(NdIcons.check, 16.dp, onInk, 3f)
+                T(label, nd(14, if (sel) 900 else 800, if (sel) onInk else Nd.ink), ellipsis = true)
             }
         }
     }
@@ -214,12 +214,12 @@ private fun Navigator.newBooking() {
 
 /** A plain page while a trip loads, or when it can't. */
 @Composable
-private fun LoadingPage(failed: Boolean, onBack: () -> Unit, retry: () -> Unit) {
+internal fun LoadingPage(failed: Boolean, onBack: () -> Unit, retry: () -> Unit, what: String = "this trip") {
     NdPage(top = 44.dp, gap = 16.dp) {
         Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) { NdIconButton(NdIcons.back, "Back", onBack) }
         if (!failed) Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) { LoadingIndicator(color = Nd.coral) }
         else {
-            T("Couldn't load this trip", nd(18, 1000, Nd.ink, 24))
+            T("Couldn't load $what", nd(18, 1000, Nd.ink, 24))
             NdButton("Try again", retry, kind = Btn.Tonal, height = 48.dp, fontSize = 15)
         }
     }

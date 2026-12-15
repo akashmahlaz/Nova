@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import com.nova.admin.navigation.DeskTab
 import com.nova.admin.ui.nd.Nd
 import com.nova.admin.ui.nd.NdIcons
+import com.nova.admin.ui.nd.NdShapes
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
@@ -406,5 +407,136 @@ class DesignShotsTest {
             )
             NdTabBar(DeskTab.Desk, {}, {}, Modifier.align(Alignment.BottomCenter))
         }
+    }
+
+    // ---------- batch 5: drivers and riders ----------
+
+    @Test fun drivers() = shot("Drivers") {
+        Box(Modifier.fillMaxSize()) {
+            DriversContent(
+                DriversView(
+                    sub = "26 signed up · 17 on shift", tabs = listOf("All 17", "Free 12", "On trip 5", "Off 9"), tab = 0, pending = 3,
+                    lines = listOf(
+                        DriverLine("1", "RK", NdShapes.cookie, "Rawiri Kereama", "Toyota Prius · LKP482 · 4.9★", "Free · Aro Valley · 2 min", true, "+6421"),
+                        DriverLine("2", "SP", NdShapes.puffy, "Sione Pulu", "Hyundai Ioniq · NZT771 · 4.8★", "Free · Newtown · 5 min", true, "+6421"),
+                        DriverLine("3", "LH", NdShapes.gem, "Lena Harris", "Kia Niro · QBD903 · 5.0★", "On a trip · drops off 10:49", false, "+6421"),
+                        DriverLine("4", "AN", NdShapes.flower, "Anil Nair", "Toyota Previa XL · HHX420 · 4.9★", "On a trip · drops off 10:46", false, "+6421"),
+                        DriverLine("5", "WT", NdShapes.puffy, "Wiremu Tipene", "Tesla Model 3 · EVR118 · 4.7★", "Free · Karori · 9 min", true, "+6421"),
+                    ),
+                ),
+                DriversActions(),
+            )
+            NdTabBar(DeskTab.Drivers, {}, {}, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+
+    @Test fun driverProfile() = shot("DriverProfile") {
+        DriverProfileContent(
+            DriverProfileView(
+                initials = "RK", name = "Rawiri Kereama", car = "Toyota Prius · white · LKP482", status = "On a trip · since 6:58 AM", onShift = true,
+                stats = listOf("11" to "trips today", "$412" to "earned", "4.9★" to "312 ratings"),
+                docs = listOf(
+                    DocLine("l", "Licence and P endorsement", "Checked · valid to Aug 2027", NdIcons.doc, Nd.greenSoft, Nd.greenInk, ok = true),
+                    DocLine("c", "Certificate of Fitness", "Runs out 9 Jan · 26 days", NdIcons.car, Nd.redSoft, Nd.redInk, action = "Remind"),
+                    DocLine("cash", "Cash Rawiri holds", "$186 from 7 cash trips", NdIcons.wallet, Nd.coralSoft, Nd.coralInk, action = "Settle", actionTonal = false),
+                ),
+                first = "Rawiri", canCall = true, driverStatus = "approved", canApprove = false,
+            ),
+            DriverProfileActions(),
+        )
+    }
+
+    @Test fun approvals() = shot("Approvals") {
+        ApprovalsContent(
+            ApprovalsView(
+                sub = "3 waiting · oldest 2 days", tabs = listOf("Hemi", "Grace", "Tavita"), tab = 0,
+                card = LicenceCard("Driver licence · photo", "Hemi Walker", "Class 1 full · P endorsement", "Name matches the account", true),
+                checks = listOf(
+                    CheckLine("a", "Licence photo", "Clear, matches the selfie", 0),
+                    CheckLine("b", "P endorsement", "Photo is blurry, can't read expiry", 1),
+                    CheckLine("c", "Car: Certificate of Fitness", "Toyota Aqua · valid to Jun 2027", 0),
+                    CheckLine("d", "Insurance", "Uploaded yesterday", 0),
+                ),
+                canRequest = true, canApprove = false,
+            ),
+            ApprovalsActions(),
+        )
+    }
+
+    @Test fun riders() = shot("Riders") {
+        Box(Modifier.fillMaxSize()) {
+            RidersContent(
+                RidersView(
+                    sub = "1,284 people · 46 regulars", query = "", chips = listOf("Regulars", "Accounts", "Need help", "Blocked"), chip = -1,
+                    lines = listOf(
+                        RiderLine("1", null, "MT", NdShapes.puffy, "Mere Tane", "021 555 0142 · 14 trips", "Walker", Nd.coralSoft, Nd.coralInk),
+                        RiderLine("2", null, "JH", NdShapes.gem, "Jo Hapi", "04 476 2231 · landline · 22 trips", "Landline", Nd.chip, Nd.ink),
+                        RiderLine("3", null, "SS", NdShapes.cookie, "Sea Shepherd office", "Account · 6 staff can book", "Account", Nd.indigoSoft, Nd.indigoInk),
+                        RiderLine("4", null, "PK", NdShapes.puffy, "Pita King", "027 300 8810 · 9 trips", "Regular", Nd.chip, Nd.ink),
+                        RiderLine("5", null, "TB", NdShapes.flower, "Tom Black", "022 118 4471 · 31 trips", "Regular", Nd.chip, Nd.ink),
+                    ),
+                ),
+                RidersActions(),
+            )
+            NdTabBar(DeskTab.Riders, {}, {}, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+
+    @Test fun riderProfile() = shot("RiderProfile") {
+        RiderProfileContent(
+            RiderProfileView(
+                initials = "MT", name = "Mere Tane", phoneLine = "021 555 0142 · mobile", since = "Rider since Mar 2025 · 14 trips",
+                chips = listOf(RiderChip("Uses a walker", NdIcons.wheelchair), RiderChip("Pays cash", NdIcons.cash), RiderChip("Likes Rawiri", NdIcons.star)),
+                sos = false,
+                places = listOf(
+                    PlaceLine("Home", "12 Aro Street, Aro Valley", NdIcons.home),
+                    PlaceLine("Wellington Hospital", "Riddiford St main entrance · 9 trips", NdIcons.building),
+                ),
+                recent = emptyList(), first = "Mere", canCall = true, blocked = false,
+            ),
+            RiderProfileActions(),
+        )
+    }
+
+    @Test fun contacts() = shot("Contacts") {
+        AddRiderContent(AddRiderView("", "", false), AddRiderActions())
+    }
+
+    @Test fun search() = shot("Search") {
+        SearchContent(
+            SearchView(
+                "021 44", 0,
+                listOf(
+                    "Riders · 2" to listOf(
+                        FindLine("u1", "Mere Tane", highlight("021 448 920 · 142 trips", "021 44"), NdShapes.puffy, "MT", Nd.indigoSoft, Nd.indigoInk),
+                        FindLine("u2", "Jo Parata", highlight("021 441 307 · 3 trips", "021 44"), NdShapes.flower, "JP", Nd.indigoSoft, Nd.indigoInk),
+                    ),
+                    "Trips · 3" to listOf(
+                        FindLine("t1", "Today 10:46 · Mere Tane", highlight("Kelburn Park → Hospital · $16.90", ""), NdShapes.gem, null, Nd.coralSoft, Nd.coralInk),
+                        FindLine("t2", "Fri 11 Dec 8:30 · Mere Tane", highlight("Home → Hospital · $15.40", ""), NdShapes.gem, null, Nd.chip, Nd.ink),
+                    ),
+                ),
+            ),
+            SearchActions(), focus = false,
+        )
+    }
+
+    @Test fun inbox() = shot("Inbox") {
+        InboxContent(
+            InboxView(
+                sub = "3 need you", tab = 0, needs = 3,
+                urgent = listOf(
+                    AlertLine("1", "Driver SOS: Lena Wu", "Pressed SOS on Adelaide Rd", "10:41", true, NdShapes.burst, NdIcons.info, Nd.redSoft, Nd.redInk),
+                    AlertLine("2", "Rawiri can't make a pickup", "Mere's trip needs a new driver", "10:40", true, NdShapes.gem, NdIcons.swap, Nd.coralSoft, Nd.coralInk),
+                    AlertLine("3", "Call dropped while booking", "Mere Tane · draft saved", "10:44", true, NdShapes.puffy, NdIcons.hangup, Nd.indigoSoft, Nd.indigoInk),
+                ),
+                earlier = listOf(
+                    AlertLine("4", "Rawiri's car papers", "Run out in 26 days", "9:12", false, NdShapes.gem, NdIcons.doc, Nd.voltSoft, Nd.voltSoftInk),
+                    AlertLine("5", "New driver wants to join", "Anaru Hohaia · checks ready", "8:30", false, NdShapes.flower, NdIcons.personAdd, Nd.chip, Nd.ink),
+                    AlertLine("6", "Rider complaint", "Tom Black · longer route", "8:05", false, NdShapes.cookie, NdIcons.star, Nd.chip, Nd.ink),
+                ),
+            ),
+            InboxActions(),
+        )
     }
 }

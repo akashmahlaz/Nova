@@ -70,7 +70,7 @@ object PendingRoute {
 }
 
 /** Tab screens rebuilt on the canvas: they leave room for the floating bar themselves. */
-private val rebuiltTabs = setOf<Route>(Desk, Trips, Later, Calls)
+private val rebuiltTabs = setOf<Route>(Desk, Trips, Later, Calls, Drivers, Riders)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

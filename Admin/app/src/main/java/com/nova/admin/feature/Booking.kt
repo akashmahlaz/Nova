@@ -168,13 +168,14 @@ private fun BarButton(icon: NdIconData, label: String, pressed: Boolean, big: Bo
 
 /** The canvas' sub-page header: 48 dp grey back button, 22 / 26 title, 13 / 18 line under it. */
 @Composable
-fun NdBackHeader(title: String, sub: String?, onBack: () -> Unit) {
+fun NdBackHeader(title: String, sub: String?, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         NdIconButton(NdIcons.back, "Back", onBack)
         Column(Modifier.weight(1f)) {
-            T(title, nd(22, 1000, Nd.ink, 26, -.4))
+            if (title.isNotEmpty()) T(title, nd(22, 1000, Nd.ink, 26, -.4))
             if (sub != null) T(sub, nd(13, 600, Nd.inkSoft, 18), ellipsis = true)
         }
+        actions()
     }
 }
 

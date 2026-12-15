@@ -91,17 +91,17 @@ fun NdRadio(checked: Boolean) {
 
 /** Filter chip: 36 dp; on = coral container, 12 dp corners and a check; off = 1 dp outline, 8 dp corners. */
 @Composable
-fun NdChip(text: String, selected: Boolean, onClick: () -> Unit, icon: NdIconData? = null) {
+fun NdChip(text: String, selected: Boolean, onClick: () -> Unit, icon: NdIconData? = null, selBg: Color = Nd.coralSoft, selInk: Color = Nd.coralInk) {
     val shape = RoundedCornerShape(if (selected) 12.dp else 8.dp)
     Row(
         Modifier.height(36.dp).clip(shape)
-            .then(if (selected) Modifier.background(Nd.coralSoft) else Modifier.border(1.dp, Nd.line, shape))
+            .then(if (selected) Modifier.background(selBg) else Modifier.border(1.dp, Nd.line, shape))
             .clickable(role = Role.Checkbox, onClick = onClick)
             .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val ink = if (selected) Nd.coralInk else Nd.ink
+        val ink = if (selected) selInk else Nd.ink
         if (selected) NdIcon(NdIcons.check, 16.dp, ink, 2.6f) else if (icon != null) NdIcon(icon, 16.dp, ink)
         T(text, nd(14, 800, ink), ellipsis = true)
     }
