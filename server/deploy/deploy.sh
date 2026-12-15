@@ -27,10 +27,17 @@ docker pull "$IMAGE" >/dev/null
 
 # Secrets: every parameter under PARAM_PATH becomes KEY=value. Single-line values only.
 umask 077
-aws ssm get-parameters-by-path \
+env_json=$(aws ssm get-parameters-by-path \
   --region "$AWS_REGION" --path "$PARAM_PATH" --recursive --with-decryption \
-  --output json \
-  | jq -r '.Parameters[] | "\(.Name | split("/") | last)=\(.Value)"' > .env.new
+  --output json)
+# A multi-line value (e.g. a service-account JSON file) is not valid in a .env file and would
+# make every later deploy fail at `docker compose`. Fail here instead, naming the parameter.
+if bad=$(jq -r '.Parameters[] | select(.Value | contains("\n")) | .Name' <<<"$env_json") && [[ -n "$bad" ]]; then
+  echo "refusing to build .env: these values contain newlines (store them base64-encoded):" >&2
+  echo "$bad" >&2
+  exit 3
+fi
+jq -r '.Parameters[] | "\(.Name | split("/") | last)=\(.Value)"' <<<"$env_json" > .env.new
 mv .env.new .env
 chmod 600 .env
 

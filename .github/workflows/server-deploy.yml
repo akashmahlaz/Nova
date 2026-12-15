@@ -96,6 +96,7 @@ jobs:
       - name: Sync app settings from GitHub secrets to SSM
         # Each listed GitHub secret that is set is written to /nova/prod/<NAME>; unset ones are
         # skipped, so SSM keeps its value. deploy.sh turns SSM into the server's .env below.
+        # Values must be single-line: store JSON files (FCM_SERVICE_ACCOUNT_JSON) base64-encoded.
         # To change a setting: update the GitHub secret, then run this workflow (Run workflow).
         # A new name must also be added to synced_settings in infra/main.tf (deploy role policy).
         env:
