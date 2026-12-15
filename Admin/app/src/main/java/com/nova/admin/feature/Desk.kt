@@ -301,43 +301,6 @@ fun SearchScreen() {
     }
 }
 
-// 35 Offline
-@Composable
-fun OfflineScreen() {
-    val nav = LocalNavigator.current
-    val run = rememberRunner()
-    var saved by remember { mutableStateOf(DeskPrefs.savedBookings()) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); now = System.currentTimeMillis() } }
-    fun sendAll() = run.run(onError = { saved = DeskPrefs.savedBookings() }) {
-        val sent = sendSavedBookings()
-        saved = DeskPrefs.savedBookings()
-        run.say(if (sent > 0) "Sent $sent saved booking${if (sent == 1) "" else "s"}" else if (Net.online) "You're back online" else "Still offline")
-    }
-    LaunchedEffect(Net.online) { if (Net.online && saved.isNotEmpty()) sendAll() }
-    DeskPage(if (Net.online) "Back online" else "Offline", subtitle = if (Net.online) "Connected" else "No internet on this phone",
-        bottomBar = { BottomAction("Try again", busy = run.busy, secondary = "Call a driver", onSecondary = { nav.go(Drivers) }) { sendAll() } }) { padding ->
-        PageList(padding) {
-            if (!Net.online) item {
-                Panel(container = scheme.errorContainer) {
-                    Text("Lost it ${Fmt.clock(((now - Net.lostAt).coerceAtLeast(0)) / 1000)} ago", style = type.titleSmallEmphasized, color = scheme.onErrorContainer)
-                    Text("Nova Desk tries again by itself as soon as the phone is back online.", style = type.bodySmall, color = scheme.onErrorContainer)
-                }
-            }
-            item { SectionTitle("What still works") }
-            item { RowCard("Calls still ring", "Phone network, not internet", trailing = { Pill("Working", Tone.Good) }) }
-            item { RowCard("Bookings are saved", "They send when you're back", trailing = { Pill("${saved.size} saved", Tone.Info) }) }
-            item { RowCard("Drivers can't see new trips", "Call one yourself if urgent", trailing = { Pill("Wait", Tone.Warn) }) }
-            if (saved.isNotEmpty()) item { SectionTitle("Saved on this phone", "${saved.size}") }
-            items(saved, key = { it.id }) { b ->
-                RowCard(b.callerName.ifBlank { Fmt.phone(b.callerPhone) }, "${b.pickup.name} → ${b.dropoff.name} · ${b.productName}",
-                    overline = Fmt.time(java.time.Instant.ofEpochMilli(b.savedAt).toString()),
-                    trailing = { Pill("Waiting to send", Tone.Warn) })
-            }
-        }
-    }
-}
-
 /** Sends every saved booking (fresh price, then dispatch). Returns how many went. */
 internal suspend fun sendSavedBookings(): Int {
     var sent = 0
@@ -360,52 +323,3 @@ internal suspend fun sendSavedBookings(): Int {
     return sent
 }
 
-// 36 Call dropped
-@Composable
-fun CallDroppedScreen() {
-    val nav = LocalNavigator.current
-    val context = LocalContext.current
-    val d = CallDraft
-    val first = Fmt.firstName(d.callerName.ifBlank { "the caller" })
-    DeskPage("Booking not finished", subtitle = "Saved as a draft${if (d.droppedAt > 0) " · " + Fmt.time(java.time.Instant.ofEpochMilli(d.droppedAt).toString()) else ""}",
-        bottomBar = {
-            BottomAction("Call $first back", secondary = "Text them", onSecondary = {
-                Phone.text(context, d.callerPhone, "Kia ora, it's Nova Taxis. Sorry we got cut off. Reply with your pickup and time, or call us back.")
-            }) {
-                Phone.dial(context, d.callerPhone)
-                d.dropped = false
-                nav.replaceTop(CallSheet)
-            }
-        }) { padding ->
-        PageList(padding) {
-            item {
-                Panel {
-                    Text("$first hung up before booking", style = type.titleMediumEmphasized)
-                    Text("Nothing is lost. What you had is saved below, so the call back takes seconds.", style = type.bodyMedium, color = scheme.onSurfaceVariant)
-                }
-            }
-            item { SectionTitle("Saved so far", "${d.filled} of 4") }
-            item { DraftLine("Caller", listOf(d.callerName, Fmt.phone(d.callerPhone)).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null }) }
-            item { DraftLine("Pickup", d.pickup?.let { "${it.name}, ${it.address}" }) }
-            item { DraftLine("Drop-off", d.dropoff?.let { "${it.name}, ${it.address}" }) }
-            item { DraftLine("Ride and time", d.option?.let { "${it.name} · ${Fmt.money(it.fareCents)}" + (d.scheduledAt?.let { t -> " · later " + t.toLocalTime() } ?: "") }) }
-            if (Fmt.isLandline(d.callerPhone)) item { Text("This is a landline, so texts won't reach it.", style = type.bodySmall, color = scheme.onSurfaceVariant) }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { d.dropped = false; nav.replaceTop(CallSheet) }, modifier = Modifier.weight(1f)) { Text("Finish booking") }
-                    TextButton(onClick = {
-                        CallLog.launchLog(LogCallRequest(phone = d.callerPhone, callerName = d.callerName.ifBlank { null }, direction = "in", outcome = "dropped",
-                            durationSeconds = if (d.callStartedAt > 0) ((d.droppedAt - d.callStartedAt) / 1000).toInt() else null))
-                        d.reset(); nav.reset(Desk)
-                    }, modifier = Modifier.weight(1f)) { Text("Discard draft") }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DraftLine(label: String, value: String?) {
-    RowCard(label.uppercase(), value ?: "Not picked yet",
-        leading = { ShapeIcon(if (value != null) NovaIcons.Check else NovaIcons.Clock, if (value != null) Brand.colors.successContainer else scheme.surfaceContainerHighest, if (value != null) Brand.colors.onSuccessContainer else scheme.onSurfaceVariant, 36) })
-}

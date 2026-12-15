@@ -22,7 +22,16 @@ object DeskWatcher {
     private val seenSos = mutableSetOf<String>()
     private val watched = linkedSetOf<String>()
 
+    private val alertUnassigned = mutableSetOf<String>()
+    private val alerted = mutableSetOf<String>()
+
     fun watchTrip(rideId: String) { watched += rideId }
+    fun unwatchTrip(rideId: String) { watched -= rideId }
+    fun isWatching(rideId: String) = rideId in watched
+
+    /** Alert the desk if no driver has taken [rideId] two minutes after it was booked. */
+    fun alertIfUnassigned(rideId: String, on: Boolean) { if (on) { alertUnassigned += rideId; watched += rideId } else alertUnassigned -= rideId }
+    fun alertsIfUnassigned(rideId: String) = rideId in alertUnassigned
 
     fun start(context: Context) {
         if (job?.isActive == true) return
@@ -38,6 +47,16 @@ object DeskWatcher {
                         runCatching {
                             val ride = Api.ride(id)
                             Notifier.showTrip(app, ride)
+                            val stuck = ride.status in listOf("no_drivers", "expired") ||
+                                (ride.status == "requested" && ride.scheduledAt == null && com.nova.admin.data.Fmt.minutesSince(ride.createdAt) >= 2)
+                            if (id in alertUnassigned && stuck && id !in alerted) {
+                                alerted += id
+                                Notifier.showDeskAlert(
+                                    app, "unassigned-$id", "No driver has taken it yet",
+                                    "${ride.pickupName} → ${ride.dropoffName} · tap to sort it", "trip", id,
+                                )
+                            }
+                            if (ride.status !in listOf("requested", "no_drivers", "expired")) alertUnassigned -= id
                             if (ride.status in listOf("completed", "cancelled", "expired", "no_drivers")) watched -= id
                         }
                     }

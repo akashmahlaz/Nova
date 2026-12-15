@@ -291,10 +291,10 @@ fun Blob(
  * pinned by [alignment] then shifted by [x], [y] like CSS left/top (or right/bottom for End/Bottom).
  */
 @Composable
-fun BoxScope.BackBlob(poly: NdPolygon, size: Dp, fill: Color, alignment: Alignment, x: Dp, y: Dp, alpha: Float = 1f) =
+fun BoxScope.BackBlob(poly: NdPolygon, size: Dp, fill: Color, alignment: Alignment, x: Dp, y: Dp, alpha: Float = 1f, motion: Modifier = Modifier) =
     Blob(
         poly, size, fill,
-        Modifier.matchParentSize().wrapContentSize(alignment, unbounded = true).offset(x, y).graphicsLayer { this.alpha = alpha },
+        Modifier.matchParentSize().wrapContentSize(alignment, unbounded = true).offset(x, y).graphicsLayer { this.alpha = alpha }.then(motion),
     )
 
 /** The canvas' "shape + icon" badge: [poly] in [fill], icon in [ink]. */
@@ -374,14 +374,26 @@ fun rememberMorph(a: NdPolygon, b: NdPolygon, millis: Int): NdPolygon {
     return if (back) b.lerp(a, e) else a.lerp(b, e)
 }
 
-/** nd-pulse / nd-pulse2: scale .6 -> 1.5 and fade .55 -> 0 every 1.8 s, ease-out; the second .9 s late. */
-fun Modifier.ndPulse(second: Boolean = false): Modifier = composed {
-    val p = rememberClock(1800, if (second) 900 else 0)
+/** nd-pulse / nd-pulse2: scale .6 -> 1.5 and fade .55 -> 0 every 1.8 s (or [millis]), ease-out; the second half a beat late. */
+fun Modifier.ndPulse(second: Boolean = false, millis: Int = 1800): Modifier = composed {
+    val p = rememberClock(millis, if (second) millis / 2 else 0)
     graphicsLayer {
         val e = CubicBezierEasing(0f, 0f, .58f, 1f).transform(p)
         val k = .6f + .9f * e
         scaleX = k; scaleY = k; alpha = .55f * (1f - e)
     }
+}
+
+/** nd-orbit: a full turn every 28 s, linear. Returns degrees. */
+@Composable
+fun rememberOrbit(millis: Int = 28_000): Float = rememberClock(millis) * 360f
+
+private val SlideEase = CubicBezierEasing(.65f, 0f, .35f, 1f)
+
+/** nd-slide: slides its own width from -100% to +340% every 1.6 s (the indeterminate bar). */
+fun Modifier.ndSlide(): Modifier = composed {
+    val p = SlideEase.transform(rememberClock(1600))
+    graphicsLayer { translationX = size.width * (-1f + 4.4f * p) }
 }
 
 /** Progress (0..1) along an offset-path, repeating every [millis]. */
