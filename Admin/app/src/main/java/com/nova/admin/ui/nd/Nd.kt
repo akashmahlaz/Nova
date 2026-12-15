@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -175,6 +176,26 @@ fun nd(
     platformStyle = PlatformTextStyle(includeFontPadding = false),
 )
 
+private const val ROBOTO_FLEX_HEIGHT = 2400f / 2048f // (ascender + descender) / unitsPerEm
+
+/**
+ * CSS keeps a line exactly `line-height` tall even when that is less than the font's own height
+ * (negative half-leading, as in the 52/52 headlines). Compose grows the first and last lines to
+ * fit the font instead, so take that extra back: same box, same baselines as the canvas.
+ */
+fun Modifier.cssLineBox(style: TextStyle): Modifier {
+    val lh = style.lineHeight
+    val fs = style.fontSize
+    if (!lh.isSp || !fs.isSp) return this
+    val excess = fs.value * ROBOTO_FLEX_HEIGHT - lh.value
+    if (excess <= 0f) return this
+    return layout { measurable, constraints ->
+        val ex = excess.sp.roundToPx()
+        val p = measurable.measure(constraints.copy(minHeight = 0, maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + ex else constraints.maxHeight))
+        layout(p.width, (p.height - ex).coerceAtLeast(0)) { p.place(0, -ex / 2) }
+    }
+}
+
 @Composable
 fun T(
     text: String,
@@ -183,13 +204,13 @@ fun T(
     maxLines: Int = Int.MAX_VALUE,
     ellipsis: Boolean = false,
 ) = Text(
-    text, modifier, style = style, maxLines = if (ellipsis) 1 else maxLines,
+    text, modifier.cssLineBox(style), style = style, maxLines = if (ellipsis) 1 else maxLines,
     overflow = if (ellipsis) TextOverflow.Ellipsis else TextOverflow.Clip, softWrap = !ellipsis,
 )
 
 @Composable
 fun T(text: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier, ellipsis: Boolean = false) = Text(
-    text, modifier, style = style, maxLines = if (ellipsis) 1 else Int.MAX_VALUE,
+    text, modifier.cssLineBox(style), style = style, maxLines = if (ellipsis) 1 else Int.MAX_VALUE,
     overflow = if (ellipsis) TextOverflow.Ellipsis else TextOverflow.Clip, softWrap = !ellipsis,
 )
 
@@ -278,11 +299,21 @@ fun BlobIcon(
 // ---------------------------------------------------------------------------------------------
 // Motion copied from the canvas keyframes.
 
+/**
+ * Screenshot tests freeze motion where the design check captures the canvas (Chrome's 4 s of
+ * virtual time); before an animation's delay it sits at its resting state, as CSS does.
+ */
+const val ND_PREVIEW_MILLIS = 4000
+
+private fun previewFrame(millis: Int, delayMillis: Int): Float {
+    val t = ND_PREVIEW_MILLIS - delayMillis
+    return if (t < 0) 0f else (t % millis) / millis.toFloat()
+}
+
 /** Linear 0..1 clock repeating every [millis] ms, starting [delayMillis] late (CSS animation-delay). */
 @Composable
 fun rememberClock(millis: Int, delayMillis: Int = 0): Float {
-    // Screenshot tests show the first frame, as the canvas does when it is captured.
-    if (LocalNdPreview.current) return 0f
+    if (LocalNdPreview.current) return previewFrame(millis, delayMillis)
     val t = rememberInfiniteTransition(label = "clock")
     val p by t.animateFloat(
         0f, 1f,
@@ -342,7 +373,7 @@ fun Modifier.ndPulse(second: Boolean = false): Modifier = composed {
 /** Progress (0..1) along an offset-path, repeating every [millis]. */
 @Composable
 fun rememberTravel(millis: Int, easing: androidx.compose.animation.core.Easing = LinearEasing, delayMillis: Int = 0): Float {
-    if (LocalNdPreview.current) return 0f
+    if (LocalNdPreview.current) return easing.transform(previewFrame(millis, delayMillis))
     val t = rememberInfiniteTransition(label = "travel")
     val p by t.animateFloat(
         0f, 1f,
