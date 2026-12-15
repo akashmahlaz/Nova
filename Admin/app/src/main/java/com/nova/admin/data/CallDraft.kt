@@ -1,0 +1,63 @@
+package com.nova.admin.data
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.util.UUID
+
+/**
+ * The booking being taken on the current call. One draft at a time, kept in memory so it
+ * survives rotation, a foldable unfolding and moving between screens. If the call drops before
+ * the trip is sent, the draft stays and Call dropped offers to finish it.
+ */
+object CallDraft {
+    var callerName by mutableStateOf("")
+    var callerPhone by mutableStateOf("")
+    var caller by mutableStateOf<CallerInfo?>(null)
+    var callStartedAt by mutableStateOf(0L)
+    var pickup by mutableStateOf<PlaceDetails?>(null)
+    var dropoff by mutableStateOf<PlaceDetails?>(null)
+    var quote by mutableStateOf<RideQuote?>(null)
+    var quotedAt by mutableStateOf(0L)
+    var productId by mutableStateOf<String?>(null)
+    var note by mutableStateOf("")
+    var wheelchair by mutableStateOf(false)
+    var scheduledAt by mutableStateOf<java.time.ZonedDateTime?>(null)
+    var driverId by mutableStateOf<String?>(null)
+    var rideId by mutableStateOf<String?>(null)
+    var placesSession by mutableStateOf(UUID.randomUUID().toString())
+    /** Place names to search first, from "book their usual". */
+    var seedPickup by mutableStateOf("")
+    var seedDropoff by mutableStateOf("")
+    var dropped by mutableStateOf(false)
+    var droppedAt by mutableStateOf(0L)
+
+    val active: Boolean get() = callerPhone.isNotBlank() || pickup != null || dropoff != null
+    val option: FareOption? get() = quote?.options?.firstOrNull { it.productId == productId }
+
+    /** How many of caller, pickup, drop-off, ride the draft has. */
+    val filled: Int get() = listOf(callerPhone.isNotBlank(), pickup != null, dropoff != null, productId != null).count { it }
+
+    fun startCall(phone: String, name: String = "") {
+        reset()
+        callerPhone = phone
+        callerName = name
+        callStartedAt = System.currentTimeMillis()
+    }
+
+    fun newPlacesSession() { placesSession = UUID.randomUUID().toString() }
+
+    fun reset() {
+        callerName = ""; callerPhone = ""; caller = null; callStartedAt = 0L
+        pickup = null; dropoff = null; quote = null; quotedAt = 0L; productId = null
+        note = ""; wheelchair = false; scheduledAt = null; driverId = null; rideId = null
+        dropped = false; droppedAt = 0L; seedPickup = ""; seedDropoff = ""
+        newPlacesSession()
+    }
+
+    /** Seconds the held price has left (0 when there is none). */
+    fun quoteSecondsLeft(now: Long = System.currentTimeMillis()): Long {
+        val q = quote ?: return 0
+        return (q.expiresIn - (now - quotedAt) / 1000).coerceAtLeast(0)
+    }
+}

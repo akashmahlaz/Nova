@@ -1,8 +1,11 @@
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 // Custom FCM config arrives as google-services.json (Firebase console → Project settings → Your apps).
@@ -17,6 +20,28 @@ val localProps = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+// API addresses, same rules as the rider and driver apps. Every build talks to production
+// (https://api.novataxis.co.nz) unless told otherwise in local.properties (not committed):
+//   nova.api.base.url=https://...   release builds only; must be https
+//   nova.api.dev.url=http://...     debug builds only ("lan" = this Mac's Wi-Fi address, port 3000)
+val productionApiBaseUrl = "https://api.novataxis.co.nz"
+val apiBaseUrl: String = localProps.getProperty("nova.api.base.url", productionApiBaseUrl)
+val isReleaseVariantBuilt: Boolean = gradle.startParameter.taskNames.any { task ->
+    val name = task.substringAfterLast(':')
+    name.contains("release", ignoreCase = true) || name in setOf("build", "assemble", "bundle")
+}
+fun lanIpv4(): String? = NetworkInterface.getNetworkInterfaces().toList()
+    .filter { it.isUp && !it.isLoopback && !it.isVirtual }
+    .sortedBy { if (it.name == "en0") 0 else 1 }
+    .flatMap { it.inetAddresses.toList() }
+    .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+    ?.hostAddress
+val devApiBaseUrl: String = ((findProperty("nova.api.dev.url") as String?)
+    ?: localProps.getProperty("nova.api.dev.url"))
+    ?.trim()?.takeIf { it.isNotEmpty() }
+    ?.let { if (it == "lan") "http://${lanIpv4() ?: "10.0.2.2"}:3000" else it }
+    ?: productionApiBaseUrl
+
 // Play Store version. CI passes -Pnova.versionCode=<n> -Pnova.versionName=<name> so every upload
 // gets a higher versionCode; local builds keep 1 / "1.0".
 val novaVersionCode: Int = (findProperty("nova.versionCode") as String?)?.toInt() ?: 1
@@ -30,7 +55,7 @@ android {
 
     defaultConfig {
         applicationId = "com.nova.admin"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 37
         versionCode = novaVersionCode
         versionName = novaVersionName
@@ -50,7 +75,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "API_BASE_URL", "\"$devApiBaseUrl\"")
+        }
         release {
+            check(!isReleaseVariantBuilt || apiBaseUrl.startsWith("https://")) {
+                "nova.api.base.url must be an https:// address for release builds (found $apiBaseUrl)."
+            }
+            buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
             signingConfig = signingConfigs.getByName("release")
             optimization {
                 enable = true
@@ -59,11 +91,12 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -76,6 +109,17 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+    implementation(libs.androidx.navigation3.runtime)
+    implementation(libs.androidx.navigation3.ui)
+    implementation(libs.androidx.graphics.shapes)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.kotlinx.serialization.core)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.okhttp)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
@@ -83,4 +127,13 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+kotlin {
+    compilerOptions {
+        // MaterialShapes, RoundedPolygon.toShape() and LoadingIndicator are still marked
+        // @ExperimentalMaterial3ExpressiveApi in material3 1.5.0 (see docs/admin-app/m3-expressive.md).
+        optIn.add("androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
+        optIn.add("androidx.compose.material3.ExperimentalMaterial3Api")
+    }
 }
