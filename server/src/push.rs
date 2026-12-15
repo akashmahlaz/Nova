@@ -103,6 +103,11 @@ fn parse_service_account(raw: &str) -> Option<ServiceAccount> {
     Some(account)
 }
 
+/// Whether a usable FCM service account is set (pushes are skipped silently otherwise).
+pub fn is_configured(st: &AppState) -> bool {
+    configured_account(st).is_some()
+}
+
 fn configured_account(st: &AppState) -> Option<ServiceAccount> {
     parse_service_account(st.cfg.fcm_service_account_json.as_deref()?)
 }
