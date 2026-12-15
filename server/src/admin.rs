@@ -904,6 +904,9 @@ pub struct AdminRide {
     created_at: DateTime<Utc>,
     /// Booked by an admin for someone who phoned in (rider_name is then the caller).
     dispatched: bool,
+    /// Booked for later (Nova Desk's Later list), and when the driver reached the pickup.
+    scheduled_at: Option<DateTime<Utc>>,
+    arrived_at: Option<DateTime<Utc>>,
 }
 
 async fn list_rides(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<AdminRide>>, ApiError> {
@@ -914,13 +917,16 @@ async fn list_rides(State(st): State<AppState>, headers: HeaderMap) -> Result<Js
                      ELSE trim(concat(ru.first_name, ' ', ru.last_name)) END AS rider_name,
                 CASE WHEN du.id IS NOT NULL THEN trim(concat(du.first_name, ' ', du.last_name)) ELSE NULL END AS driver_name,
                 r.pickup_name, r.dropoff_name, r.currency, r.fare_cents, r.distance_meters, r.duration_seconds,
-                r.payment_method, r.created_at, r.dispatched_by IS NOT NULL AS dispatched
+                r.payment_method, r.created_at, r.dispatched_by IS NOT NULL AS dispatched,
+                r.scheduled_at, r.arrived_at
          FROM rides r
          JOIN users ru ON ru.id = r.rider_id
          JOIN service_areas sa ON sa.id = r.service_area_id
          LEFT JOIN users du ON du.id = r.driver_id
+         WHERE r.id IN (SELECT id FROM rides ORDER BY created_at DESC LIMIT 120)
+            OR r.status IN ('scheduled', 'requested', 'accepted', 'arriving', 'in_progress')
          ORDER BY r.created_at DESC
-         LIMIT 120",
+         LIMIT 400",
     )
     .fetch_all(&st.pool)
     .await?;
