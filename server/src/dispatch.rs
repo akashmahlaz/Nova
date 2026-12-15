@@ -598,6 +598,22 @@ async fn offer(st: &AppState, ride: Uuid, driver: Uuid, distance_m: i32, ttl_sec
     if let Some(event) = drivers::offer_event(st, driver).await {
         st.hub.send(driver, event);
     }
+    // Also a push: the socket can be alive with the app in the background (nothing on screen) or
+    // dead after Android stopped it. The driver app skips the banner while it's on screen.
+    {
+        let (st, secs) = (st.clone(), ttl_secs);
+        let body = match eta {
+            Some(e) if e > 0 => format!("Pickup about {} min away. Answer within {secs} seconds.", (e + 59) / 60),
+            _ => format!("Answer within {secs} seconds."),
+        };
+        tokio::spawn(async move {
+            crate::push::deliver_on(
+                &st, driver, "driver", crate::push::DRIVER_OFFERS, "New trip request", &body,
+                vec![("event".into(), "offer".into()), ("kind".into(), "trip".into()), ("ride_id".into(), ride.to_string())],
+            )
+            .await;
+        });
+    }
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(ttl_secs as u64);
     loop {
@@ -641,6 +657,11 @@ async fn no_drivers(st: &AppState, ride: Uuid, job: &Job) -> Result<(), ApiError
     .await?;
     if ended.rows_affected() == 1 {
         tracing::info!(%ride, "no driver found");
+        crate::push::notify_admins(
+            st, crate::push::DESK, "No driver found".into(),
+            format!("A {} trip to {} wasn't matched.", job.product_name, job.dropoff_name),
+            vec![("event".into(), "no_drivers".into()), ("ride_id".into(), ride.to_string())],
+        );
         crate::payments::spawn_settle(st, ride);
         tell_riders(st, ride, "no_drivers", Some(("no_drivers", format!("No {} driver found", job.product_name),
             format!("Your ride to {} wasn't matched. You haven't been charged.", job.dropoff_name)))).await;

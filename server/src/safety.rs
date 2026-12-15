@@ -83,6 +83,11 @@ async fn sos(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<Sos
     .execute(&st.pool)
     .await?;
     tracing::error!(incident = %id, %user, role, ride = ?ride, lat, lng, "SOS pressed");
+    crate::push::notify_admins(
+        &st, crate::push::DESK_SOS, format!("SOS from a {role}"),
+        if ride.is_some() { "Pressed during a trip. Open Nova Desk now.".into() } else { "Open Nova Desk now.".into() },
+        vec![("event".into(), "sos".into()), ("incident_id".into(), id.to_string())],
+    );
     Ok(Json(SosRes { id }))
 }
 

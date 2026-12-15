@@ -12,7 +12,7 @@
 //! in Redis until shortly before it expires.
 //!
 //! Endpoints:
-//!   * `POST /v1/push/token` – rider/driver registers an FCM token for themselves.
+//!   * `POST /v1/push/token` – rider, driver or admin (Nova Desk) registers an FCM token.
 
 use axum::{extract::State, http::HeaderMap, Json, Router};
 use base64::Engine;
@@ -32,7 +32,7 @@ pub fn router() -> Router<AppState> {
 #[derive(Deserialize)]
 pub struct PushTokenReq {
     pub token: String,
-    /// "rider" | "driver" – selects the per-user token bucket.
+    /// "rider" | "driver" | "admin" – selects the per-user token bucket.
     pub kind: String,
 }
 
@@ -42,10 +42,10 @@ pub struct PushTokenRes {
 }
 
 fn bucket(kind: &str, user: &str) -> String {
-    if kind == "driver" {
-        format!("nova:push:driver:{user}")
-    } else {
-        format!("nova:push:user:{user}")
+    match kind {
+        "driver" => format!("nova:push:driver:{user}"),
+        "admin" => format!("nova:push:admin:{user}"),
+        _ => format!("nova:push:user:{user}"),
     }
 }
 
@@ -59,7 +59,22 @@ async fn register_token(
     if token.is_empty() || token.len() > 4096 {
         return Err(ApiError::BadRequest("invalid_push_token"));
     }
-    let kind = if req.kind == "driver" { "driver" } else { "rider" };
+    let kind = match req.kind.as_str() {
+        "driver" => "driver",
+        "admin" => {
+            // Only admins get the desk's alerts (SOS, unmatched trips, new tickets).
+            let is_admin: bool = sqlx::query_scalar("SELECT role = 'admin' AND deactivated_at IS NULL FROM users WHERE id = $1")
+                .bind(user)
+                .fetch_optional(&st.pool)
+                .await?
+                .unwrap_or(false);
+            if !is_admin {
+                return Err(ApiError::Unauthorized);
+            }
+            "admin"
+        }
+        _ => "rider",
+    };
     let mut redis = st.redis.clone();
     let _: () = redis::cmd("HSET")
         .arg(bucket(kind, &user.to_string()))
@@ -236,6 +251,39 @@ async fn send_one(st: &AppState, project: &str, token: &str, channel: &str, titl
 /// Sends a push to every device the user has registered for [audience] ("rider" or "driver").
 /// Best-effort: a missing service account, dead token or FCM outage never fails the caller.
 pub async fn deliver(st: &AppState, user: uuid::Uuid, audience: &str, title: &str, body: &str, data: Vec<(String, String)>) {
+    let channel = match audience {
+        "driver" => "nova_driver_updates",
+        "admin" => "desk",
+        _ => "nova_rider_updates",
+    };
+    deliver_on(st, user, audience, channel, title, body, data).await
+}
+
+/// Channel for a new trip request on the driver app (loud, its own sound settings).
+pub const DRIVER_OFFERS: &str = "nova_driver_offers";
+/// Nova Desk channels (see Admin/.../platform/Notifier.kt).
+pub const DESK: &str = "desk";
+pub const DESK_SOS: &str = "sos";
+
+/// Push to every active admin's Nova Desk app, in the background. Never fails the caller.
+pub fn notify_admins(st: &AppState, channel: &'static str, title: String, body: String, data: Vec<(String, String)>) {
+    let st = st.clone();
+    tokio::spawn(async move {
+        if !is_configured(&st) {
+            return;
+        }
+        let admins: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE role = 'admin' AND deactivated_at IS NULL")
+            .fetch_all(&st.pool)
+            .await
+            .unwrap_or_default();
+        for admin in admins {
+            deliver_on(&st, admin, "admin", channel, &title, &body, data.clone()).await;
+        }
+    });
+}
+
+/// Same as [deliver] on a named Android notification channel.
+pub async fn deliver_on(st: &AppState, user: uuid::Uuid, audience: &str, channel: &str, title: &str, body: &str, data: Vec<(String, String)>) {
     let Some(account) = configured_account(st) else { return };
     let project = st
         .cfg
@@ -246,7 +294,6 @@ pub async fn deliver(st: &AppState, user: uuid::Uuid, audience: &str, title: &st
     if project.is_empty() {
         return;
     }
-    let channel = if audience == "driver" { "nova_driver_updates" } else { "nova_rider_updates" };
     let key = bucket(audience, &user.to_string());
     let mut redis = st.redis.clone();
     let tokens: Vec<String> = redis::cmd("HKEYS")

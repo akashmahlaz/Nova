@@ -161,6 +161,10 @@ object Api {
         }
     }
 
+    /** Registers this phone's FCM token so SOS, support and unmatched-trip alerts reach it when the app is closed. */
+    suspend fun registerPushToken(token: String) =
+        sendNoContent("POST", "/v1/push/token", buildJsonObject { put("token", token); put("kind", "admin") })
+
     // ---------- overview, people ----------
 
     suspend fun overview(days: Int = 14): AdminOverview = get("/v1/admin/overview?days=$days", AdminOverview.serializer())

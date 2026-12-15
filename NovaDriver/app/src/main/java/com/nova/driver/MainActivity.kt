@@ -39,4 +39,8 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    // A trip request push isn't shown while the request screen is already in front of the driver.
+    override fun onResume() { super.onResume(); com.nova.driver.push.PushChannels.appVisible = true }
+    override fun onPause() { com.nova.driver.push.PushChannels.appVisible = false; super.onPause() }
 }
