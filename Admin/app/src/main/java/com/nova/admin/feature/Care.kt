@@ -289,7 +289,7 @@ fun FeedbackContent(v: FeedbackView, a: FeedbackActions) {
                 ) {
                     T(t.figure, nd(32, 1000, t.ink, 34, -1, wide = true), maxLines = 1)
                     T(t.label, nd(13, 800, t.ink, 17))
-                    if (t.note != null) T(t.note, nd(12, 800, t.ink.copy(alpha = .8f)), ellipsis = true)
+                    if (t.note != null) T(t.note, nd(12, 800, t.ink.copy(alpha = .8f), 13), ellipsis = true)
                 }
             }
         }
