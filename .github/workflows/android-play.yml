@@ -149,14 +149,18 @@ jobs:
           else
             echo "$NOVA_UPLOAD_KEYSTORE_BASE64" | base64 -d > "${{ matrix.dir }}/app/release-key.jks"
           fi
-          {
-            echo "keystore.password=$NOVA_KEYSTORE_PASSWORD"
-            echo "key.alias=$NOVA_KEY_ALIAS"
-            echo "key.password=$NOVA_KEY_PASSWORD"
-            # Production API, pinned here so release builds can never point at an old server.
-            echo "nova.api.base.url=https://api.novataxis.co.nz"
-            if [ -n "$MAPS_API_KEY" ]; then echo "MAPS_API_KEY=$MAPS_API_KEY"; fi
-          } > "${{ matrix.dir }}/local.properties"
+          # The driver app reads its signing passwords from Nova/local.properties (see
+          # NovaDriver/app/build.gradle.kts), so that file is always written too.
+          for d in "${{ matrix.dir }}" Nova; do
+            {
+              echo "keystore.password=$NOVA_KEYSTORE_PASSWORD"
+              echo "key.alias=$NOVA_KEY_ALIAS"
+              echo "key.password=$NOVA_KEY_PASSWORD"
+              # Production API, pinned here so release builds can never point at an old server.
+              echo "nova.api.base.url=https://api.novataxis.co.nz"
+              if [ -n "$MAPS_API_KEY" ]; then echo "MAPS_API_KEY=$MAPS_API_KEY"; fi
+            } > "$d/local.properties"
+          done
           echo "VERSION_CODE=$(( 100 + VERSION_CODE ))" >> "$GITHUB_ENV"
 
       - name: Build release bundle
