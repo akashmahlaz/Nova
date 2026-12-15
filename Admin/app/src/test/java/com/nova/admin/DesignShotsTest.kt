@@ -21,6 +21,12 @@ import com.nova.admin.navigation.Welcome
 import com.nova.admin.ui.components.LocalSnack
 import com.nova.admin.ui.nd.LocalNdPreview
 import com.nova.admin.ui.theme.DeskTheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,6 +61,17 @@ class DesignShotsTest {
                 LocalSnack provides SnackbarHostState(),
             ) { content() }
         }
+    }
+
+    @Test fun appIcon() = captureRoboImage(
+        filePath = "build/shots/AppIcon.png",
+        roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record),
+        roborazziComposeOptions = RoborazziComposeOptions { size(widthDp = 108, heightDp = 108) },
+    ) {
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_foreground), null,
+            androidx.compose.ui.Modifier.size(108.dp).clip(CircleShape).background(Color(0xFFA33B12)),
+        )
     }
 
     @Test fun welcome() = shot("Welcome") { WelcomeScreen() }

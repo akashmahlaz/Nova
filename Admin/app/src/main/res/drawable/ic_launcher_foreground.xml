@@ -1,30 +1,11 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path android:pathData="M31,63.928c0,0 6.4,-11 12.1,-13.1c7.2,-2.6 26,-1.4 26,-1.4l38.1,38.1L107,108.928l-32,-1L31,63.928z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="85.84757"
-                android:endY="92.4963"
-                android:startX="42.9492"
-                android:startY="49.59793"
-                android:type="linear">
-                <item
-                    android:color="#44000000"
-                    android:offset="0.0" />
-                <item
-                    android:color="#00000000"
-                    android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillType="nonZero"
-        android:pathData="M65.3,45.828l3.8,-6.6c0.2,-0.4 0.1,-0.9 -0.3,-1.1c-0.4,-0.2 -0.9,-0.1 -1.1,0.3l-3.9,6.7c-6.3,-2.8 -13.4,-2.8 -19.7,0l-3.9,-6.7c-0.2,-0.4 -0.7,-0.5 -1.1,-0.3C38.8,38.328 38.7,38.828 38.9,39.228l3.8,6.6C36.2,49.428 31.7,56.028 31,63.928h46C76.3,56.028 71.8,49.428 65.3,45.828zM43.4,57.328c-0.8,0 -1.5,-0.5 -1.8,-1.2c-0.3,-0.7 -0.1,-1.5 0.4,-2.1c0.5,-0.5 1.4,-0.7 2.1,-0.4c0.7,0.3 1.2,1 1.2,1.8C45.3,56.528 44.5,57.328 43.4,57.328L43.4,57.328zM64.6,57.328c-0.8,0 -1.5,-0.5 -1.8,-1.2s-0.1,-1.5 0.4,-2.1c0.5,-0.5 1.4,-0.7 2.1,-0.4c0.7,0.3 1.2,1 1.2,1.8C66.5,56.528 65.6,57.328 64.6,57.328L64.6,57.328z"
-        android:strokeWidth="1"
-        android:strokeColor="#00000000" />
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nova Desk app icon, from the canvas' Welcome art: white burst with the coral headset. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M54.00,21.00 L55.98,21.66 L57.30,22.98 L58.62,24.96 L59.94,26.94 L60.60,28.26 L62.58,28.26 L64.56,26.94 L66.54,25.62 L68.52,24.96 L70.50,25.62 L71.82,26.94 L72.48,28.92 L72.48,31.56 L72.48,33.54 L72.48,35.52 L74.46,35.52 L76.44,35.52 L79.08,35.52 L81.06,36.18 L82.38,37.50 L83.04,39.48 L82.38,41.46 L81.06,43.44 L79.74,45.42 L79.74,47.40 L81.06,48.06 L83.04,49.38 L85.02,50.70 L86.34,52.02 L87.00,54.00 L86.34,55.98 L85.02,57.30 L83.04,58.62 L81.06,59.94 L79.74,60.60 L79.74,62.58 L81.06,64.56 L82.38,66.54 L83.04,68.52 L82.38,70.50 L81.06,71.82 L79.08,72.48 L76.44,72.48 L74.46,72.48 L72.48,72.48 L72.48,74.46 L72.48,76.44 L72.48,79.08 L71.82,81.06 L70.50,82.38 L68.52,83.04 L66.54,82.38 L64.56,81.06 L62.58,79.74 L60.60,79.74 L59.94,81.06 L58.62,83.04 L57.30,85.02 L55.98,86.34 L54.00,87.00 L52.02,86.34 L50.70,85.02 L49.38,83.04 L48.06,81.06 L47.40,79.74 L45.42,79.74 L43.44,81.06 L41.46,82.38 L39.48,83.04 L37.50,82.38 L36.18,81.06 L35.52,79.08 L35.52,76.44 L35.52,74.46 L35.52,72.48 L33.54,72.48 L31.56,72.48 L28.92,72.48 L26.94,71.82 L25.62,70.50 L24.96,68.52 L25.62,66.54 L26.94,64.56 L28.26,62.58 L28.26,60.60 L26.94,59.94 L24.96,58.62 L22.98,57.30 L21.66,55.98 L21.00,54.00 L21.66,52.02 L22.98,50.70 L24.96,49.38 L26.94,48.06 L28.26,47.40 L28.26,45.42 L26.94,43.44 L25.62,41.46 L24.96,39.48 L25.62,37.50 L26.94,36.18 L28.92,35.52 L31.56,35.52 L33.54,35.52 L35.52,35.52 L35.52,33.54 L35.52,31.56 L35.52,28.92 L36.18,26.94 L37.50,25.62 L39.48,24.96 L41.46,25.62 L43.44,26.94 L45.42,28.26 L47.40,28.26 L48.06,26.94 L49.38,24.96 L50.70,22.98 L52.02,21.66Z" android:fillColor="#FFFFFF" />
+    <group android:translateX="40.80" android:translateY="40.80" android:scaleX="1.1" android:scaleY="1.1">
+        <path android:pathData="M4 14v-2a8 8 0 0 1 16 0v2" android:strokeColor="#A33B12" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M5 13.5h1a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1 -1.5 1.5h-1a1.5 1.5 0 0 1 -1.5 -1.5v-3a1.5 1.5 0 0 1 1.5 -1.5z" android:strokeColor="#A33B12" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M18 13.5h1a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1 -1.5 1.5h-1a1.5 1.5 0 0 1 -1.5 -1.5v-3a1.5 1.5 0 0 1 1.5 -1.5z" android:strokeColor="#A33B12" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M20 19.5a3 3 0 0 1-3 2.5h-3" android:strokeColor="#A33B12" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
 </vector>
