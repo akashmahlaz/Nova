@@ -5,6 +5,8 @@ package com.nova.admin.feature
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -297,7 +299,7 @@ fun FeedbackContent(v: FeedbackView, a: FeedbackActions) {
                     BlobText(c.shape, 40.dp, Nd.indigoSoft, Nd.indigoInk, c.initials)
                     Column(Modifier.weight(1f)) {
                         T(c.title, nd(15, 900, Nd.ink), ellipsis = true)
-                        T(c.meta, nd(12, 700, Nd.inkSoft), ellipsis = true)
+                        T(c.meta, nd(12, 700, Nd.inkSoft))
                     }
                     NdTag(c.tag, Nd.redSoft, Nd.redInk)
                 }
@@ -460,7 +462,7 @@ fun BroadcastContent(v: BroadcastView, a: BroadcastActions) {
         }
         val shape = RoundedCornerShape(28.dp)
         Column(
-            Modifier.fillMaxWidth().heightIn(min = 130.dp).clip(shape).background(Nd.field).border(2.dp, Nd.coral, shape).padding(16.dp),
+            Modifier.fillMaxWidth().heightIn(min = 162.dp).clip(shape).background(Nd.field).border(2.dp, Nd.coral, shape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             T("Message", nd(12, 900, Nd.coral))
@@ -473,7 +475,7 @@ fun BroadcastContent(v: BroadcastView, a: BroadcastActions) {
             }
             T("${v.message.length} / 160", nd(12, 800, Nd.inkSoft, wide = true), Modifier.align(Alignment.End))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             presets.forEach { (t, icon) -> NdChip(t, v.preset == t, { a.preset(t) }, icon = icon) }
         }
         NdLabel("How it looks", modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp))
