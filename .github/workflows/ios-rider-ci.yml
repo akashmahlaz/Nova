@@ -1,0 +1,58 @@
+# Compile check for the Nova rider iPhone app (ios/).
+# The project file is Xcode 27's format and targets iOS 27.2, which GitHub's macOS runners don't
+# have yet, so this type-checks every Swift file with the newest Xcode on the runner, using the
+# same compiler settings as the project (Swift 5 mode, MainActor by default, approachable
+# concurrency). It needs no certificates or secrets.
+name: iOS rider build check
+
+on:
+  push:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-rider-ci.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-rider-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Pick the newest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Type-check the rider app
+        run: |
+          set -o pipefail
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          find ios/ios -name '*.swift' -print0 | xargs -0 xcrun swiftc -typecheck \
+            -sdk "$SDK" -target arm64-apple-ios26.0-simulator \
+            -swift-version 5 -parse-as-library \
+            -default-isolation MainActor \
+            -enable-upcoming-feature NonisolatedNonsendingByDefault \
+            -enable-upcoming-feature InferIsolatedConformances \
+            -enable-upcoming-feature MemberImportVisibility \
+            -module-name ios 2>&1 | tee typecheck.log
+
+      - name: Type-check the widget extension
+        if: hashFiles('ios/NovaWidgets/**/*.swift') != ''
+        run: |
+          set -o pipefail
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          find ios/NovaWidgets ios/ios/Shared -name '*.swift' -print0 | xargs -0 xcrun swiftc -typecheck \
+            -sdk "$SDK" -target arm64-apple-ios26.0-simulator \
+            -swift-version 5 -parse-as-library \
+            -enable-upcoming-feature MemberImportVisibility \
+            -module-name NovaWidgets 2>&1 | tee widgets.log

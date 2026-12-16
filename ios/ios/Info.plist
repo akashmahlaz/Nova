@@ -6,5 +6,22 @@
 	<array>
 		<string>remote-notification</string>
 	</array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Nova uses your location while you use the app to set your pickup point and show drivers near you.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Nova uses Face ID to confirm changes to your account, like your phone number or deleting your account.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tel</string>
+		<string>sms</string>
+	</array>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>nz.co.novataxis.rider.book</string>
+	</array>
 </dict>
 </plist>
