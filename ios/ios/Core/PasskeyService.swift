@@ -84,7 +84,8 @@ final class PasskeyService: NSObject, ASAuthorizationControllerDelegate, ASAutho
     }
 
     nonisolated func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
-        MainActor.assumeIsolated { UIApplication.shared.novaKeyWindow ?? ASPresentationAnchor() }
+        MainActor.assumeIsolated { UIApplication.shared.novaKeyWindow
+            ?? ASPresentationAnchor(windowScene: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!) }
     }
 }
 

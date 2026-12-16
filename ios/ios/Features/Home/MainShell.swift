@@ -1,14 +1,25 @@
 import SwiftUI
 
-/// Signed-in app: Home, Activity and Account in the system tab bar.
+enum MainTab: Hashable { case home, activity, account }
+
+/// Signed-in app: Home, Activity and Account in the system Liquid Glass tab bar (canvas: Main).
 struct MainShell: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text("Kia ora, \(app.session.user?.firstName ?? "there")").nova(28, .heavy)
-            Button("Sign out") { Task { await app.signOut() } }.buttonStyle(.novaGray).padding(.horizontal, 24)
+        @Bindable var app = app
+        TabView(selection: $app.tab) {
+            Tab("Home", systemImage: "house", value: MainTab.home) {
+                HomeView()
+            }
+            Tab("Activity", systemImage: "list.bullet", value: MainTab.activity) {
+                ActivityRootView()
+            }
+            Tab("Account", systemImage: "person", value: MainTab.account) {
+                AccountRootView()
+            }
         }
-        .novaScreen()
+        .tint(.black)
+        .task { await app.refresh() }
     }
 }

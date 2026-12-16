@@ -12,6 +12,8 @@ final class AppModel {
     /// Keeps sign-up screens on screen after the session exists (e.g. verifying an email).
     var authInProgress = false
     var config: AppConfig?
+    /// Selected tab in the main shell.
+    var tab: MainTab = .home
 
     var phase: Phase {
         if !session.isSignedIn || authInProgress { return .onboarding }

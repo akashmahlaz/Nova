@@ -53,8 +53,7 @@ struct VerifyView: View {
     }
 
     private var sentTo: some View {
-        (Text("We sent 6 digits to \(auth.hint). ").foregroundStyle(Nova.secondary)
-         + Text("Change").foregroundStyle(Nova.cobalt))
+        Text("\(Text("We sent 6 digits to \(auth.hint). ").foregroundStyle(Nova.secondary))\(Text("Change").foregroundStyle(Nova.cobalt))")
             .nova(17, line: 23)
             .fixedSize(horizontal: false, vertical: true)
             .onTapGesture(perform: onBack)

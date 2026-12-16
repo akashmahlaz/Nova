@@ -83,7 +83,7 @@ struct NotifyPrimerView: View {
             artInset: 16,
             action: {
                 Task {
-                    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge, .timeSensitive])
+                    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
                     UIApplication.shared.registerForRemoteNotifications()
                     onDone()
                 }
