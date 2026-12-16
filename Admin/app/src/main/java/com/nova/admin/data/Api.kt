@@ -310,6 +310,18 @@ object Api {
             put("note", note)
         }.toString(), true))
 
+    /** What each driver owes Nova from cash trips, and the latest settlements. */
+    suspend fun cash(): AdminCash = get("/v1/admin/cash", AdminCash.serializer())
+
+    /** Records cash a driver paid Nova ([kind] "paid"), or lets it go ("waived"). */
+    suspend fun settleCash(driverId: String, kind: String, amountCents: Long, currency: String, note: String): SettleOutcome =
+        json.decodeFromString(SettleOutcome.serializer(), raw("POST", "/v1/admin/cash/$driverId/settle", buildJsonObject {
+            put("kind", kind)
+            put("amount_cents", amountCents)
+            put("currency", currency)
+            put("note", note)
+        }.toString(), true))
+
     // ---------- support, lost property ----------
 
     suspend fun tickets(): List<AdminSupportTicket> = get("/v1/admin/support", ListSerializer(AdminSupportTicket.serializer()))
@@ -372,6 +384,8 @@ fun Throwable.friendly(): String {
         "refund_too_large" -> "That's more than is left to refund on this trip."
         "fare_can_only_go_down" -> "The new fare has to be lower than the old one."
         "cash_trip" -> "This was a cash trip, so there's no card to refund."
+        "more_than_owed" -> "That's more than this driver owes for cash trips."
+        "invalid_amount" -> "Enter an amount above zero."
         "trip_not_finished" -> "The trip has to be finished first."
         "note_required" -> "Add a short note saying why."
         "payments_unavailable" -> "Card payments aren't switched on for Nova yet."
