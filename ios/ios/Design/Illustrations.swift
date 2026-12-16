@@ -34,9 +34,10 @@ struct WelcomeMap: View {
 /// Top-down car glyph (14×26, r5) with a windscreen highlight.
 struct CarGlyph: View {
     var heading: Double = 0
+    var color: Color = Nova.car
     var body: some View {
         RoundedRectangle(cornerRadius: 5)
-            .fill(Nova.car)
+            .fill(color)
             .overlay(alignment: .top) {
                 RoundedRectangle(cornerRadius: 2).fill(.white.opacity(0.35)).frame(height: 5).padding(.horizontal, 2).padding(.top, 5)
             }

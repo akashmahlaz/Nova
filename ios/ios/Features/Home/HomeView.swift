@@ -28,6 +28,11 @@ struct HomeView: View {
                     case .finding(let id): FindingView(rideId: id)
                     case .trip(let id): TripHostView(rideId: id)
                     case .noDrivers(let id): NoDriversView(rideId: id)
+                    case .receipt(let id): ReceiptView(rideId: id)
+                    case .lowRating(let id, let stars): LowRatingView(rideId: id, stars: stars)
+                    case .fareReview(let id): FareReviewView(rideId: id)
+                    case .lostItem(let id): LostItemView(rideId: id)
+                    case .support(let id, let title): SupportChatView(ticketId: id, title: title)
                     }
                 }
         }

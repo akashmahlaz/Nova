@@ -1,3 +1,4 @@
+import CoreLocation
 import MapKit
 import SwiftUI
 
@@ -14,8 +15,18 @@ struct RideOptionsView: View {
             map
             GlassCircleButton(systemImage: "chevron.left", label: "Back") { booking.path.removeAll { $0 == .options } }
                 .padding(.leading, 16)
-            VStack { Spacer(); card }
+            if showFare {
+                Color.black.opacity(0.18).ignoresSafeArea()
+                    .onTapGesture { withAnimation(.smooth) { showFare = false } }
+                    .transition(.opacity)
+                VStack { Spacer(); FareBreakdownSheet { withAnimation(.smooth) { showFare = false } } }
+                    .ignoresSafeArea(edges: .bottom)
+                    .transition(.move(edge: .bottom))
+            } else {
+                VStack { Spacer(); card }
+            }
         }
+        .animation(.smooth(duration: 0.35), value: showFare)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .task(id: booking.pickup?.id.appending(booking.dropoff?.id ?? "")) {
@@ -25,9 +36,6 @@ struct RideOptionsView: View {
         }
         .sheet(isPresented: $showSchedule) {
             ScheduleView(mode: .booking) { showSchedule = false }
-        }
-        .sheet(isPresented: $showFare) {
-            FareDetailsSheet().presentationDetents([.medium])
         }
     }
 
@@ -281,28 +289,95 @@ struct RideOptionsView: View {
 }
 
 /// What makes up the quoted price.
-struct FareDetailsSheet: View {
+/// What the fare is made of (canvas: FareBreakdown). The server sends one total per
+/// option, so this shows the total, the trip it covers and what can change it.
+struct FareBreakdownSheet: View {
+    var onClose: () -> Void
     @State private var booking = BookingModel.shared
+
     var body: some View {
-        NavigationStack {
-            List {
-                if let q = booking.quote {
-                    Section {
-                        LabeledContent("Distance", value: Double(q.distanceMeters ?? 0).distanceText)
-                        LabeledContent("Time", value: "about \(max(1, (q.durationSeconds ?? 0) / 60)) min")
-                        if let s = q.surgeMultiplier, s > 1.01 {
-                            LabeledContent("Busy-time pricing", value: String(format: "×%.1f", s))
-                        }
-                    }
-                    Section {
-                        ForEach(q.options) { o in LabeledContent(o.name, value: o.fareCents.dollars) }
-                    } footer: {
-                        Text("This is the price you pay. It only changes if the trip changes, for example a new stop or a much longer route.")
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            Grabber().frame(maxWidth: .infinity)
+            HStack {
+                Text("Your fare").nova(24, .heavy, line: 28, tracking: -0.6)
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Nova.tertiary)
+                        .frame(width: 36, height: 36).background(Circle().fill(Nova.fill))
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
             }
-            .navigationTitle("Fare details")
-            .navigationBarTitleDisplayMode(.inline)
+            TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                let left = booking.heldRemaining(at: ctx.date)
+                HStack(spacing: 8) {
+                    Image(systemName: "lock").font(.system(size: 16, weight: .semibold))
+                    Text(left > 0 ? "This price is held until \(ctx.date.addingTimeInterval(TimeInterval(left)).clock)" : "This price has expired. Go back to get a new one.")
+                        .nova(14, .semibold)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Nova.onTint)
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Nova.tint))
+            }
+            if let q = booking.quote, let o = booking.selectedOption {
+                VStack(spacing: 0) {
+                    row(o.name, sub: o.description, value: o.fareCents.dollars)
+                    divider
+                    row("Distance", sub: nil, value: Double(q.distanceMeters ?? 0).distanceText)
+                    divider
+                    row("Time", sub: nil, value: "About \(max(1, (q.durationSeconds ?? 0) / 60)) min")
+                    if let s = q.surgeMultiplier, s > 1.01 {
+                        divider
+                        row("Busy-time pricing", sub: "Included in the price", value: String(format: "×%.1f", s))
+                    }
+                    divider
+                    HStack {
+                        Text("Total (\(q.currency?.uppercased() ?? "NZD"))")
+                        Spacer()
+                        Text(o.fareCents.dollars)
+                    }
+                    .font(.system(size: 17, weight: .bold))
+                    .padding(.vertical, 8)
+                    Text("Includes GST of \(Ride.gst(of: o.fareCents).dollars)")
+                        .nova(13).foregroundStyle(Nova.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 8)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Nova.field))
+            }
+            Text("What can change it").nova(15, .semibold)
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Adding a stop or changing where you're going", systemImage: "plus")
+                Label("Keeping the driver waiting past the free waiting time", systemImage: "clock")
+            }
+            .font(.system(size: 15))
+            .foregroundStyle(Nova.tertiary)
+            Text("This is the price you pay unless the trip changes.")
+                .nova(13, line: 18).foregroundStyle(Nova.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity)
         }
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 26)
+        .glassCard(radius: 38)
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+    }
+
+    private var divider: some View { Rectangle().fill(Nova.separator).frame(height: 0.5) }
+
+    private func row(_ title: String, sub: String?, value: String) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.system(size: 16))
+                if let sub { Text(sub).nova(13).foregroundStyle(Nova.secondary) }
+            }
+            Spacer()
+            Text(value).font(.system(size: 16))
+        }
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
     }
 }

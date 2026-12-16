@@ -134,6 +134,8 @@ nonisolated struct Ride: Codable, Hashable, Sendable, Identifiable {
     var durationSeconds: Int?
     var polyline: String?
     var trackUrl: String?
+    var shareToken: String?
+    var surgeMultiplier: Double?
     var pickup: RideStop
     var dropoff: RideStop
     var stops: [RideStop]?
@@ -246,7 +248,7 @@ nonisolated struct SupportMessage: Codable, Hashable, Sendable, Identifiable {
     var body: String?
     var mediaId: String?
     var createdAt: Date?
-    var fromRider: Bool { senderRole == "rider" }
+    var fromRider: Bool { senderRole == "rider" || senderRole == "user" }
 }
 
 extension Int {
@@ -256,4 +258,30 @@ extension Int {
         let v = abs(self)
         return "\(sign)$\(v / 100).\(String(format: "%02d", v % 100))"
     }
+}
+
+extension Ride {
+    var driverName: String { driver?.firstName ?? "Your driver" }
+    var plate: String { driver?.vehicle?.plate ?? "" }
+    /// "NVA 204": the plate split after its letters, as printed on the big Arrived plate.
+    var plateSpaced: String {
+        let p = plate
+        guard let i = p.firstIndex(where: { $0.isNumber }), i != p.startIndex else { return p }
+        return p[..<i] + " " + p[i...]
+    }
+    /// "White Toyota Corolla".
+    var carDescription: String {
+        guard let v = driver?.vehicle else { return "" }
+        return [v.color?.capitalized, v.make, v.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+    var pickupCoordinate: CLLocationCoordinate2D { .init(latitude: pickup.lat, longitude: pickup.lng) }
+    var dropoffCoordinate: CLLocationCoordinate2D { .init(latitude: dropoff.lat, longitude: dropoff.lng) }
+    var pickupTitle: String { pickup.name ?? pickup.address ?? "Pickup" }
+    var dropoffTitle: String { dropoff.name ?? dropoff.address ?? "Drop-off" }
+    var totalCents: Int { (fareCents ?? 0) }
+}
+
+extension Date {
+    /// "3:58 PM" in the rider's locale.
+    var clock: String { formatted(date: .omitted, time: .shortened) }
 }

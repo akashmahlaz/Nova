@@ -21,4 +21,40 @@ enum Preferences {
         list.insert(place, at: 0)
         recentPlaces = list
     }
+    /// Ride check: we check in if the car stops for a long time on a trip.
+    static var rideCheck: Bool {
+        get { d.object(forKey: "rideCheck") as? Bool ?? true }
+        set { d.set(newValue, forKey: "rideCheck") }
+    }
+    /// Offer to share every ride that starts after 9 PM.
+    static var shareAfterNine: Bool {
+        get { d.bool(forKey: "shareAfterNine") }
+        set { d.set(newValue, forKey: "shareAfterNine") }
+    }
+    /// Contact ids last chosen on Share your trip.
+    static var shareContactIds: [String] {
+        get { d.stringArray(forKey: "shareContactIds") ?? [] }
+        set { d.set(newValue, forKey: "shareContactIds") }
+    }
+}
+
+/// Tips the rider sent from this phone, by ride id. The ride JSON doesn't carry the tip,
+/// so the receipt shows it only when it was sent here.
+enum TipMemory {
+    private static let key = "tipsByRide"
+    static func tip(for rideId: String) -> Int? {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: Int])?[rideId]
+    }
+    static func remember(_ cents: Int, for rideId: String) {
+        var all = (UserDefaults.standard.dictionary(forKey: key) as? [String: Int]) ?? [:]
+        all[rideId] = cents
+        if all.count > 200 { all = Dictionary(uniqueKeysWithValues: all.suffix(200).map { ($0.key, $0.value) }) }
+        UserDefaults.standard.set(all, forKey: key)
+    }
+}
+
+/// Company details printed on tax invoices. Nova still has to supply these.
+enum NovaCompany {
+    static let legalName: String? = nil
+    static let gstNumber: String? = nil
 }

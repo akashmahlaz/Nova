@@ -12,6 +12,11 @@ enum BookingRoute: Hashable {
     case finding(String)
     case trip(String)
     case noDrivers(String)
+    case receipt(String)
+    case lowRating(String, Int)
+    case fareReview(String)
+    case lostItem(String)
+    case support(String, String)
 }
 
 /// Extras the rider can tick on the ride options sheet.
