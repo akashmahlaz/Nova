@@ -91,6 +91,7 @@ struct ActivityRootView: View {
         do {
             rides = try await NovaAPI.rides(limit: 30)
             more = rides.count >= 30
+            SpotlightIndex.indexRides(rides)
             error = nil
         } catch {
             if rides.isEmpty { self.error = error.localizedDescription }

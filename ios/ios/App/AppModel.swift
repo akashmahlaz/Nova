@@ -26,6 +26,9 @@ final class AppModel {
     }
 
     func signOut() async {
+        RideActivityController.shared.end()
+        WidgetSync.clear()
+        SpotlightIndex.clear()
         await NovaAPI.logout()
         session.signOutLocally()
         Preferences.setupDone = false

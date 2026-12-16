@@ -47,6 +47,14 @@ struct TripHostView: View {
         .toolbar(.hidden, for: .tabBar)
         .navigationBarBackButtonHidden()
         .task { await trip.run() }
+        .onChange(of: DeepLinkRouter.shared.pendingTrip?.rideId, initial: true) { _, id in
+            guard id == rideId, let action = DeepLinkRouter.shared.pendingTrip?.action else { return }
+            DeepLinkRouter.shared.pendingTrip = nil
+            switch action {
+            case .chat: showChat = true
+            case .share: overlay = .share
+            }
+        }
         .navigationDestination(isPresented: $showChat) { ChatView(trip: trip) }
         .fullScreenCover(isPresented: $showBeacon) {
             if let ride = trip.ride { BeaconView(ride: ride) }

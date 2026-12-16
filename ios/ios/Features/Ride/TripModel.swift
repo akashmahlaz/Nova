@@ -82,6 +82,7 @@ final class TripModel {
             try? await Task.sleep(for: .seconds(1))
             tick += 1
             applySocket()
+            RideActivityController.shared.sync(with: self)
             if tick % (socket.isConnected ? 15 : 5) == 0 { await reload() }
             if tick % 30 == 0 { await estimateETAIfNeeded() }
             checkRideCheck()

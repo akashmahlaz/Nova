@@ -1,3 +1,4 @@
+import CoreSpotlight
 import UIKit
 import SwiftUI
 
@@ -13,6 +14,8 @@ struct NovaApp: App {
                 .tint(Nova.cobalt)
                 .preferredColorScheme(.light)
                 .task { await app.refresh() }
+                .onOpenURL { url in Task { await DeepLinkRouter.shared.handle(url, app: app) } }
+                .onContinueUserActivity(CSSearchableItemActionType) { a in Task { await DeepLinkRouter.shared.handle(a, app: app) } }
         }
     }
 }

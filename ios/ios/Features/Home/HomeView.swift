@@ -263,6 +263,7 @@ struct HomeView: View {
                 etaMinutes[place.id] = max(1, Int((eta.expectedTravelTime / 60).rounded()))
             }
         }
+        await WidgetSync.refresh(places: list, minutes: etaMinutes, from: app.location.point)
     }
 
     /// Opens the live ride screen when the app starts with a ride in progress.

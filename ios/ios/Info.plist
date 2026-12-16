@@ -19,6 +19,17 @@
 		<string>tel</string>
 		<string>sms</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>nz.co.novataxis.rider</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>novarider</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>nz.co.novataxis.rider.book</string>
