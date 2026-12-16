@@ -33,6 +33,8 @@ pub fn router() -> Router<AppState> {
         .route("/v1/admin/payments/{ride}/retry", post(retry))
         .route("/v1/admin/payments/{ride}/refund", post(refund))
         .route("/v1/admin/rides/{ride}/fare", post(correct_fare))
+        .route("/v1/admin/cash", get(cash))
+        .route("/v1/admin/cash/{driver}/settle", post(settle_cash))
 }
 
 #[derive(Serialize, FromRow)]
@@ -246,4 +248,158 @@ async fn correct_fare(State(st): State<AppState>, headers: HeaderMap, Path(ride)
     )
     .await;
     Ok(Json(out))
+}
+
+// ---------- cash settling ----------
+
+#[derive(Serialize, FromRow)]
+pub struct CashDriver {
+    driver_id: Uuid,
+    name: String,
+    phone: Option<String>,
+    currency: String,
+    /// Cash trips counted (since cash settling started for them).
+    trips: i64,
+    /// Nova's part of those trips.
+    owed_cents: i64,
+    /// Taken off card payouts, paid or waived, less refunds that made it owed again.
+    settled_cents: i64,
+    balance_cents: i64,
+    last_settled_at: Option<DateTime<Utc>>,
+    /// With payouts on, what's owed comes off their next card trip by itself.
+    payouts_enabled: bool,
+}
+
+#[derive(Serialize, FromRow)]
+pub struct CashSettlement {
+    id: Uuid,
+    driver_id: Uuid,
+    driver_name: String,
+    kind: String,
+    currency: String,
+    amount_cents: i64,
+    ride_id: Option<Uuid>,
+    note: Option<String>,
+    admin_name: Option<String>,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct CashRes {
+    drivers: Vec<CashDriver>,
+    recent: Vec<CashSettlement>,
+}
+
+/// `GET /v1/admin/cash`: what each driver owes Nova from cash trips, and the latest settlements.
+async fn cash(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<CashRes>, ApiError> {
+    require_admin(&st, &headers).await?;
+    let drivers: Vec<CashDriver> = sqlx::query_as(
+        "WITH owed AS (
+             SELECT r.driver_id, r.currency, count(*) AS trips,
+                    sum(GREATEST(r.fare_cents - (COALESCE(r.driver_earnings_cents, r.fare_cents) - r.tip_cents), 0))::bigint AS cents
+             FROM rides r JOIN drivers d ON d.user_id = r.driver_id
+             WHERE r.payment_method = 'cash' AND r.status = 'completed' AND r.ended_at >= d.cash_owed_from
+             GROUP BY r.driver_id, r.currency
+         ), settled AS (
+             SELECT driver_id, currency, max(created_at) AS last_at,
+                    sum(CASE WHEN kind = 'clawback' THEN -amount_cents ELSE amount_cents END)::bigint AS cents
+             FROM driver_cash_settlements GROUP BY driver_id, currency
+         )
+         SELECT d.user_id AS driver_id, concat_ws(' ', u.first_name, u.last_name) AS name, u.phone_e164 AS phone,
+                COALESCE(o.currency, s.currency) AS currency, COALESCE(o.trips, 0)::bigint AS trips,
+                COALESCE(o.cents, 0)::bigint AS owed_cents, COALESCE(s.cents, 0)::bigint AS settled_cents,
+                (COALESCE(o.cents, 0) - COALESCE(s.cents, 0))::bigint AS balance_cents,
+                s.last_at AS last_settled_at, d.payouts_enabled
+         FROM owed o FULL JOIN settled s ON s.driver_id = o.driver_id AND s.currency = o.currency
+         JOIN drivers d ON d.user_id = COALESCE(o.driver_id, s.driver_id)
+         JOIN users u ON u.id = d.user_id
+         ORDER BY balance_cents DESC, name",
+    )
+    .fetch_all(&st.pool)
+    .await?;
+    let recent: Vec<CashSettlement> = sqlx::query_as(
+        "SELECT s.id, s.driver_id, concat_ws(' ', du.first_name, du.last_name) AS driver_name, s.kind, s.currency,
+                s.amount_cents, s.ride_id, s.note, NULLIF(concat_ws(' ', au.first_name, au.last_name), '') AS admin_name, s.created_at
+         FROM driver_cash_settlements s
+         JOIN users du ON du.id = s.driver_id
+         LEFT JOIN users au ON au.id = s.admin_id
+         ORDER BY s.created_at DESC LIMIT 50",
+    )
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(Json(CashRes { drivers, recent }))
+}
+
+#[derive(Deserialize)]
+pub struct SettleReq {
+    /// "paid" (the driver paid Nova) or "waived".
+    kind: String,
+    amount_cents: i64,
+    currency: String,
+    /// Why, in the admin's words (kept on the settlement and in the audit log).
+    note: String,
+}
+
+#[derive(Serialize)]
+pub struct SettleRes {
+    currency: String,
+    balance_cents: i64,
+}
+
+/// `POST /v1/admin/cash/{driver}/settle`: records cash a driver paid Nova, or lets it go. Audited.
+async fn settle_cash(State(st): State<AppState>, headers: HeaderMap, Path(driver): Path<Uuid>, Json(req): Json<SettleReq>) -> Result<Json<SettleRes>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    let note = req.note.trim();
+    if note.is_empty() || note.len() > 500 {
+        return Err(ApiError::BadRequest("note_required"));
+    }
+    if !matches!(req.kind.as_str(), "paid" | "waived") {
+        return Err(ApiError::BadRequest("invalid_kind"));
+    }
+    if req.amount_cents <= 0 {
+        return Err(ApiError::BadRequest("invalid_amount"));
+    }
+    let currency = req.currency.trim().to_ascii_uppercase();
+    let mut tx = st.pool.begin().await?;
+    // One change at a time per driver, alongside payouts taking cash off card earnings.
+    let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM drivers WHERE user_id = $1 FOR UPDATE")
+        .bind(driver)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if found.is_none() {
+        return Err(ApiError::NotFound("driver_not_found"));
+    }
+    let owed = crate::payments::cash_owed(&mut *tx, driver)
+        .await?
+        .into_iter()
+        .find(|(c, _)| c.eq_ignore_ascii_case(&currency))
+        .map(|(_, c)| c)
+        .unwrap_or(0);
+    if req.amount_cents > owed {
+        return Err(ApiError::Conflict("more_than_owed"));
+    }
+    sqlx::query(
+        "INSERT INTO driver_cash_settlements (id, driver_id, kind, currency, amount_cents, note, admin_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(driver)
+    .bind(&req.kind)
+    .bind(&currency)
+    .bind(req.amount_cents)
+    .bind(note)
+    .bind(admin.id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let amount = crate::payments::money(req.amount_cents, &currency);
+    let said = if req.kind == "paid" { "marked as paid" } else { "waived" };
+    audit(&st, admin.id, "cash.settled", "driver", driver, &format!("{amount} of cash owed {said}"), Some(note)).await;
+    crate::account::notify(
+        &st, driver, "driver", "payout", "cash_settled", "Cash balance updated",
+        &format!("{amount} of the cash you owe Nova was {said}."),
+        None,
+    )
+    .await;
+    Ok(Json(SettleRes { balance_cents: owed - req.amount_cents, currency }))
 }

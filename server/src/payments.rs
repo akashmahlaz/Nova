@@ -55,6 +55,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/payments/due/{ride}/check", post(due_check))
         .route("/v1/driver/payouts/onboard", post(onboard))
         .route("/v1/driver/payouts/status", get(payout_status))
+        .route("/v1/driver/cash", get(driver_cash))
 }
 
 // ---------- Stripe client ----------
@@ -706,26 +707,50 @@ pub(crate) async fn refund(st: &AppState, ride: Uuid, admin: Uuid, amount: Optio
             .await?;
         let cut = (((share as f64) * (given as f64) / (captured as f64)).round() as i64).min(share - taken_before).max(0);
         if cut > 0 {
-            let sent: Option<(String, i64)> = sqlx::query_as(
-                "SELECT transfer_id, amount_cents::bigint FROM driver_transfers WHERE ride_id = $1 AND kind = 'earnings' AND transfer_id IS NOT NULL",
+            let sent: Option<(Option<String>, i64)> = sqlx::query_as(
+                "SELECT transfer_id, amount_cents::bigint FROM driver_transfers WHERE ride_id = $1 AND kind = 'earnings'",
             )
             .bind(ride)
             .fetch_optional(&st.pool)
             .await?;
+            // The part of the earnings that settled cash the driver owed instead of being sent.
+            let offset: i64 = sqlx::query_scalar("SELECT COALESCE(sum(amount_cents), 0)::bigint FROM driver_cash_settlements WHERE ride_id = $1 AND kind = 'payout'")
+                .bind(ride)
+                .fetch_one(&st.pool)
+                .await?;
             let ok = match sent {
-                // Sent already: reverse the same fraction of the transfer (in the currency it went in).
+                // Sent already: reverse the same fraction of the transfer (in the currency it went in),
+                // and the same fraction of any cash it settled is owed again.
                 Some((transfer, out)) => {
                     let back = (((out as f64) * (cut as f64) / (share as f64)).round() as i64).min(out);
-                    back > 0
-                        && call(
-                            st,
-                            reqwest::Method::POST,
-                            &format!("/transfers/{transfer}/reversals"),
-                            &[p("amount", back), p("description", "Nova refund"), p("metadata[ride_id]", ride)],
-                            Some(&format!("reversal-{}", rows[0].0)),
+                    let again = (((offset as f64) * (cut as f64) / (share as f64)).round() as i64).min(offset);
+                    let reversed = back == 0
+                        || match &transfer {
+                            Some(transfer) => call(
+                                st,
+                                reqwest::Method::POST,
+                                &format!("/transfers/{transfer}/reversals"),
+                                &[p("amount", back), p("description", "Nova refund"), p("metadata[ride_id]", ride)],
+                                Some(&format!("reversal-{}", rows[0].0)),
+                            )
+                            .await
+                            .is_ok(),
+                            None => false,
+                        };
+                    if reversed && again > 0 {
+                        sqlx::query(
+                            "INSERT INTO driver_cash_settlements (id, driver_id, kind, currency, amount_cents, ride_id, note, admin_id)
+                             SELECT $1, driver_id, 'clawback', currency, $3, id, $4, $5 FROM rides WHERE id = $2 AND driver_id IS NOT NULL",
                         )
-                        .await
-                        .is_ok()
+                        .bind(Uuid::now_v7())
+                        .bind(ride)
+                        .bind(again)
+                        .bind(note)
+                        .bind(admin)
+                        .execute(&st.pool)
+                        .await?;
+                    }
+                    reversed && (back > 0 || again > 0)
                 }
                 // Not sent yet: pay the driver less when it goes.
                 None => sqlx::query("UPDATE rides SET driver_earnings_cents = driver_earnings_cents - $2 WHERE id = $1 AND driver_earnings_cents >= $2")
@@ -1026,6 +1051,24 @@ pub(crate) async fn transfer_due(st: &AppState, ride: Uuid) -> Result<(), ApiErr
         if done {
             continue;
         }
+        // Cash the driver owes Nova comes off card earnings before they're sent.
+        let amount = if kind == "earnings" { amount - cash_offset(st, driver, ride, &currency, amount).await? } else { amount };
+        if amount <= 0 {
+            // All of it settled cash they owed: nothing to send, but nothing left owed for this trip.
+            sqlx::query(
+                "INSERT INTO driver_transfers (id, ride_id, driver_id, kind, transfer_id, currency, amount_cents)
+                 VALUES ($1, $2, $3, $4, NULL, $5, 0) ON CONFLICT DO NOTHING",
+            )
+            .bind(Uuid::now_v7())
+            .bind(ride)
+            .bind(driver)
+            .bind(kind)
+            .bind(currency.to_ascii_uppercase())
+            .execute(&st.pool)
+            .await?;
+            tracing::info!(%ride, %driver, kind, "driver earnings all went to cash owed");
+            continue;
+        }
         // Paid out of the ride's own charge (`source_transaction`): works while the charge's funds
         // are still pending, and in the currency they settled in. A platform account in another
         // country (the US sandbox) settles NZD fares in USD, so the amount is converted at the
@@ -1078,6 +1121,70 @@ pub(crate) async fn transfer_due(st: &AppState, ride: Uuid) -> Result<(), ApiErr
         .await?;
     }
     Ok(())
+}
+
+/// Nova's part of a cash trip's fare (booking and service fees): the driver kept the whole fare.
+const CASH_TRIP_OWED: &str = "GREATEST(r.fare_cents - (COALESCE(r.driver_earnings_cents, r.fare_cents) - r.tip_cents), 0)";
+
+/// What a driver owes Nova from cash trips, per currency, less what already settled it.
+/// Only currencies with something owed.
+pub(crate) async fn cash_owed<'e>(db: impl sqlx::PgExecutor<'e>, driver: Uuid) -> Result<Vec<(String, i64)>, ApiError> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(&format!(
+        "WITH owed AS (
+             SELECT r.currency, sum({CASH_TRIP_OWED})::bigint AS cents
+             FROM rides r JOIN drivers d ON d.user_id = r.driver_id
+             WHERE r.driver_id = $1 AND r.payment_method = 'cash' AND r.status = 'completed' AND r.ended_at >= d.cash_owed_from
+             GROUP BY r.currency
+         ), settled AS (
+             SELECT currency, sum(CASE WHEN kind = 'clawback' THEN -amount_cents ELSE amount_cents END)::bigint AS cents
+             FROM driver_cash_settlements WHERE driver_id = $1 GROUP BY currency
+         )
+         SELECT COALESCE(o.currency, s.currency), (COALESCE(o.cents, 0) - COALESCE(s.cents, 0))::bigint
+         FROM owed o FULL JOIN settled s ON s.currency = o.currency"
+    ))
+    .bind(driver)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().filter(|(_, c)| *c > 0).collect())
+}
+
+/// How much of a card trip's earnings settles cash the driver owes instead of being sent.
+/// Worked out once per trip and kept, so a retried transfer asks Stripe for the same amount.
+async fn cash_offset(st: &AppState, driver: Uuid, ride: Uuid, currency: &str, earnings: i64) -> Result<i64, ApiError> {
+    if earnings <= 0 {
+        return Ok(0);
+    }
+    let mut tx = st.pool.begin().await?;
+    // One payout at a time per driver, so two can't both take the same cash.
+    sqlx::query("SELECT 1 FROM drivers WHERE user_id = $1 FOR UPDATE").bind(driver).execute(&mut *tx).await?;
+    let kept: Option<i64> = sqlx::query_scalar("SELECT amount_cents FROM driver_cash_settlements WHERE ride_id = $1 AND kind = 'payout'")
+        .bind(ride)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if let Some(kept) = kept {
+        tx.commit().await?;
+        return Ok(kept.min(earnings));
+    }
+    let owed = cash_owed(&mut *tx, driver).await?.into_iter().find(|(c, _)| c.eq_ignore_ascii_case(currency)).map(|(_, c)| c).unwrap_or(0);
+    let take = owed.min(earnings);
+    if take > 0 {
+        sqlx::query(
+            "INSERT INTO driver_cash_settlements (id, driver_id, kind, currency, amount_cents, ride_id)
+             VALUES ($1, $2, 'payout', $3, $4, $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(driver)
+        .bind(currency)
+        .bind(take)
+        .bind(ride)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    if take > 0 {
+        tracing::info!(%ride, %driver, take, "cash owed taken off card earnings");
+    }
+    Ok(take)
 }
 
 /// The charge a transfer is paid from, as it landed in the platform balance.
@@ -1216,6 +1323,49 @@ async fn payout_status(State(st): State<AppState>, headers: HeaderMap) -> Result
     .await?;
     let pending = owed_to_driver(&st, driver).await?;
     Ok(Json(PayoutStatus { payouts_enabled: enabled, started: account.is_some(), transferred, pending }))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct CashLine {
+    at: Option<chrono::DateTime<Utc>>,
+    /// trip (cash trip, adds to what's owed), payout (taken off card earnings), paid, waived,
+    /// clawback (a refund made it owed again).
+    kind: String,
+    currency: String,
+    /// Positive adds to what's owed; negative settles it.
+    amount_cents: i64,
+    ride_id: Option<Uuid>,
+    /// Where a cash trip went.
+    label: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CashRes {
+    /// What the driver owes Nova from cash trips, per currency.
+    owed: Vec<(String, i64)>,
+    /// Latest changes, newest first.
+    lines: Vec<CashLine>,
+}
+
+/// `GET /v1/driver/cash`: the driver's cash balance with Nova and what made it.
+async fn driver_cash(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<CashRes>, ApiError> {
+    let driver = require_driver(&st, &headers).await?;
+    let owed = cash_owed(&st.pool, driver).await?;
+    let lines: Vec<CashLine> = sqlx::query_as(&format!(
+        "SELECT * FROM (
+             SELECT r.ended_at AS at, 'trip' AS kind, r.currency, ({CASH_TRIP_OWED})::bigint AS amount_cents, r.id AS ride_id, r.dropoff_name AS label
+             FROM rides r JOIN drivers d ON d.user_id = r.driver_id
+             WHERE r.driver_id = $1 AND r.payment_method = 'cash' AND r.status = 'completed' AND r.ended_at >= d.cash_owed_from
+             UNION ALL
+             SELECT s.created_at, s.kind, s.currency,
+                    (CASE WHEN s.kind = 'clawback' THEN s.amount_cents ELSE -s.amount_cents END)::bigint, s.ride_id, NULL
+             FROM driver_cash_settlements s WHERE s.driver_id = $1
+         ) x WHERE amount_cents <> 0 ORDER BY at DESC NULLS LAST LIMIT 30"
+    ))
+    .bind(driver)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(Json(CashRes { owed, lines }))
 }
 
 /// What a driver has earned on card trips and tips that hasn't been transferred yet.
