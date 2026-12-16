@@ -1,5 +1,6 @@
 import MapKit
 import SwiftUI
+import UserNotifications
 
 /// Matching with a driver (canvas: Finding).
 struct FindingView: View {
@@ -125,6 +126,9 @@ struct FindingView: View {
     }
 
     private var nearbyLine: String {
+        if let until = booking.keepLookingUntil, until > .now {
+            return "Still looking. We'll keep trying until \(until.clock)."
+        }
         let n = booking.nearbyCars.count
         switch n {
         case 0: return "Asking drivers near you. Usually under a minute."
@@ -145,10 +149,19 @@ struct FindingView: View {
                 if let at = r.requestedAt, at < startedAt { startedAt = at }
                 switch r.status {
                 case .accepted, .arriving, .inProgress:
+                    if booking.keepLookingUntil != nil {
+                        booking.keepLookingUntil = nil
+                        Self.tellFound(r)
+                    }
                     await booking.sendNotes(to: r.id)
                     booking.path = [.trip(r.id)]
                     return
                 case .noDrivers:
+                    if let until = booking.keepLookingUntil, until > .now, let again = await booking.rebook() {
+                        booking.path = [.finding(again.id)]
+                        return
+                    }
+                    booking.keepLookingUntil = nil
                     booking.path = [.noDrivers(r.id)]
                     return
                 case .cancelled, .completed:
@@ -162,7 +175,18 @@ struct FindingView: View {
         }
     }
 
+    /// "Wait and tell me": a driver accepted while the rider may be looking at something else.
+    private static func tellFound(_ ride: Ride) {
+        let content = UNMutableNotificationContent()
+        content.title = "Found you a driver"
+        content.body = "\(ride.driverName) is on the way to \(ride.pickupTitle)."
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "found-\(ride.id)", content: content, trigger: nil))
+    }
+
     private func cancel(thenEdit: Bool) async {
+        booking.keepLookingUntil = nil
         cancelling = true
         defer { cancelling = false }
         do {

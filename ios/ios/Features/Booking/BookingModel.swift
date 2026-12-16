@@ -101,6 +101,8 @@ final class BookingModel {
     // MARK: Places
 
     func usePickupAtCurrentLocation() async {
+        // With location off there's no "current location": the rider picks the spot on the map.
+        guard LocationService.shared.isAuthorized else { return }
         let point = LocationService.shared.point
         pickupIsCurrentLocation = true
         if let place = try? await NovaAPI.reverse(point) {
@@ -120,6 +122,10 @@ final class BookingModel {
         Preferences.remember(place)
         quote = nil
         await ensurePickup()
+        if pickup == nil {
+            if !path.contains(.pickup) { path.append(.pickup) }
+            return
+        }
         if !path.contains(.options) { path.append(.options) }
     }
 
@@ -135,6 +141,30 @@ final class BookingModel {
         pickup = nil
         pickupIsCurrentLocation = true
         searchSession = UUID().uuidString
+        keepLookingUntil = nil
+    }
+
+    /// "Wait and tell me" after no driver was found: rebook on our own until this time.
+    var keepLookingUntil: Date?
+
+    /// Puts a ride's trip back into the booking (after the app restarted, for instance).
+    func restore(from ride: Ride) async {
+        if pickup == nil {
+            pickup = Place(placeId: nil, name: ride.pickup.name ?? ride.pickupTitle, address: ride.pickup.address, lat: ride.pickup.lat, lng: ride.pickup.lng)
+            pickupIsCurrentLocation = false
+        }
+        if dropoff == nil {
+            dropoff = Place(placeId: nil, name: ride.dropoff.name ?? ride.dropoffTitle, address: ride.dropoff.address, lat: ride.dropoff.lat, lng: ride.dropoff.lng)
+        }
+        if selectedProductId == nil { selectedProductId = ride.productId }
+        if quote == nil || heldRemaining() == 0 { await refreshQuote() }
+    }
+
+    /// Books the same trip again with `productId` (or the current choice). Returns the new ride.
+    func rebook(productId: String? = nil) async -> Ride? {
+        if let productId { selectedProductId = productId }
+        if quote == nil || heldRemaining() == 0 { await refreshQuote() }
+        return await request()
     }
 
     // MARK: Fare

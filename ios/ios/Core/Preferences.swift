@@ -57,4 +57,8 @@ enum TipMemory {
 enum NovaCompany {
     static let legalName: String? = nil
     static let gstNumber: String? = nil
+    /// Shown under the busy-time choices once Nova supplies its wording.
+    static let busyPricingNote: String? = nil
+    /// Shown under a failed payment once Nova supplies its unpaid-fare policy.
+    static let unpaidFareNote: String? = nil
 }

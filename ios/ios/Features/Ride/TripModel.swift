@@ -8,7 +8,7 @@ import UserNotifications
 /// Updates come from the live socket the moment they happen, with an HTTP poll as a fallback.
 @Observable
 final class TripModel {
-    enum Phase: Equatable { case waiting, enRoute, arrived, onTrip, ended, cancelled, noDrivers }
+    enum Phase: Equatable { case waiting, enRoute, arrived, onTrip, ended, cancelled, noDrivers, driverCancelled }
 
     let rideId: String
     private(set) var ride: Ride?
@@ -18,6 +18,11 @@ final class TripModel {
     private(set) var remainingMeters: Int?
     private(set) var driverCoordinate: CLLocationCoordinate2D?
     private(set) var driverHeading: Double = 0
+    /// Last time fresh news about the ride arrived (server reply or driver position).
+    private(set) var updatedAt: Date?
+    /// The driver who last had this ride. When the ride goes back to `requested`, they cancelled
+    /// and the server is already finding someone else.
+    private(set) var previousDriverName: String?
     /// Driver messages that arrived while the chat was closed.
     var unread = 0
     var chatOpen = false { didSet { if chatOpen { unread = 0 } } }
@@ -41,6 +46,7 @@ final class TripModel {
         case .completed: return .ended
         case .cancelled: return .cancelled
         case .noDrivers: return .noDrivers
+        case .requested: return previousDriverName != nil ? .driverCancelled : .waiting
         default: return .waiting
         }
     }
@@ -85,8 +91,11 @@ final class TripModel {
     func reload() async {
         do {
             let r = try await NovaAPI.ride(rideId)
+            if let d = r.driver?.firstName { previousDriverName = d } else if r.driver != nil { previousDriverName = r.driverName }
+            if r.status == .requested, ride?.driver != nil { driverCoordinate = nil; lastMovePoint = nil }
             ride = r
             loadError = nil
+            updatedAt = .now
             if fix == nil, let loc = r.driver?.location { moveDriver(to: loc.coordinate, heading: nil) }
             if phase != legPhase { startLeg() }
             if etaSeconds == nil { await estimateETAIfNeeded() }
@@ -97,9 +106,11 @@ final class TripModel {
 
     private var fix: DriverFix? { socket.fixes[rideId] }
     private var seenChanges = 0
+    private var lastFixAt: Date?
 
     private func applySocket() {
-        if let f = fix {
+        if let f = fix, phase != .driverCancelled {
+            if lastFixAt != f.at { lastFixAt = f.at; updatedAt = .now }
             moveDriver(to: .init(latitude: f.lat, longitude: f.lng), heading: f.heading)
             if let e = f.etaSeconds { etaSeconds = e }
             if let m = f.remainingMeters {

@@ -108,6 +108,7 @@ struct TripEndView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .novaScreen()
+        .overlay { PaymentDueOverlay(ride: ride) }
         .alert("Tip amount", isPresented: $askOther) {
             TextField("Amount in dollars", text: $otherText).keyboardType(.decimalPad)
             Button("Cancel", role: .cancel) {}

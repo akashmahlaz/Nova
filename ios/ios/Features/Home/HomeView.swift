@@ -54,20 +54,34 @@ struct HomeView: View {
     private var home: some View {
         ZStack(alignment: .bottom) {
             map
-            VStack(spacing: 0) {
-                HStack(alignment: .top) {
-                    WeatherChip(hasHome: savedPlace("home") != nil)
+            if locationOff {
+                Color(red: 242 / 255, green: 242 / 255, blue: 247 / 255).opacity(0.55)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                VStack(spacing: 0) {
+                    MovePinHint().padding(.top, 150)
                     Spacer()
-                    mapControls
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                Spacer()
+                LocationOffCard(onMap: { booking.path = [.pickup] },
+                                onType: { searchPurpose = .destination; showSearch = true })
+                    .ignoresSafeArea(edges: .bottom)
+            } else {
+                VStack(spacing: 0) {
+                    HStack(alignment: .top) {
+                        WeatherChip(hasHome: savedPlace("home") != nil)
+                        Spacer()
+                        mapControls
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    Spacer()
+                }
+                homeCard
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 10)
             }
-            homeCard
-                .padding(.horizontal, 8)
-                .padding(.bottom, 10)
         }
+        .animation(.smooth, value: locationOff)
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "cars") { await pollCars() }
         .task { await loadPlaces() }
@@ -226,6 +240,9 @@ struct HomeView: View {
     }
 
     private func savedPlace(_ kind: String) -> SavedPlace? { saved.first { $0.kind == kind } }
+
+    /// Location is off and no pickup has been chosen yet (canvas: LocationOff).
+    private var locationOff: Bool { app.location.isDenied && booking.pickup == nil }
 
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: .now)

@@ -9,6 +9,7 @@ struct TripHostView: View {
     @Environment(AppModel.self) private var app
     @State private var trip: TripModel
     @State private var booking = BookingModel.shared
+    @State private var network = NetworkMonitor.shared
     @State private var camera: MapCameraPosition = .automatic
     @State private var overlay: Overlay?
     @State private var showChat = false
@@ -33,7 +34,9 @@ struct TripHostView: View {
             case .ended:
                 if let ride = trip.ride { TripEndView(ride: ride) }
             case .cancelled:
-                if let ride = trip.ride { DriverCancelledView(ride: ride) }
+                if let ride = trip.ride { RideCancelledView(ride: ride) }
+            case .driverCancelled:
+                DriverCancelledView(trip: trip)
             case .noDrivers:
                 NoDriversView(rideId: rideId)
             default:
@@ -72,7 +75,13 @@ struct TripHostView: View {
                     .onTapGesture { withAnimation(.smooth) { overlay = nil } }
                     .transition(.opacity)
             }
-            if overlay != .safety && overlay != .share { topBar }
+            if overlay != .safety && overlay != .share {
+                if network.isOnline {
+                    topBar
+                } else {
+                    OfflineBanner(updatedAt: trip.updatedAt).padding(.top, 4).transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
             VStack(spacing: 0) {
                 Spacer()
                 bottom
@@ -81,6 +90,8 @@ struct TripHostView: View {
         }
         .animation(.smooth(duration: 0.35), value: overlay)
         .animation(.smooth, value: trip.phase)
+        .animation(.smooth, value: network.isOnline)
+        .onChange(of: network.isOnline) { _, online in if online { Task { await trip.reload() } } }
         .onChange(of: trip.phase) { _, p in
             fitCamera()
             if p == .onTrip { inCar = false; showBeacon = false }
@@ -114,7 +125,12 @@ struct TripHostView: View {
                     .transition(.move(edge: .bottom))
             }
         case nil:
-            card.transition(.move(edge: .bottom).combined(with: .opacity))
+            if !network.isOnline, let ride = trip.ride {
+                OfflineRideCard(ride: ride, onTrip: trip.phase == .onTrip) { showBeacon = true }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                card.transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
     }
 
@@ -152,7 +168,7 @@ struct TripHostView: View {
                 }
                 if let c = trip.driverCoordinate {
                     Annotation(ride.driverName, coordinate: c, anchor: .center) {
-                        CarGlyph(heading: trip.driverHeading, color: Nova.cobalt)
+                        CarGlyph(heading: trip.driverHeading, color: network.isOnline ? Nova.cobalt : Color(hex: 0x8E8E93))
                             .animation(.linear(duration: 1), value: trip.driverHeading)
                     }
                     .annotationTitles(.hidden)

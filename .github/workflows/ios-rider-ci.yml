@@ -21,7 +21,13 @@ concurrency:
 
 jobs:
   typecheck:
-    runs-on: macos-26
+    # GitHub's Apple-silicon Macs are often short of capacity, so the same check also runs on an
+    # Intel Mac. Either one passing is enough; one that never gets a runner shows as cancelled.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
