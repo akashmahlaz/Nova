@@ -162,6 +162,33 @@ data class PayoutStatus(
     }
 }
 
+/** What the driver owes Nova from cash trips (Nova's fees on fares they kept), and what changed it. */
+@Serializable
+data class CashBalance(
+    /** Per currency: [currency, cents]. Empty when nothing is owed. */
+    val owed: List<kotlinx.serialization.json.JsonArray> = emptyList(),
+    val lines: List<CashLine> = emptyList(),
+) {
+    val total: List<Pair<String, Long>> get() = owed.mapNotNull { row ->
+        val cur = row.getOrNull(0)?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val cents = row.getOrNull(1)?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return@mapNotNull null
+        cur to cents
+    }
+}
+
+@Serializable
+data class CashLine(
+    val at: String? = null,
+    /** trip, payout, paid, waived or clawback. */
+    val kind: String,
+    val currency: String,
+    /** Positive adds to what's owed; negative settles it. */
+    @SerialName("amount_cents") val amountCents: Long,
+    @SerialName("ride_id") val rideId: String? = null,
+    /** Where a cash trip went. */
+    val label: String? = null,
+)
+
 /** One STUN/TURN server for in-app calls. */
 @Serializable
 data class IceServerDto(val urls: List<String> = emptyList(), val username: String? = null, val credential: String? = null)
@@ -584,6 +611,9 @@ object DriverApi {
     suspend fun payoutOnboardUrl(): String = io { request("POST", "/v1/driver/payouts/onboard").jsonObject.str("url") }
 
     suspend fun payoutStatus(): PayoutStatus = io { request("GET", "/v1/driver/payouts/status").decode(PayoutStatus.serializer()) }
+
+    /** The driver's cash balance with Nova. */
+    suspend fun cashBalance(): CashBalance = io { request("GET", "/v1/driver/cash").decode(CashBalance.serializer()) }
 
     /** STUN/TURN servers for a WebRTC call. */
     suspend fun iceServers(): List<IceServerDto> = io { request("GET", "/v1/calls/ice-servers").decode(IceRes.serializer()).iceServers }

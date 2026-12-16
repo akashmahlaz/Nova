@@ -403,7 +403,7 @@ fun ReportsContent(v: ReportsView, back: () -> Unit) {
 // ---------------------------------------------------------------------------------------------
 // 30 Money
 
-data class CashLine(val driverId: String, val initials: String, val shape: NdPolygon, val name: String, val trips: Int, val amount: String)
+data class CashLine(val driverId: String, val initials: String, val shape: NdPolygon, val name: String, val sub: String, val amount: String, val owed: CashDriver? = null)
 data class FailedCard(val rideId: String, val rider: String, val sub: String)
 
 data class MoneyView(
@@ -423,6 +423,7 @@ class MoneyActions(
     val driver: (String) -> Unit = {},
     val trip: (String) -> Unit = {},
     val retry: (String) -> Unit = {},
+    val settle: (CashDriver) -> Unit = {},
 )
 
 @Composable
@@ -430,13 +431,25 @@ fun MoneyScreen() {
     val nav = LocalNavigator.current
     val run = rememberRunner()
     val load = rememberLoad { Api.payments() to Api.rides() }
+    val owedLoad = rememberLoad { Api.cash() }
+    var settling by remember { mutableStateOf<CashDriver?>(null) }
+    settling?.let { who ->
+        SettleCashDialog(who, run.busy, { settling = null }) { kind, cents, note ->
+            run.run {
+                val out = Api.settleCash(who.driverId, kind, cents, who.currency, note)
+                settling = null
+                owedLoad.refresh()
+                run.say(if (out.balanceCents > 0) "${Fmt.firstName(who.name)} still owes ${Fmt.money(out.balanceCents, out.currency)}" else "${Fmt.firstName(who.name)} is settled")
+            }
+        }
+    }
+    val owed = owedLoad.data?.drivers.orEmpty().filter { it.balanceCents > 0 }
     val d = load.data
     val view = if (d == null) MoneyView("…", if (load.error != null) "Couldn't load money" else "Loading", "…", "Friday payout", "", emptyList(), loading = true)
     else {
         val (p, rides) = d
         val t = p.totals.firstOrNull()
         val cash = rides.filter { inThisWeek(it.createdAt) && it.status == "completed" && it.paymentMethod != "card" }
-        val byDriver = cash.filter { it.driverId != null }.groupBy { it.driverId!! }
         val waiting = p.drivers.filter { it.waitingCents > 0 }
         MoneyView(
             cash = Fmt.money(cash.sumOf { it.fareCents }),
@@ -444,9 +457,13 @@ fun MoneyScreen() {
             card = Fmt.money(t?.chargedCents ?: 0L, t?.currency ?: "NZD"),
             payout = "Friday payout",
             payoutNote = "${Fmt.money(waiting.sumOf { it.waitingCents })} to ${waiting.size} driver${if (waiting.size == 1) "" else "s"}, less their cash",
-            lines = byDriver.entries.sortedByDescending { e -> e.value.sumOf { it.fareCents } }.map { (id, list) ->
-                val name = list.first().driverName ?: "Driver"
-                CashLine(id, initialsOf(name), shapeFor(id), name, list.size, Fmt.money(list.sumOf { it.fareCents }))
+            lines = owed.map { o ->
+                val name = o.name.ifBlank { "Driver" }
+                CashLine(
+                    o.driverId, initialsOf(name), shapeFor(o.driverId), name,
+                    "${o.trips} cash trip${if (o.trips == 1) "" else "s"} · " + if (o.payoutsEnabled) "comes off card payouts" else "no payout setup yet",
+                    Fmt.money(o.balanceCents, o.currency), o,
+                )
             },
             failed = p.trips.filter { it.riderState == "failed" }.map {
                 FailedCard(it.rideId, it.riderName, "${it.dropoffName} · ${Fmt.money(it.fareCents, it.currency)}" + (it.failureCode?.let { c -> " · ${c.replace('_', ' ')}" } ?: ""))
@@ -457,6 +474,7 @@ fun MoneyScreen() {
     MoneyContent(view, MoneyActions(
         back = { nav.back() }, driver = { nav.go(DriverProfile(it)) }, trip = { nav.go(TripDetail(it)) },
         retry = { id -> run.run("Tried the card again") { Api.retryPayment(id); load.refresh() } },
+        settle = { settling = it },
     ))
 }
 
@@ -491,17 +509,46 @@ fun MoneyContent(v: MoneyView, a: MoneyActions) {
                 }
             }
         }
-        NdLabel("Cash to settle", modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp))
+        NdLabel("Cash owed to Nova", modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp))
         NdGroup {
-            if (v.lines.isEmpty()) EmptyRow(if (v.loading) "Loading cash trips" else "No cash trips this week", NdIcons.cash)
+            if (v.lines.isEmpty()) EmptyRow(if (v.loading) "Loading cash owed" else "No driver owes cash", NdIcons.cash)
             v.lines.forEachIndexed { i, l ->
-                PersonRow(i, v.lines.size, l.name, "${l.trips} cash trip${if (l.trips == 1) "" else "s"}", 68.dp,
+                PersonRow(i, v.lines.size, l.name, l.sub, 68.dp,
                     leading = { BlobText(l.shape, 44.dp, Nd.voltSoft, Nd.voltSoftInk, l.initials) },
-                    trailing = { T(l.amount, nd(17, 1000, Nd.ink, wide = true)) },
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            T(l.amount, nd(17, 1000, Nd.ink, wide = true))
+                            l.owed?.let { o -> NdPill("Settle", Nd.coralSoft, Nd.coralInk, { a.settle(o) }, height = 40.dp, hPad = 14.dp, fontSize = 13) }
+                        }
+                    },
                     onClick = { a.driver(l.driverId) })
             }
         }
-        PageNote("Settling cash with drivers isn't in Nova yet, so it comes off Friday's payout by hand. Refunds and fare changes are on each card trip, under the three dots.")
+        PageNote("Nova's fees on cash trips come off each driver's next card payout by itself. Use Settle when a driver pays Nova directly or you let it go. Refunds and fare changes are on each card trip, under the three dots.")
+    }
+}
+
+@Composable
+private fun SettleCashDialog(o: CashDriver, busy: Boolean, onDismiss: () -> Unit, onSend: (kind: String, cents: Long, note: String) -> Unit) {
+    var waive by remember { mutableStateOf(false) }
+    var amount by remember { mutableStateOf("%.2f".format(Locale.ENGLISH, o.balanceCents / 100.0)) }
+    var note by remember { mutableStateOf("") }
+    val cents = amount.replace("$", "").trim().toDoubleOrNull()?.let { Math.round(it * 100) }
+    val ok = cents != null && cents in 1..o.balanceCents && note.trim().length >= 3
+    NdDialog(if (waive) "Waive cash owed" else "Record cash paid", if (waive) "Waive" else "Record", ok, busy, onDismiss, {
+        onSend(if (waive) "waived" else "paid", cents!!, note.trim())
+    }) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NdButton("Paid", { waive = false }, Modifier.weight(1f), kind = if (waive) Btn.Field else Btn.Tonal, height = 44.dp, fontSize = 14)
+            NdButton("Waive", { waive = true }, Modifier.weight(1f), kind = if (waive) Btn.Tonal else Btn.Field, height = 44.dp, fontSize = 14)
+        }
+        T(
+            "${o.name.ifBlank { "This driver" }} owes ${Fmt.money(o.balanceCents, o.currency)}. " +
+                if (waive) "Nova lets this amount go, and it won't come off their payouts." else "Use this when they've paid Nova directly, so it won't come off their payouts too.",
+            nd(13, 600, Nd.inkSoft, 18),
+        )
+        NdInputField("Amount", amount, { amount = it.take(10) }, "0.00", NdIcons.cash, type = KeyboardType.Decimal)
+        NdInputField("Note (goes in the activity log)", note, { note = it.take(200) }, if (waive) "Goodwill after a bad week" else "Paid at the office", NdIcons.edit)
     }
 }
 

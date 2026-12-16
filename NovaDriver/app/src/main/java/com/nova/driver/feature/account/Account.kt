@@ -369,6 +369,7 @@ fun PayoutsScreen(nav: Navigator) {
             }
         }
         PayoutCard()
+        CashCard()
         Surface(onClick = { nav.go(Bank) }, shape = RoundedCornerShape(20.dp), color = c.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 IconTile(NovaIcons.Bank, c.surfaceContainerHigh, c.onSurface)
@@ -379,7 +380,7 @@ fun PayoutsScreen(nav: Navigator) {
                 Icon(NovaIcons.Chev, null)
             }
         }
-        Text("Card trips and tips are sent to your Stripe account automatically. Cash fares stay with you.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
+        Text("Card trips and tips are sent to your Stripe account automatically. On cash trips you keep the fare, and Nova's fees come off your next card payout.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
     }
 }
 
@@ -447,6 +448,68 @@ fun PayoutCard(modifier: Modifier = Modifier) {
                 }
             },
         )
+    }
+}
+
+/**
+ * Cash trips: the driver kept the whole fare, so Nova's fees are owed back and come off the next
+ * card payout. Shows what's owed and the latest changes; hidden when there's nothing to show.
+ */
+@Composable
+fun CashCard(modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var cash by remember { mutableStateOf<com.nova.driver.data.api.CashBalance?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        val job = scope.launch {
+            runCatching { DriverApi.cashBalance() }.onSuccess { cash = it; error = null }.onFailure { error = errorMessage(it) }
+        }
+        onPauseOrDispose { job.cancel() }
+    }
+    val b = cash
+    if (b == null && error == null) return
+    if (b != null && b.total.isEmpty() && b.lines.isEmpty()) return
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.surfaceContainer).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            IconTile(NovaIcons.Wallet, c.surfaceContainerHigh, c.onSurface)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    b?.total?.takeIf { it.isNotEmpty() }?.joinToString(" · ") { (cur, cents) -> "${formatMoney(cents, cur)} owed to Nova" } ?: "Cash trips settled",
+                    fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    if (b?.total?.isNotEmpty() == true) "Nova's fees on cash trips. They come off your next card payout." else "You don't owe Nova anything for cash trips.",
+                    fontSize = 13.sp, color = c.onSurfaceVariant,
+                )
+            }
+        }
+        b?.lines?.take(5)?.forEach { l ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when (l.kind) {
+                            "trip" -> "Cash trip" + (l.label?.let { " to $it" } ?: "")
+                            "payout" -> "Taken off a card payout"
+                            "paid" -> "You paid Nova"
+                            "waived" -> "Waived by Nova"
+                            "clawback" -> "Owed again after a refund"
+                            else -> "Change"
+                        },
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    )
+                    local(l.at)?.let { Text(it.format(DateTimeFormatter.ofPattern("EEE d MMM, h:mm a")), fontSize = 12.sp, color = c.onSurfaceVariant) }
+                }
+                Text(
+                    (if (l.amountCents > 0) "+" else "−") + formatMoney(kotlin.math.abs(l.amountCents), l.currency),
+                    fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = if (l.amountCents > 0) c.onSurface else c.primary,
+                )
+            }
+        }
+        error?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.error) }
     }
 }
 

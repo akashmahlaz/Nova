@@ -557,6 +557,48 @@ data class Broadcast(
     @SerialName("created_at") val createdAt: String = "",
 )
 
+/** What each driver owes Nova from cash trips (Nova's fees on fares they kept). */
+@Serializable
+data class AdminCash(
+    val drivers: List<CashDriver> = emptyList(),
+    val recent: List<CashSettlement> = emptyList(),
+)
+
+@Serializable
+data class CashDriver(
+    @SerialName("driver_id") val driverId: String,
+    val name: String = "",
+    val phone: String? = null,
+    val currency: String = "NZD",
+    val trips: Int = 0,
+    @SerialName("owed_cents") val owedCents: Long = 0,
+    @SerialName("settled_cents") val settledCents: Long = 0,
+    @SerialName("balance_cents") val balanceCents: Long = 0,
+    @SerialName("last_settled_at") val lastSettledAt: String? = null,
+    @SerialName("payouts_enabled") val payoutsEnabled: Boolean = false,
+)
+
+@Serializable
+data class CashSettlement(
+    val id: String,
+    @SerialName("driver_id") val driverId: String,
+    @SerialName("driver_name") val driverName: String = "",
+    /** payout, paid, waived or clawback. */
+    val kind: String,
+    val currency: String = "NZD",
+    @SerialName("amount_cents") val amountCents: Long = 0,
+    @SerialName("ride_id") val rideId: String? = null,
+    val note: String? = null,
+    @SerialName("admin_name") val adminName: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class SettleOutcome(
+    val currency: String = "NZD",
+    @SerialName("balance_cents") val balanceCents: Long = 0,
+)
+
 @Serializable
 data class RefundOutcome(
     val currency: String = "NZD",
