@@ -233,14 +233,17 @@ struct SheetRow<Trailing: View>: View {
     var subtitle: String?
     var divider = true
     var minHeight: CGFloat = 60
+    var tileFill: Color = Nova.tint
+    var tileInk: Color = Nova.cobalt
+    var titleColor: Color = .black
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: 12) {
-            IconTile(systemImage: systemImage, size: 32, radius: 9)
+            IconTile(systemImage: systemImage, tint: tileFill, foreground: tileInk, size: 32, radius: 9)
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).nova(17)
+                    Text(title).nova(17).foregroundStyle(titleColor)
                     if let subtitle { Text(subtitle).nova(13).foregroundStyle(Nova.secondary) }
                 }
                 Spacer(minLength: 0)

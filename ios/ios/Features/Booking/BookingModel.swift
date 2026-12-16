@@ -60,7 +60,9 @@ final class BookingModel {
     var selectedProductId: String?
     var etaSeconds: [String: Int] = [:]
     var nearbyCars: [NearbyCar] = []
-    var notes: Set<RideNote> = []
+    var notes: Set<RideNote> = BookingModel.defaultNoteSet
+    var defaultNotes: [RideNote] { Preferences.defaultNoteIds.compactMap(RideNote.init(rawValue:)) }
+    static var defaultNoteSet: Set<RideNote> { Set(Preferences.defaultNoteIds.compactMap(RideNote.init(rawValue:))) }
     var cards: [SavedCard] = []
     /// "apple_pay" or "card"; both are charged through the saved Stripe card.
     var paymentChoice = Preferences.paymentChoice {
@@ -136,7 +138,7 @@ final class BookingModel {
         scheduledAt = nil
         quote = nil
         quotedAt = nil
-        notes = []
+        notes = BookingModel.defaultNoteSet
         error = nil
         pickup = nil
         pickupIsCurrentLocation = true

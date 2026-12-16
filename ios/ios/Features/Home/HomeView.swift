@@ -20,21 +20,7 @@ struct HomeView: View {
         @Bindable var booking = booking
         NavigationStack(path: $booking.path) {
             home
-                .navigationDestination(for: BookingRoute.self) { route in
-                    switch route {
-                    case .pickup: PickupView(target: .pickup)
-                    case .pin: PickupView(target: .dropoff)
-                    case .options: RideOptionsView()
-                    case .finding(let id): FindingView(rideId: id)
-                    case .trip(let id): TripHostView(rideId: id)
-                    case .noDrivers(let id): NoDriversView(rideId: id)
-                    case .receipt(let id): ReceiptView(rideId: id)
-                    case .lowRating(let id, let stars): LowRatingView(rideId: id, stars: stars)
-                    case .fareReview(let id): FareReviewView(rideId: id)
-                    case .lostItem(let id): LostItemView(rideId: id)
-                    case .support(let id, let title): SupportChatView(ticketId: id, title: title)
-                    }
-                }
+                .navigationDestination(for: BookingRoute.self) { BookingDestination(route: $0) }
         }
         .sheet(isPresented: $showSearch, onDismiss: { Task { await loadPlaces() } }) {
             SearchView(purpose: searchPurpose) { showSearch = false }

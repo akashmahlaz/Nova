@@ -119,6 +119,40 @@ enum NovaAPI {
 
     static func deletePlace(_ id: String) async throws { try await api.send("DELETE", "/v1/places/\(id)") }
 
+    static func updatePlace(_ id: String, label: String, address: String, at p: LatLng) async throws -> SavedPlace {
+        struct B: Encodable { var label: String; var address: String; var lat: Double; var lng: Double }
+        return try await api.send("PATCH", "/v1/places/\(id)", body: B(label: label, address: address, lat: p.lat, lng: p.lng))
+    }
+
+    /// Everything Nova holds about the rider, as JSON (Settings → Download my data).
+    static func exportData() async throws -> Data { try await api.data("GET", "/v1/me/export") }
+
+    // MARK: Media (profile photo)
+
+    nonisolated struct MediaUpload: Decodable, Sendable { var mediaId: String; var uploadUrl: String }
+    nonisolated struct MediaItem: Decodable, Sendable { var id: String; var category: String; var status: String; var viewUrl: String }
+
+    /// Uploads a JPEG profile photo straight to storage, then confirms it with the server.
+    static func uploadAvatar(_ jpeg: Data) async throws -> MediaItem {
+        struct B: Encodable { var category = "avatar"; var contentType = "image/jpeg"; var fileName = "avatar.jpg" }
+        let up: MediaUpload = try await api.send("POST", "/v1/media/presign-upload", body: B())
+        guard let url = URL(string: up.uploadUrl) else { throw APIError(code: "upload_failed", status: 0) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        let (_, resp) = try await URLSession.shared.upload(for: req, from: jpeg)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw APIError(code: "upload_failed", status: (resp as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        return try await api.send("POST", "/v1/media/\(up.mediaId)/confirm", body: Empty())
+    }
+
+    /// The newest profile photo, if any.
+    static func avatar() async throws -> MediaItem? {
+        let items: [MediaItem] = try await api.send("GET", "/v1/media/mine")
+        return items.first { $0.category == "avatar" && $0.status != "rejected" }
+    }
+
     // MARK: Geo
 
     struct Suggestions: Decodable { var suggestions: [Suggestion] }

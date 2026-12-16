@@ -8,7 +8,8 @@ struct ReceiptView: View {
     var rideId: String
 
     @Environment(AppModel.self) private var app
-    @State private var booking = BookingModel.shared
+    @Environment(\.routeNav) private var nav
+    @Environment(\.dismiss) private var dismiss
     @State private var ride: Ride?
     @State private var error: String?
     @State private var pdf: URL?
@@ -17,7 +18,7 @@ struct ReceiptView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                GreyPageHeader(onBack: { booking.path.removeLast() }, trailing: AnyView(shareButton))
+                GreyPageHeader(onBack: { dismiss() }, trailing: AnyView(shareButton))
                 if let ride {
                     content(ride)
                 } else if let error {
@@ -74,7 +75,7 @@ struct ReceiptView: View {
                 .buttonStyle(WhitePillStyle())
                 .disabled(pdf == nil)
                 .opacity(MFMailComposeViewController.canSendMail() ? 1 : 0.5)
-                Button { booking.path.append(.fareReview(ride.id)) } label: {
+                Button { nav.push(.fareReview(ride.id)) } label: {
                     IconLabel(title: "Question a fare", systemImage: "questionmark")
                 }
                 .buttonStyle(WhitePillStyle())

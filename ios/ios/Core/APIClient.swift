@@ -33,6 +33,8 @@ nonisolated struct APIError: Error, LocalizedError, Equatable {
         case "no_products": "No Nova rides are available here right now."
         case "no_address", "invalid_location": "We couldn't find an address there."
         case "unauthorized", "http_401": "Please sign in again."
+        case "s3_unavailable", "upload_failed": "Photos can't be uploaded right now. Try again later."
+        case "proof_mismatch": "That code was for a different number or email. Ask for a new one."
         default: "Something went wrong. Please try again."
         }
     }
@@ -95,6 +97,11 @@ final class APIClient {
 
     func send(_ method: String, _ path: String, body: (any Encodable)? = nil, auth: Bool = true) async throws {
         _ = try await raw(method, path, body: body, auth: auth)
+    }
+
+    /// The response body as it came (used for the data export file).
+    func data(_ method: String, _ path: String) async throws -> Data {
+        try await raw(method, path, body: nil, auth: true)
     }
 
     /// Sends a body that's already JSON (used for WebAuthn payloads whose keys must not be snake_cased).

@@ -25,7 +25,8 @@ struct LowRatingView: View {
         _stars = State(initialValue: stars)
     }
 
-    @State private var booking = BookingModel.shared
+    @Environment(\.routeNav) private var nav
+    @Environment(\.dismiss) private var dismiss
     @State private var picked: Set<String> = []
     @State private var comment = ""
     @State private var sending = false
@@ -36,7 +37,7 @@ struct LowRatingView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                GreyPageHeader(title: "Rate your ride", onBack: { booking.path.removeLast() })
+                GreyPageHeader(title: "Rate your ride", onBack: { dismiss() })
                 VStack(spacing: 4) {
                     StarRow(value: stars, size: 32, cell: 44) { stars = $0 }
                     Text("Sorry it wasn't a good ride").nova(22, .heavy, line: 25, tracking: -0.6)
@@ -101,7 +102,7 @@ struct LowRatingView: View {
         let note = comment.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try await NovaAPI.rate(rideId, RideRating(stars: stars, tags: Array(picked), comment: note.isEmpty ? nil : note, tipCents: nil))
-            booking.reset()
+            nav.finish()
         } catch {
             self.error = error.localizedDescription
         }
@@ -111,7 +112,7 @@ struct LowRatingView: View {
         do {
             let t = try await NovaAPI.createTicket(rideId: rideId, category: "safety", subject: "Felt unsafe on a ride",
                                                    message: comment.isEmpty ? nil : comment)
-            booking.path.append(.support(t.id, "Safety"))
+            nav.push(.support(t.id, "Safety"))
         } catch {
             self.error = error.localizedDescription
         }
@@ -123,7 +124,8 @@ struct LowRatingView: View {
 /// Question a charge (canvas: FareReview).
 struct FareReviewView: View {
     var rideId: String
-    @State private var booking = BookingModel.shared
+    @Environment(\.routeNav) private var nav
+    @Environment(\.dismiss) private var dismiss
     @State private var loader = RideLoader()
     @State private var reason: String?
     @State private var sending = false
@@ -134,7 +136,7 @@ struct FareReviewView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                GreyPageHeader(title: "Fare review", onBack: { booking.path.removeLast() })
+                GreyPageHeader(title: "Fare review", onBack: { dismiss() })
                 VStack(alignment: .leading, spacing: 4) {
                     Text("What's wrong with the fare?").nova(24, .heavy, line: 27, tracking: -0.6)
                     if let r = loader.ride {
@@ -214,7 +216,7 @@ struct FareReviewView: View {
         }
         do {
             let t = try await NovaAPI.createTicket(rideId: rideId, category: "fare", subject: reason, message: details)
-            booking.path.append(.support(t.id, "Fare review"))
+            nav.push(.support(t.id, "Fare review"))
         } catch {
             self.error = error.localizedDescription
         }
@@ -227,7 +229,8 @@ struct FareReviewView: View {
 struct LostItemView: View {
     var rideId: String
     @Environment(AppModel.self) private var app
-    @State private var booking = BookingModel.shared
+    @Environment(\.routeNav) private var nav
+    @Environment(\.dismiss) private var dismiss
     @State private var loader = RideLoader()
     @State private var kind = "bag"
     @State private var details = ""
@@ -242,7 +245,7 @@ struct LostItemView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                GreyPageHeader(title: "Lost item", onBack: { booking.path.removeLast() })
+                GreyPageHeader(title: "Lost item", onBack: { dismiss() })
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Left something behind?").nova(26, .heavy, line: 30, tracking: -0.6)
                     Text("We'll put you in touch with your driver.").nova(15).foregroundStyle(Nova.secondary)
@@ -294,7 +297,7 @@ struct LostItemView: View {
     }
 
     private func rideCard(_ r: Ride) -> some View {
-        Button { booking.path.append(.receipt(r.id)) } label: {
+        Button { nav.push(.receipt(r.id)) } label: {
             HStack(spacing: 12) {
                 RouteMapCard(ride: r, height: 52, radius: 14).frame(width: 52)
                 VStack(alignment: .leading, spacing: 0) {
@@ -341,7 +344,7 @@ struct LostItemView: View {
         defer { sending = false }
         do {
             let t = try await NovaAPI.reportLostItem(rideId, kind: kind, description: details.trimmingCharacters(in: .whitespacesAndNewlines))
-            booking.path.append(.support(t.ticketId, "Lost item"))
+            nav.push(.support(t.ticketId, "Lost item"))
         } catch {
             self.error = error.localizedDescription
         }

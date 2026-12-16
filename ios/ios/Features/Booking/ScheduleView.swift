@@ -10,6 +10,8 @@ struct ScheduleView: View {
         case booking
     }
     var mode: Mode
+    /// A scheduled ride this booking replaces (Activity → Edit → Change time). Cancelled once the new one is booked.
+    var replacing: String? = nil
     var onDone: () -> Void
 
     @Environment(AppModel.self) private var app
@@ -162,6 +164,10 @@ struct ScheduleView: View {
             defer { working = false }
             guard let ride = await booking.request() else { return }
             ScheduleReminder.schedule(for: ride)
+            if let replacing {
+                _ = try? await NovaAPI.cancel(replacing, reason: "Rescheduled by rider")
+                ScheduleReminder.cancel(for: replacing)
+            }
             onDone()
             booking.reset()
             app.tab = .activity

@@ -31,10 +31,51 @@ enum Preferences {
         get { d.bool(forKey: "shareAfterNine") }
         set { d.set(newValue, forKey: "shareAfterNine") }
     }
+    /// Ride notes ticked by default on every booking (Ride preferences).
+    static var defaultNoteIds: [String] {
+        get { d.stringArray(forKey: "defaultNoteIds") ?? [] }
+        set { d.set(newValue, forKey: "defaultNoteIds") }
+    }
+    /// Account → Settings switches kept on this phone.
+    static var liveActivities: Bool {
+        get { d.object(forKey: "liveActivities") as? Bool ?? true }
+        set { d.set(newValue, forKey: "liveActivities") }
+    }
+    static var arrivingAlerts: Bool {
+        get { d.object(forKey: "arrivingAlerts") as? Bool ?? true }
+        set { d.set(newValue, forKey: "arrivingAlerts") }
+    }
+    static var receiptAlerts: Bool {
+        get { d.object(forKey: "receiptAlerts") as? Bool ?? true }
+        set { d.set(newValue, forKey: "receiptAlerts") }
+    }
+    static var offerAlerts: Bool {
+        get { d.bool(forKey: "offerAlerts") }
+        set { d.set(newValue, forKey: "offerAlerts") }
+    }
+    static var faceIDForPayments: Bool {
+        get { d.object(forKey: "faceIDForPayments") as? Bool ?? true }
+        set { d.set(newValue, forKey: "faceIDForPayments") }
+    }
+    /// Tell emergency contacts if Ride check gets no answer.
+    static var rideCheckAlertsContacts: Bool {
+        get { d.object(forKey: "rideCheckAlertsContacts") as? Bool ?? true }
+        set { d.set(newValue, forKey: "rideCheckAlertsContacts") }
+    }
+    /// Contact ids that get every ride after 9 PM.
+    static var nightContactIds: [String] {
+        get { d.stringArray(forKey: "nightContactIds") ?? [] }
+        set { d.set(newValue, forKey: "nightContactIds") }
+    }
     /// Contact ids last chosen on Share your trip.
     static var shareContactIds: [String] {
         get { d.stringArray(forKey: "shareContactIds") ?? [] }
         set { d.set(newValue, forKey: "shareContactIds") }
+    }
+    /// Set after the rider adds a passkey on this phone (the server has no list of passkeys).
+    static var passkeyOnDevice: Bool {
+        get { d.bool(forKey: "passkeyOnDevice") }
+        set { d.set(newValue, forKey: "passkeyOnDevice") }
     }
 }
 
