@@ -150,7 +150,7 @@ async fn config(State(st): State<AppState>) -> Json<PaymentsConfig> {
 /// The rider's Stripe customer, created on first use.
 async fn customer(st: &AppState, user: Uuid) -> Result<String, ApiError> {
     let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT stripe_customer_id, email, phone, trim(concat_ws(' ', first_name, last_name)) FROM users WHERE id = $1",
+        "SELECT stripe_customer_id, email, phone_e164, trim(concat_ws(' ', first_name, last_name)) FROM users WHERE id = $1",
     )
     .bind(user)
     .fetch_optional(&st.pool)
