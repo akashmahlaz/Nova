@@ -1,5 +1,6 @@
 package com.nova.rider.data.settings
 
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,26 @@ import com.nova.rider.data.auth.RiderSettings
  * server, because dispatch and drivers act on them.
  */
 object SettingsStore {
+    private const val PREFS = "nova_rider_prefs"
+    private const val KEY_DARK_THEME = "dark_theme"
+
+    var darkTheme: Boolean by mutableStateOf(false)
+        private set
+
+    fun init(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        darkTheme = prefs.getBoolean(KEY_DARK_THEME, false)
+    }
+
+    fun setDarkTheme(context: Context, enabled: Boolean) {
+        darkTheme = enabled
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DARK_THEME, enabled)
+            .apply()
+    }
+
     var ride: RiderSettings by mutableStateOf(RiderSettings())
         private set
     var rideLoaded: Boolean by mutableStateOf(false)

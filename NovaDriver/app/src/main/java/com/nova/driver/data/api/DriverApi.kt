@@ -401,6 +401,14 @@ object DriverApi {
         })
     }
 
+    /** Removes this device's FCM token on logout so another driver on this phone doesn't receive it. */
+    fun unregisterPushToken(token: String, kind: String) {
+        request("DELETE", "/v1/push/token", buildJsonObject {
+            put("token", token)
+            put("kind", kind)
+        })
+    }
+
     suspend fun logout(refreshToken: String) = io {
         request("POST", "/v1/auth/logout", buildJsonObject { put("refresh_token", refreshToken) }, auth = false)
         Unit
@@ -824,7 +832,13 @@ object DriverApi {
             }
             val code = conn.responseCode
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val parsed = if (text.isBlank()) JsonObject(emptyMap()) else json.parseToJsonElement(text)
+            val parsed = if (text.isBlank()) {
+                JsonObject(emptyMap())
+            } else {
+                runCatching { json.parseToJsonElement(text) }.getOrElse {
+                    if (code in 200..299) throw ApiException("invalid_response") else JsonObject(emptyMap())
+                }
+            }
             if (code !in 200..299) {
                 val error = runCatching { parsed.jsonObject["error"]?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "http_$code"
                 throw ApiException(error, conn.getHeaderField("Retry-After")?.toIntOrNull())

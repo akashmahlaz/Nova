@@ -19,3 +19,4 @@
 
 # Google Maps / Play services are consumer-proguarded, but keep manifest/service entries.
 -keep class com.nova.driver.data.ShiftService { *; }
+-keep class com.nova.driver.push.NovaMessagingService { *; }

@@ -418,7 +418,7 @@ private fun EnterNumberSheet(region: String, onDismiss: () -> Unit, onChoose: (P
             }
             NovaButton(
                 if (name.isBlank()) "Continue" else "Continue with ${name.trim().substringBefore(' ')}",
-                onClick = { onChoose(Passenger(name.trim(), e164!!)) },
+                onClick = { e164?.let { onChoose(Passenger(name.trim(), it)) } },
                 enabled = name.isNotBlank() && e164 != null,
                 height = 56.dp,
             )

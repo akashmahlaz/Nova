@@ -26,7 +26,10 @@ const TOKEN_KEY: &str = "nova:fcm:access_token";
 const TOKEN_TTL_SECS: i64 = 60 * 60 * 24 * 30; // tokens live a month without a refresh
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/v1/push/token", axum::routing::post(register_token))
+    Router::new().route(
+        "/v1/push/token",
+        axum::routing::post(register_token).delete(unregister_token),
+    )
 }
 
 #[derive(Deserialize)]
@@ -88,6 +91,31 @@ async fn register_token(
         .query_async(&mut redis)
         .await?;
     tracing::info!(user = %user, kind, "push token registered");
+    Ok(Json(PushTokenRes { ok: true }))
+}
+
+async fn unregister_token(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<PushTokenReq>,
+) -> Result<Json<PushTokenRes>, ApiError> {
+    let user = require_user_id(&st, &headers)?;
+    let token = req.token.trim();
+    if token.is_empty() || token.len() > 4096 {
+        return Err(ApiError::BadRequest("invalid_push_token"));
+    }
+    let kind = match req.kind.as_str() {
+        "driver" => "driver",
+        "admin" => "admin",
+        _ => "rider",
+    };
+    let mut redis = st.redis.clone();
+    let _: () = redis::cmd("HDEL")
+        .arg(bucket(kind, &user.to_string()))
+        .arg(token)
+        .query_async(&mut redis)
+        .await?;
+    tracing::info!(user = %user, kind, "push token unregistered");
     Ok(Json(PushTokenRes { ok: true }))
 }
 
@@ -240,6 +268,15 @@ async fn send_one(st: &AppState, project: &str, token: &str, channel: &str, titl
             SendOutcome::Failed
         }
         404 => SendOutcome::Stale,
+        status @ (400 | 403) => {
+            let text = resp.text().await.unwrap_or_default();
+            tracing::warn!(status, error = %text, "FCM rejected token; pruning");
+            if text.contains("UNREGISTERED") || text.contains("INVALID_ARGUMENT") || text.contains("SENDER_ID_MISMATCH") {
+                SendOutcome::Stale
+            } else {
+                SendOutcome::Failed
+            }
+        }
         status => {
             let text = resp.text().await.unwrap_or_default();
             tracing::warn!(status, error = %text, "FCM send failed");
@@ -261,6 +298,12 @@ pub async fn deliver(st: &AppState, user: uuid::Uuid, audience: &str, title: &st
 
 /// Channel for a new trip request on the driver app (loud, its own sound settings).
 pub const DRIVER_OFFERS: &str = "nova_driver_offers";
+/// Channels for in-trip chat messages (separate from general trip updates so they don't overwrite each other).
+pub const RIDER_MESSAGES: &str = "nova_rider_messages";
+pub const DRIVER_MESSAGES: &str = "nova_driver_messages";
+/// Channels for in-trip voice calls (incoming & missed).
+pub const RIDER_CALLS: &str = "nova_rider_calls";
+pub const DRIVER_CALLS: &str = "nova_driver_calls";
 /// Nova Desk channels (see Admin/.../platform/Notifier.kt).
 pub const DESK: &str = "desk";
 pub const DESK_SOS: &str = "sos";

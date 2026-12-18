@@ -22,6 +22,7 @@ fun tripErrorMessage(code: String?): String = when (code) {
     "account_deactivated" -> "This account has been closed. Contact support."
     "unauthorized" -> "Please sign in again."
     "quote_expired" -> "That price expired. Check the new price and book again."
+    "price_changed" -> "The fare increased while you were booking. Check the updated price and confirm again."
     "quote_already_booked" -> "This ride is already booked."
     "ride_in_progress" -> "You already have a ride in progress."
     "schedule_too_soon" -> "Pick a time at least 15 minutes from now."

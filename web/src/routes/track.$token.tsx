@@ -14,11 +14,26 @@ interface RideStop {
   lng: number
 }
 
+interface RideVehicle {
+  make: string
+  model: string
+  color: string
+  plate: string
+}
+
+interface DriverLocation {
+  lat: number
+  lng: number
+}
+
 interface TrackedRide {
   status: string
   product_name: string
   booker_name: string
   passenger_name?: string | null
+  driver_first_name?: string | null
+  vehicle?: RideVehicle | null
+  driver_location?: DriverLocation | null
   pickup: RidePlace
   dropoff: RidePlace
   stops: RideStop[]
@@ -27,9 +42,16 @@ interface TrackedRide {
   scheduled_at?: string | null
 }
 
-const API_BASE =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
+const rawEnv =
+  typeof import.meta !== 'undefined'
+    ? (import.meta as unknown as { env?: Record<string, string> }).env
+    : undefined
+
+const API_BASE = (
+  rawEnv?.SERVER_BASE_URL ||
+  rawEnv?.VITE_API_BASE_URL ||
   'https://api.novataxis.co.nz'
+).replace(/\/+$/, '')
 
 const PLAY_STORE_URL =
   'https://play.google.com/store/apps/details?id=com.nova.kiwiriders'
@@ -45,6 +67,7 @@ function TrackRidePage() {
 
   useEffect(() => {
     let active = true
+    let terminal = false
     let timer: ReturnType<typeof setInterval> | undefined
 
     async function load() {
@@ -55,8 +78,9 @@ function TrackRidePage() {
         if (!active) return
         setRide(data)
         setError(null)
-        if (['completed', 'cancelled', 'no_drivers'].includes(data.status) && timer) {
-          clearInterval(timer)
+        if (['completed', 'cancelled', 'no_drivers'].includes(data.status)) {
+          terminal = true
+          if (timer) clearInterval(timer)
         }
       } catch (err) {
         if (!active) return
@@ -64,11 +88,18 @@ function TrackRidePage() {
       }
     }
 
-    load()
-    timer = setInterval(load, 10000)
+    void load()
+    timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void load()
+    }, 10000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && !terminal) void load()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       active = false
       if (timer) clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [token])
 
@@ -81,7 +112,7 @@ function TrackRidePage() {
           </span>
           {ride && (
             <span className="rounded-full bg-[#e8f0fe] text-[#1967d2] px-3 py-1 text-xs font-medium capitalize">
-              {ride.status.replace('_', ' ')}
+              {ride.status.replace(/_/g, ' ')}
             </span>
           )}
         </div>
@@ -98,6 +129,31 @@ function TrackRidePage() {
                 </p>
               )}
             </div>
+
+            {(ride.driver_first_name || ride.vehicle) && (
+              <div className="rounded-xl border border-black/8 bg-[#f7f8fa] p-4 text-sm space-y-1.5">
+                <div className="text-xs text-black/50">Your driver</div>
+                {ride.driver_first_name && (
+                  <div className="font-semibold">{ride.driver_first_name}</div>
+                )}
+                {ride.vehicle && (
+                  <div className="text-black/75">
+                    {ride.vehicle.color} {ride.vehicle.make} {ride.vehicle.model} ·{' '}
+                    <span className="font-mono font-semibold">{ride.vehicle.plate}</span>
+                  </div>
+                )}
+                {ride.driver_location && (
+                  <a
+                    href={`https://maps.google.com/?q=${ride.driver_location.lat},${ride.driver_location.lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-block pt-1 text-xs font-medium text-[#1967d2] hover:underline"
+                  >
+                    View driver location on map →
+                  </a>
+                )}
+              </div>
+            )}
 
             <div className="space-y-3 rounded-xl border border-black/8 bg-[#f7f8fa] p-4 text-sm">
               <div>

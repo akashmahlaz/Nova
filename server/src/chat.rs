@@ -124,8 +124,32 @@ async fn send(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<Uui
     let event = json!({
         "type": "chat_message", "ride_id": id, "id": msg.id, "text": msg.text, "from": me.role, "sent_at": msg.sent_at,
     });
-    for other in me.others() {
+    let recipients = me.others();
+    for &other in &recipients {
         st.hub.send(other, event.clone());
+    }
+    if !recipients.is_empty() {
+        let (audience, channel, title) = if me.role == "driver" {
+            ("rider", crate::push::RIDER_MESSAGES, "Message from your driver")
+        } else {
+            ("driver", crate::push::DRIVER_MESSAGES, "Message from your rider")
+        };
+        let preview: String = if text.chars().count() > 120 {
+            format!("{}…", text.chars().take(120).collect::<String>())
+        } else {
+            text.clone()
+        };
+        let st = st.clone();
+        tokio::spawn(async move {
+            let data = vec![
+                ("event".into(), "chat_message".into()),
+                ("kind".into(), "trip".into()),
+                ("ride_id".into(), id.to_string()),
+            ];
+            for other in recipients {
+                crate::push::deliver_on(&st, other, audience, channel, title, &preview, data.clone()).await;
+            }
+        });
     }
     Ok(Json(msg))
 }

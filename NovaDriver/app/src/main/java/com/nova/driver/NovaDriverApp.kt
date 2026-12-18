@@ -55,30 +55,32 @@ private fun EnsureLocalNetworkAccess() {
 
 private const val NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS"
 
-/** Android 13+: the system needs the runtime permission before push notifications are shown. */
+/** Android 13+: ask for notification permission once the driver is signed in (never on Splash). */
 @Composable
-private fun EnsureNotificationPermission() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+private fun EnsureNotificationPermission(signedIn: Boolean) {
+    if (!signedIn || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     val context = LocalContext.current
-    var granted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, NOTIFICATION_PERMISSION) == PackageManager.PERMISSION_GRANTED)
-    }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(granted) {
-        if (!granted) launcher.launch(NOTIFICATION_PERMISSION)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(signedIn) {
+        if (ContextCompat.checkSelfPermission(context, NOTIFICATION_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            launcher.launch(NOTIFICATION_PERMISSION)
+        }
     }
 }
 
 /** Root of the driver app: one Navigation 3 back stack and one entry per screen. */
 @Composable
-fun NovaDriverApp() {
+fun NovaDriverApp(
+    pushEvent: String? = null,
+    onPushEventHandled: () -> Unit = {},
+) {
     val context = LocalContext.current
     remember(context) {
         AuthStore.init(context)
         DriverStore.init(context)
     }
     EnsureLocalNetworkAccess()
-    EnsureNotificationPermission()
+    EnsureNotificationPermission(signedIn = AuthStore.session != null)
     // Public settings (support line, legal pages) once per launch; ops changes don't ship a release.
     LaunchedEffect(Unit) { com.nova.driver.data.AppConfigStore.loadIfNeeded() }
     // Register the FCM token with the server once a session is available (login or stored session).
@@ -120,6 +122,22 @@ fun NovaDriverApp() {
     // Signed out (refresh token revoked or expired): back to the start.
     LaunchedEffect(AuthStore.session == null) {
         if (AuthStore.session == null && backStack.lastOrNull() !in setOf(Splash, Welcome, SignUp, Login, Otp, Help)) nav.reset(Welcome)
+    }
+    LaunchedEffect(pushEvent, AuthStore.session != null) {
+        val event = pushEvent ?: return@LaunchedEffect
+        if (AuthStore.session == null) return@LaunchedEffect
+        when (event) {
+            "offer" -> {
+                runCatching { DriverStore.refreshState() }
+                if (DriverStore.state.offer != null && backStack.lastOrNull() != Request) nav.go(Request)
+            }
+            "chat_message", "incoming_call", "missed_call" -> {
+                if (DriverStore.state.ride != null && backStack.lastOrNull() != Chat) nav.go(Chat)
+            }
+            "document_rejected" -> if (backStack.lastOrNull() != DocExpired) nav.go(DocExpired)
+            else -> if (backStack.lastOrNull() != Inbox) nav.go(Inbox)
+        }
+        onPushEventHandled()
     }
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()

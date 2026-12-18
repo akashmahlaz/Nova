@@ -763,7 +763,14 @@ async fn driver_detail(State(st): State<AppState>, headers: HeaderMap, Path(id):
     .fetch_all(&st.pool)
     .await?;
     let payout = sqlx::query_as::<_, AdminPayout>(
-        "SELECT account_name, account_number, tax_number, gst_registered, payout_schedule FROM driver_payout_accounts WHERE user_id = $1",
+        "SELECT account_name,
+                CASE
+                    WHEN length(regexp_replace(account_number, '[^0-9A-Za-z]', '', 'g')) > 4
+                        THEN '•••• ' || right(regexp_replace(account_number, '[^0-9A-Za-z]', '', 'g'), 4)
+                    ELSE account_number
+                END AS account_number,
+                tax_number, gst_registered, payout_schedule
+         FROM driver_payout_accounts WHERE user_id = $1",
     )
     .bind(id)
     .fetch_optional(&st.pool)

@@ -1013,8 +1013,8 @@ pub struct EarningPoint {
     currency: String,
 }
 
-/// Fares of completed trips in [from, to) plus hours online. No commission model exists yet,
-/// so this is the fare total; a service fee becomes one more column here when it does.
+/// Driver earnings in [from, to) — completed trips plus any cancellation/no-show fees earned
+/// (tips are already included in `driver_earnings_cents`) — along with hours online.
 async fn earnings(State(st): State<AppState>, headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<RangeQuery>) -> Result<Json<Earnings>, ApiError> {
     let driver = require_driver(&st, &headers).await?;
     let from = q.from.unwrap_or_else(|| Utc::now() - chrono::Duration::days(1));
@@ -1023,9 +1023,16 @@ async fn earnings(State(st): State<AppState>, headers: HeaderMap, axum::extract:
         return Err(ApiError::BadRequest("invalid_range"));
     }
     let rides = sqlx::query_as::<_, EarningPoint>(
-        "SELECT completed_at, COALESCE(driver_earnings_cents, fare_cents) AS fare_cents, currency FROM rides
-         WHERE driver_id = $1 AND status = 'completed' AND completed_at >= $2 AND completed_at < $3
-         ORDER BY completed_at",
+        "SELECT COALESCE(completed_at, ended_at) AS completed_at,
+                COALESCE(driver_earnings_cents, fare_cents) AS fare_cents,
+                currency
+         FROM rides
+         WHERE driver_id = $1
+           AND (
+                (status = 'completed' AND completed_at >= $2 AND completed_at < $3)
+                OR (status = 'cancelled' AND COALESCE(driver_earnings_cents, 0) > 0 AND ended_at >= $2 AND ended_at < $3)
+           )
+         ORDER BY COALESCE(completed_at, ended_at)",
     )
     .bind(driver)
     .bind(from)

@@ -160,9 +160,10 @@ object TripStore {
 
         runCatching { client.lastLocation.await() }.getOrNull()?.let { last ->
             if (currentLocation == null) {
-                currentLocation = GeoPoint(last.latitude, last.longitude)
+                val point = GeoPoint(last.latitude, last.longitude)
+                currentLocation = point
                 currentAccuracyMeters = if (last.hasAccuracy()) last.accuracy else null
-                onFix(currentLocation!!)
+                onFix(point)
             }
         }
 
@@ -180,9 +181,10 @@ object TripStore {
             val accuracy = if (fresh.hasAccuracy()) fresh.accuracy else null
             val best = currentAccuracyMeters
             if (best == null || accuracy == null || accuracy <= best || currentLocation == null) {
-                currentLocation = GeoPoint(fresh.latitude, fresh.longitude)
+                val point = GeoPoint(fresh.latitude, fresh.longitude)
+                currentLocation = point
                 currentAccuracyMeters = accuracy
-                onFix(currentLocation!!)
+                onFix(point)
             }
             if ((currentAccuracyMeters ?: Float.MAX_VALUE) <= 25f) break
         }
@@ -258,9 +260,10 @@ object TripStore {
         quoting = true
         quoteError = null
         try {
-            quote = NovaApi.quote(from.point, to.point, via.map { it.point })
+            val fetched = NovaApi.quote(from.point, to.point, via.map { it.point })
+            quote = fetched
             // Keep 30 s of margin under the server's lock so a price is never shown after it expired.
-            quoteValidUntil = System.currentTimeMillis() + (quote!!.expiresIn - 30).coerceAtLeast(0) * 1000
+            quoteValidUntil = System.currentTimeMillis() + (fetched.expiresIn - 30).coerceAtLeast(0) * 1000
         } catch (e: ApiException) {
             quote = null
             quoteError = e.code
@@ -331,11 +334,20 @@ object TripStore {
         booking = true
         bookError = null
         try {
+            var quotedFareCents: Long? = null
             repeat(2) { attempt ->
                 if (quote == null) requestQuote()
                 val q = quote ?: run { bookError = quoteError ?: "quote_expired"; return null }
                 val product = q.options.firstOrNull { it.productId == productId } ?: q.options.firstOrNull()
                     ?: run { bookError = "no_products"; return null }
+                val priorFare = quotedFareCents
+                if (attempt == 0) {
+                    quotedFareCents = product.fareCents
+                } else if (priorFare != null && product.fareCents > priorFare) {
+                    // Never auto-charge a higher surge fare after an expired quote; let the rider confirm.
+                    bookError = "price_changed"
+                    return null
+                }
                 try {
                     val booked = NovaApi.bookRide(
                         quoteId = q.quoteId,

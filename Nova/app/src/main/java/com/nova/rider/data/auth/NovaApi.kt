@@ -960,6 +960,14 @@ object NovaApi {
         })
     }
 
+    /** Removes this device's FCM token on logout so the next user on this phone doesn't receive it. */
+    fun unregisterPushToken(token: String, kind: String) {
+        requestAuth("DELETE", "/v1/push/token", buildJsonObject {
+            put("token", token)
+            put("kind", kind)
+        })
+    }
+
     /** Rotates the session after the server rejected [accessToken]. Blocking: call off the main thread. */
     fun refreshAccessToken(): String? {
         val current = AuthStore.session ?: return null
@@ -1017,7 +1025,9 @@ object NovaApi {
 
     private fun executeRequest(method: String, path: String, body: JsonObject?, bearerToken: String?): JsonElement {
         val fullUrl = API_BASE_URL + path
-        android.util.Log.d("NovaApi", "--> $method $fullUrl body=$body")
+        if (com.nova.rider.BuildConfig.DEBUG) {
+            android.util.Log.d("NovaApi", "--> $method $fullUrl body=$body")
+        }
         val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10_000
@@ -1036,8 +1046,16 @@ object NovaApi {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            android.util.Log.d("NovaApi", "<-- $code $fullUrl response: $text")
-            val parsed = if (text.isBlank()) JsonObject(emptyMap()) else json.parseToJsonElement(text)
+            if (com.nova.rider.BuildConfig.DEBUG) {
+                android.util.Log.d("NovaApi", "<-- $code $fullUrl response: $text")
+            }
+            val parsed = if (text.isBlank()) {
+                JsonObject(emptyMap())
+            } else {
+                runCatching { json.parseToJsonElement(text) }.getOrElse {
+                    if (code in 200..299) throw ApiException("invalid_response") else JsonObject(emptyMap())
+                }
+            }
             if (code !in 200..299) {
                 val error = runCatching { parsed.jsonObject["error"]?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "http_$code"
                 throw ApiException(error, conn.getHeaderField("Retry-After")?.toIntOrNull())

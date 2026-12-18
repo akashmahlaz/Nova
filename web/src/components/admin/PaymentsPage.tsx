@@ -98,7 +98,10 @@ export function PaymentsPage({
 
 	useEffect(() => {
 		void load();
-		const t = window.setInterval(() => void load(), 30_000);
+		const t = window.setInterval(
+			() => document.visibilityState === "visible" && void load(),
+			30_000,
+		);
 		return () => window.clearInterval(t);
 	}, [load]);
 

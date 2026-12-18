@@ -6,14 +6,19 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowCompat
 import com.nova.designsystem.theme.NovaTheme
+import com.nova.rider.data.settings.SettingsStore
 
 class MainActivity : ComponentActivity() {
     private var trackToken by mutableStateOf<String?>(null)
+    private var pushEvent by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -24,19 +29,48 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         super.onCreate(savedInstanceState)
+        SettingsStore.init(this)
         trackToken = extractTrackToken(intent)
+        pushEvent = extractPushEvent(intent)
         setContent {
-            NovaTheme {
-                NovaRiderApp(trackToken = trackToken, onTrackTokenHandled = { trackToken = null })
+            val dark = SettingsStore.darkTheme || isSystemInDarkTheme()
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            NovaTheme(darkTheme = dark) {
+                NovaRiderApp(
+                    trackToken = trackToken,
+                    onTrackTokenHandled = { trackToken = null },
+                    pushEvent = pushEvent,
+                    onPushEventHandled = { pushEvent = null },
+                )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.nova.rider.push.PushChannels.appVisible = true
+    }
+
+    override fun onPause() {
+        com.nova.rider.push.PushChannels.appVisible = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         extractTrackToken(intent)?.let { trackToken = it }
+        extractPushEvent(intent)?.let { pushEvent = it }
     }
+
+    private fun extractPushEvent(intent: Intent?): String? =
+        intent?.getStringExtra("push_event")?.takeIf { it.isNotBlank() }
+            ?: intent?.getStringExtra("event")?.takeIf { it.isNotBlank() }
 
     private fun extractTrackToken(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_VIEW) return null

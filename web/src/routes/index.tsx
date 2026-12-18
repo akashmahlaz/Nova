@@ -264,7 +264,10 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
   const [openAccount, setOpenAccount] = useState<string | null>(null)
   const [openSos, setOpenSos] = useState(0)
 
+  const loadingRef = useRef(false)
   const load = useCallback(async () => {
+    if (loadingRef.current) return
+    loadingRef.current = true
     setLoading(true)
     try {
       const [ov, us, dr, rd, ar, md, au, sos] = await Promise.all([
@@ -295,6 +298,7 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
       if (err instanceof ApiError && err.code === 'unauthorized' && !getStoredSession()) return onSignedOut()
       setError(formatError(err))
     } finally {
+      loadingRef.current = false
       setLoading(false)
     }
   }, [onSignedOut])

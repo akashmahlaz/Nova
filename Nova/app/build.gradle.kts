@@ -96,6 +96,12 @@ android {
             check(!isReleaseVariantBuilt || apiBaseUrl.startsWith("https://")) {
                 "nova.api.base.url must be an https:// address for release builds (found $apiBaseUrl)."
             }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
             signingConfig = signingConfigs.getByName("release")
         }

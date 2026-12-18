@@ -648,14 +648,43 @@ async fn cancel(
 ) -> Result<Json<Ride>, ApiError> {
     let rider = require_user_id(&st, &headers)?;
     let reason = body.and_then(|Json(b)| b.reason).map(|r| clean(&r, 200)).filter(|r| !r.is_empty());
-    let (fee, service, earned) = cancellation_fee(&st, rider, id).await?;
-    // Only rides that haven't started can be cancelled by the rider; the WHERE makes it atomic.
-    // The driver keeps their link to the ride (so it's in their history) but is free again.
+
+    // Lock the ride row before computing any cancellation fee so a concurrent driver cancel or
+    // trip start cannot race between fee calculation and the status UPDATE.
+    let mut tx = st.pool.begin().await?;
+    let locked: Option<(String, Option<Uuid>, Option<i64>, i64, Option<i32>)> = sqlx::query_as(
+        "SELECT r.status, r.driver_id, extract(epoch FROM now() - r.accepted_at)::bigint,
+                COALESCE(r.upfront_fare_cents, r.fare_cents),
+                (SELECT o.distance_meters FROM ride_offers o
+                 WHERE o.ride_id = r.id AND o.driver_id = r.driver_id AND o.response = 'accepted' LIMIT 1)
+         FROM rides r
+         WHERE r.id = $1 AND r.rider_id = $2 AND r.dispatched_by IS NULL
+         FOR UPDATE OF r",
+    )
+    .bind(id)
+    .bind(rider)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((cur_status, cur_driver, since_accept, upfront, offered_m)) = locked else {
+        return Err(ApiError::NotFound("ride_not_found"));
+    };
+
+    if cur_status == "cancelled" {
+        tx.commit().await?;
+        return fetch_ride(&st, rider, id).await?.map(Json).ok_or(ApiError::NotFound("ride_not_found"));
+    }
+    if !matches!(cur_status.as_str(), "scheduled" | "requested" | "accepted" | "arriving") {
+        return Err(ApiError::Conflict("ride_not_cancellable"));
+    }
+
+    let (fee, service, earned) = cancellation_fee_locked(&st, &mut tx, id, &cur_status, cur_driver, since_accept, upfront, offered_m).await?;
+
     let updated: Option<Option<Uuid>> = sqlx::query_scalar(
         "UPDATE rides SET status = 'cancelled', cancel_reason = $3, ended_at = now(), updated_at = now(),
                 cancel_fee_cents = $4, service_fee_cents = CASE WHEN $4 > 0 THEN $5 END,
                 driver_earnings_cents = CASE WHEN $4 > 0 THEN $6 END
-         WHERE id = $1 AND rider_id = $2 AND dispatched_by IS NULL AND status IN ('scheduled', 'requested', 'accepted', 'arriving')
+         WHERE id = $1 AND rider_id = $2 AND dispatched_by IS NULL AND status = $7
          RETURNING driver_id",
     )
     .bind(id)
@@ -664,8 +693,11 @@ async fn cancel(
     .bind(fee)
     .bind(service)
     .bind(earned)
-    .fetch_optional(&st.pool)
+    .bind(&cur_status)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
+
     let ride = fetch_ride(&st, rider, id).await?.ok_or(ApiError::NotFound("ride_not_found"))?;
     if updated.is_none() && ride.status != "cancelled" {
         return Err(ApiError::Conflict("ride_not_cancellable"));
@@ -700,22 +732,21 @@ async fn cancel(
 /// rider pays the cancellation fee if the driver is waiting at the pickup or has been making
 /// progress towards it (closer now than when they got the offer). Returns (fee, service fee,
 /// driver's share), all zero when free.
-async fn cancellation_fee(st: &AppState, rider: Uuid, ride: Uuid) -> Result<(i64, i64, i64), ApiError> {
-    let row: Option<(String, Option<Uuid>, Option<i64>, i64, Option<i32>)> = sqlx::query_as(
-        "SELECT r.status, r.driver_id, extract(epoch FROM now() - r.accepted_at)::bigint,
-                COALESCE(r.upfront_fare_cents, r.fare_cents),
-                (SELECT o.distance_meters FROM ride_offers o
-                 WHERE o.ride_id = r.id AND o.driver_id = r.driver_id AND o.response = 'accepted' LIMIT 1)
-         FROM rides r WHERE r.id = $1 AND r.rider_id = $2",
-    )
-    .bind(ride)
-    .bind(rider)
-    .fetch_optional(&st.pool)
-    .await?;
-    let Some((status, Some(driver), Some(since_accept), upfront, offered_m)) = row else {
+#[allow(clippy::too_many_arguments)]
+async fn cancellation_fee_locked(
+    st: &AppState,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ride: Uuid,
+    status: &str,
+    driver: Option<Uuid>,
+    since_accept: Option<i64>,
+    upfront: i64,
+    offered_m: Option<i32>,
+) -> Result<(i64, i64, i64), ApiError> {
+    let (Some(driver), Some(since_accept)) = (driver, since_accept) else {
         return Ok((0, 0, 0));
     };
-    if !matches!(status.as_str(), "accepted" | "arriving") {
+    if !matches!(status, "accepted" | "arriving") {
         return Ok((0, 0, 0));
     }
     let card = crate::fare::card(&st.pool, ride).await?;
@@ -730,7 +761,7 @@ async fn cancellation_fee(st: &AppState, rider: Uuid, ride: Uuid) -> Result<(i64
             .bind(lat)
             .bind(lng)
             .bind(ride)
-            .fetch_optional(&st.pool)
+            .fetch_optional(&mut **tx)
             .await?;
             now_m.is_some_and(|m| m < offered)
         }
@@ -797,6 +828,9 @@ pub struct TrackRideRes {
     product_name: String,
     booker_name: String,
     passenger_name: Option<String>,
+    driver_first_name: Option<String>,
+    vehicle: Option<RideVehicle>,
+    driver_location: Option<DriverLocation>,
     pickup: RidePlace,
     dropoff: RidePlace,
     stops: Vec<RideStop>,
@@ -815,6 +849,12 @@ struct TrackRideRow {
     product_name: String,
     booker_name: String,
     passenger_name: Option<String>,
+    driver_id: Option<Uuid>,
+    driver_first_name: Option<String>,
+    vehicle_make: Option<String>,
+    vehicle_model: Option<String>,
+    vehicle_color: Option<String>,
+    vehicle_plate: Option<String>,
     pickup_name: String,
     pickup_address: String,
     pickup_lat: f64,
@@ -838,6 +878,8 @@ async fn track_by_token(
 ) -> Result<Json<TrackRideRes>, ApiError> {
     let row = sqlx::query_as::<_, TrackRideRow>(
         "SELECT r.id, r.status, p.name AS product_name, u.first_name AS booker_name, r.passenger_name,
+                r.driver_id, du.first_name AS driver_first_name,
+                v.make AS vehicle_make, v.model AS vehicle_model, v.color AS vehicle_color, v.plate AS vehicle_plate,
                 r.pickup_name, r.pickup_address, r.pickup_lat, r.pickup_lng,
                 r.dropoff_name, r.dropoff_address, r.dropoff_lat, r.dropoff_lng,
                 r.polyline, r.distance_meters, r.duration_seconds,
@@ -845,6 +887,8 @@ async fn track_by_token(
          FROM rides r
          JOIN ride_products p ON p.id = r.product_id
          JOIN users u ON u.id = r.rider_id
+         LEFT JOIN users du ON du.id = r.driver_id
+         LEFT JOIN vehicles v ON v.id = r.vehicle_id
          WHERE r.share_token = $1",
     )
     .bind(token.trim())
@@ -862,11 +906,32 @@ async fn track_by_token(
     .map(|s| RideStop { name: s.name, lat: s.lat, lng: s.lng })
     .collect();
 
+    let active = is_active(&row.status);
+    let driver_location = if active {
+        match row.driver_id {
+            Some(driver_id) => drivers::last_location(&st, driver_id).await.map(|(lat, lng)| DriverLocation { lat, lng }),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let vehicle = if active {
+        match (row.vehicle_make, row.vehicle_model, row.vehicle_color, row.vehicle_plate) {
+            (Some(make), Some(model), Some(color), Some(plate)) => Some(RideVehicle { make, model, color, plate }),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
     Ok(Json(TrackRideRes {
         status: row.status,
         product_name: row.product_name,
         booker_name: row.booker_name,
         passenger_name: row.passenger_name,
+        driver_first_name: if active { row.driver_first_name } else { None },
+        vehicle,
+        driver_location,
         pickup: RidePlace { name: row.pickup_name, address: row.pickup_address, lat: row.pickup_lat, lng: row.pickup_lng },
         dropoff: RidePlace { name: row.dropoff_name, address: row.dropoff_address, lat: row.dropoff_lat, lng: row.dropoff_lng },
         stops,

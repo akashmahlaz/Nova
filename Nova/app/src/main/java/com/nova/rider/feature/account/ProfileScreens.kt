@@ -114,7 +114,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AccountScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    var dark by rememberSaveable { mutableStateOf(false) }
+    val dark = SettingsStore.darkTheme
     var passkeyBusy by remember { mutableStateOf(false) }
     var passkeyMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -171,7 +171,7 @@ fun AccountScreen(nav: Navigator) {
                 onClick = { nav.go(Notifications) },
             )
             NovaListItem(1, 4, "Settings", leading = { Icon(NovaIcons.Sliders, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { nav.go(Settings) })
-            SwitchRow(2, 4, NovaIcons.Moon, "Dark theme", null, dark) { dark = it }
+            SwitchRow(2, 4, NovaIcons.Moon, "Dark theme", null, dark) { SettingsStore.setDarkTheme(context, it) }
             NovaListItem(3, 4, "Help & support", leading = { Icon(NovaIcons.Help, null) }, onClick = { nav.go(Help) })
         }
         // Passkey registration — lets the rider sign in with fingerprint / screen lock next time.
@@ -971,7 +971,7 @@ private fun androidx.compose.foundation.layout.RowScope.OfferTile(title: String,
 @Composable
 fun SettingsScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    var dark by rememberSaveable { mutableStateOf(false) }
+    val dark = SettingsStore.darkTheme
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -1008,7 +1008,7 @@ fun SettingsScreen(nav: Navigator) {
     SubPage("Settings", onBack = { nav.back() }) {
         Group("Preferences")
         SegmentedColumn {
-            SwitchRow(0, 2, NovaIcons.Moon, "Dark theme", "Follow system when off", dark) { dark = it }
+            SwitchRow(0, 2, NovaIcons.Moon, "Dark theme", "Follow system when off", dark) { SettingsStore.setDarkTheme(context, it) }
             // English is the only language shipped; the row says so instead of opening an empty picker.
             NovaListItem(1, 2, "Language", supporting = "English", leading = { Icon(NovaIcons.Globe, null, tint = c.onSurfaceVariant) })
         }
@@ -1024,25 +1024,25 @@ fun SettingsScreen(nav: Navigator) {
         Group("Privacy")
         val linkContext = LocalContext.current
         SegmentedColumn {
-            SwitchRow(0, 2, NovaIcons.Pin, "Location only during trips", "Stops background location after drop-off", ride.tripLocationOnly) {
+            SwitchRow(0, 4, NovaIcons.Pin, "Location only during trips", "Stops background location after drop-off", ride.tripLocationOnly) {
                 saveRide(ride.copy(tripLocationOnly = it))
             }
             NovaListItem(
-                1, 2, "Privacy policy",
+                1, 4, "Privacy policy",
                 supporting = if (com.nova.rider.data.AppConfigStore.privacyUrl != null) "How Nova collects and uses data" else null,
                 leading = { Icon(NovaIcons.Shield, null, tint = c.onSurfaceVariant) },
                 trailing = { Icon(NovaIcons.Chev, null) },
                 onClick = { com.nova.rider.data.AppConfigStore.privacyUrl?.let { url -> linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } },
             )
             NovaListItem(
-                2, 2, "Terms of service",
+                2, 4, "Terms of service",
                 supporting = if (com.nova.rider.data.AppConfigStore.termsUrl != null) "The agreement to ride with Nova" else null,
                 leading = { Icon(NovaIcons.Doc, null, tint = c.onSurfaceVariant) },
                 trailing = { Icon(NovaIcons.Chev, null) },
                 onClick = { com.nova.rider.data.AppConfigStore.termsUrl?.let { url -> linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } },
             )
             NovaListItem(
-                3, 2, "Download my data",
+                3, 4, "Download my data",
                 supporting = if (exporting) "Preparing your file…" else "A copy of everything Nova holds about you",
                 leading = { Icon(NovaIcons.Download, null, tint = c.onSurfaceVariant) },
                 trailing = { if (exporting) androidx.compose.material3.LoadingIndicator(Modifier.size(24.dp)) else Icon(NovaIcons.Chev, null) },
@@ -1115,8 +1115,9 @@ fun SettingsScreen(nav: Navigator) {
     }
 }
 
-/** Revokes this device's refresh token on the server, then forgets the session locally. */
+/** Unregisters this phone's push token, revokes the refresh token, then clears the local session. */
 suspend fun signOut() {
+    runCatching { com.nova.rider.data.push.PushRegistrar.unregisterCurrentToken() }
     AuthStore.session?.refreshToken?.takeIf { it.isNotBlank() }?.let { token -> runCatching { NovaApi.logout(token) } }
     AuthStore.clearSession()
 }

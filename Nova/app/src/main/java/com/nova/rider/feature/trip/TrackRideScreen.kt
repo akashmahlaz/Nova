@@ -48,9 +48,10 @@ fun TrackRideScreen(nav: Navigator, token: String) {
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            val r = ride
+            val err = error
             when {
-                ride != null -> {
-                    val r = ride!!
+                r != null -> {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -66,9 +67,14 @@ fun TrackRideScreen(nav: Navigator, token: String) {
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            r.scheduledAt?.let {
+                            r.scheduledAt?.let { iso ->
+                                val formatted = runCatching {
+                                    java.time.Instant.parse(iso)
+                                        .atZone(java.time.ZoneId.systemDefault())
+                                        .format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM, h:mm a"))
+                                }.getOrDefault(iso)
                                 Text(
-                                    text = "Scheduled: $it",
+                                    text = "Scheduled: $formatted",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
@@ -100,9 +106,9 @@ fun TrackRideScreen(nav: Navigator, token: String) {
                         Text("Refresh")
                     }
                 }
-                error != null -> {
+                err != null -> {
                     Text(
-                        text = error!!,
+                        text = err,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyLarge,
                     )

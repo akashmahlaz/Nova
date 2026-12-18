@@ -121,7 +121,7 @@ export function TripDetail({ rideId, onClose, onChanged }: { rideId: string | nu
   const watch = ride?.dispatched_by_name != null && (isLiveTrip(ride.status) || ride.status === 'scheduled')
   useEffect(() => {
     if (!rideId || !watch) return
-    const poll = window.setInterval(() => setVersion((v) => v + 1), 10_000)
+    const poll = window.setInterval(() => document.visibilityState === 'visible' && setVersion((v) => v + 1), 10_000)
     return () => window.clearInterval(poll)
   }, [rideId, watch])
   const canCancel = ride != null && ride.id === rideId && ride.dispatched_by_name != null && CANCELLABLE.has(ride.status)

@@ -206,7 +206,7 @@ fun EarningsScreen(nav: Navigator) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val avg = data?.takeIf { it.trips > 0 && it.currency != null }?.let { formatMoney(it.totalCents / it.trips, it.currency!!) } ?: "—"
+            val avg = data?.let { d -> val cur = d.currency; if (d.trips > 0 && cur != null) formatMoney(d.totalCents / d.trips, cur) else null } ?: "—"
             StatTile("${data?.trips ?: 0}", "Trips", RoundedCornerShape(24.dp, 8.dp, 8.dp, 24.dp), c.surfaceContainerHigh, c.onSurface) { nav.go(Trips) }
             StatTile(hours(data?.onlineSeconds ?: 0), "Online", RoundedCornerShape(8.dp), c.surfaceContainerHigh, c.onSurface, null)
             StatTile(avg, "Per trip", RoundedCornerShape(8.dp, 24.dp, 24.dp, 8.dp), c.primaryContainer, c.onPrimaryContainer, null)
@@ -418,7 +418,7 @@ fun PayoutCard(modifier: Modifier = Modifier) {
                 )
                 Text(
                     when {
-                        enabled -> s!!.totals.takeIf { it.isNotEmpty() }?.joinToString(" · ") { (cur, cents) -> "${formatMoney(cents, cur)} sent" } ?: "Nothing sent yet"
+                        enabled -> s?.totals.orEmpty().takeIf { it.isNotEmpty() }?.joinToString(" · ") { (cur, cents) -> "${formatMoney(cents, cur)} sent" } ?: "Nothing sent yet"
                         s?.started == true -> "Stripe still needs a few details before it can pay you."
                         else -> "Verify your identity and add a bank account with Stripe."
                     },
@@ -728,8 +728,9 @@ fun SettingsScreen(nav: Navigator) {
                 if (loggingOut) return@NovaOutlinedButton
                 loggingOut = true
                 scope.launch {
-                    // Leave dispatch first, then revoke this phone's refresh token on the server.
+                    // Leave dispatch first, remove push token, then revoke this phone's refresh token.
                     runCatching { if (DriverStore.state.online) DriverStore.goOffline() }
+                    runCatching { com.nova.driver.data.push.PushRegistrar.unregisterCurrentToken() }
                     AuthStore.session?.refreshToken?.let { token -> runCatching { DriverApi.logout(token) } }
                     AuthStore.clearSession()
                     nav.reset(Welcome)

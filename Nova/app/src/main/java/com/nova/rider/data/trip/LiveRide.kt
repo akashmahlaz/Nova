@@ -93,16 +93,22 @@ object LiveRide {
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { closed.complete(response?.code) }
             })
             val reader = launch { for (text in inbox) handle(text) }
-            try {
-                val failedWith = closed.await()
-                if (failedWith == 401) withContext(Dispatchers.IO) { NovaApi.refreshAccessToken() }
-                if (connected) backoff = 1_000L
+            var wasConnected = false
+            val failedWith = try {
+                val code = closed.await()
+                wasConnected = connected
+                code
             } finally {
                 open = null
                 connected = false
                 socket.cancel()
                 inbox.close()
                 reader.cancel()
+            }
+            if (wasConnected) backoff = 1_000L
+            if (failedWith == 401) {
+                val refreshed = withContext(Dispatchers.IO) { NovaApi.refreshAccessToken() }
+                if (refreshed == null || NovaApi.accessToken() == null) return@coroutineScope
             }
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(30_000L)

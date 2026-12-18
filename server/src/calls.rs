@@ -133,9 +133,35 @@ pub(crate) async fn relay(st: &AppState, user: Uuid, msg: &Value) -> Option<Valu
         _ => return error("invalid_call"),
     }
 
+    let recipients = me.others();
     let mut delivered = false;
-    for other in me.others() {
+    for &other in &recipients {
         delivered |= st.hub.send(other, out.clone());
+    }
+    if action == "offer" && !recipients.is_empty() {
+        let (audience, channel, caller_label) = if me.role == "driver" {
+            ("rider", crate::push::RIDER_CALLS, "Your driver")
+        } else {
+            ("driver", crate::push::DRIVER_CALLS, "Your rider")
+        };
+        let (push_event, title, body) = if delivered {
+            ("incoming_call", "Incoming call", format!("{caller_label} is calling about your trip."))
+        } else {
+            ("missed_call", "Missed call", format!("{caller_label} tried to call you. Open Nova to call back or message."))
+        };
+        let st_bg = st.clone();
+        let bg_recipients = recipients.clone();
+        tokio::spawn(async move {
+            let data = vec![
+                ("event".into(), push_event.into()),
+                ("kind".into(), "trip".into()),
+                ("ride_id".into(), ride.to_string()),
+                ("call_id".into(), call.to_string()),
+            ];
+            for other in bg_recipients {
+                crate::push::deliver_on(&st_bg, other, audience, channel, title, &body, data.clone()).await;
+            }
+        });
     }
     if !delivered && action == "offer" {
         end(st, ride, call, "missed").await;

@@ -125,8 +125,9 @@ fun ActivityScreen(nav: Navigator, empty: Boolean = false) {
         }
         if (rides == null) {
             Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
-                if (loadError != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(loadError!!, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
+                val err = loadError
+                if (err != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(err, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
                     NovaOutlinedButton("Try again", onClick = { scope.launch { load() } })
                 } else androidx.compose.material3.LoadingIndicator()
             }
@@ -319,8 +320,9 @@ fun ReceiptScreen(nav: Navigator, rideId: String) {
         })
         if (r == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (error != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(error!!, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
+                val err = error
+                if (err != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(err, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
                     NovaOutlinedButton("Try again", onClick = { scope.launch { load() } })
                 } else androidx.compose.material3.LoadingIndicator()
             }

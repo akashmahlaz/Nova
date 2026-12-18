@@ -307,11 +307,12 @@ private fun CityPickerSheet(
                 label = "Search city in ${country.name}",
                 placeholder = "Type your city name",
             )
+            val err = loadError
             when {
                 loading -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                     androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(28.dp))
                 }
-                loadError != null -> Text(loadError!!, color = c.error, fontSize = 14.sp)
+                err != null -> Text(err, color = c.error, fontSize = 14.sp)
                 cities.isEmpty() -> Text(
                     if (query.isBlank()) "Type your city name above to search in ${country.name}." else "No cities matched \"$query\" in ${country.name}.",
                     fontSize = 14.sp,

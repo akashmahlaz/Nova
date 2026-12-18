@@ -61,17 +61,16 @@ private fun EnsureLocalNetworkAccess() {
 
 private const val NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS"
 
-/** Android 13+: the system needs the runtime permission before push notifications are shown. */
+/** Android 13+: ask for notification permission once the rider is signed in (never on Splash). */
 @Composable
-private fun EnsureNotificationPermission() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+private fun EnsureNotificationPermission(signedIn: Boolean) {
+    if (!signedIn || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     val context = LocalContext.current
-    var granted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, NOTIFICATION_PERMISSION) == PackageManager.PERMISSION_GRANTED)
-    }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(granted) {
-        if (!granted) launcher.launch(NOTIFICATION_PERMISSION)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(signedIn) {
+        if (ContextCompat.checkSelfPermission(context, NOTIFICATION_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            launcher.launch(NOTIFICATION_PERMISSION)
+        }
     }
 }
 
@@ -83,6 +82,8 @@ private fun EnsureNotificationPermission() {
 fun NovaRiderApp(
     trackToken: String? = null,
     onTrackTokenHandled: () -> Unit = {},
+    pushEvent: String? = null,
+    onPushEventHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     remember(context) {
@@ -91,7 +92,7 @@ fun NovaRiderApp(
         com.nova.rider.data.profile.ProfileStore.init(context)
     }
     EnsureLocalNetworkAccess()
-    EnsureNotificationPermission()
+    EnsureNotificationPermission(signedIn = AuthStore.session != null)
     // Public settings (support line, legal pages) once per launch; ops changes don't ship a release.
     LaunchedEffect(Unit) { com.nova.rider.data.AppConfigStore.loadIfNeeded() }
     // Register the FCM token with the server once a session is available (login or stored session).
@@ -150,6 +151,22 @@ fun NovaRiderApp(
             nav.go(TrackRide(trackToken))
             onTrackTokenHandled()
         }
+    }
+    LaunchedEffect(pushEvent, signedIn) {
+        val event = pushEvent ?: return@LaunchedEffect
+        if (!signedIn) return@LaunchedEffect
+        when (event) {
+            "chat_message" -> if (com.nova.rider.data.trip.TripStore.ride?.isActive == true && backStack.lastOrNull() != Chat) nav.go(Chat)
+            "payment_failed" -> {
+                payments.refreshDue()
+                if (backStack.lastOrNull() != PaymentFailed) nav.go(PaymentFailed)
+            }
+            "incoming_call", "missed_call" -> {
+                if (com.nova.rider.data.trip.TripStore.ride?.isActive == true && backStack.lastOrNull() != Chat) nav.go(Chat)
+            }
+            else -> if (backStack.lastOrNull() != Notifications) nav.go(Notifications)
+        }
+        onPushEventHandled()
     }
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()

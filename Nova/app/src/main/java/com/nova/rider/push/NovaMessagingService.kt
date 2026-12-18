@@ -17,21 +17,36 @@ class NovaMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val notification = message.notification ?: return
+        val event = message.data["event"]
+        // Incoming call screen is already ringing on screen when the app is visible.
+        if (event == "incoming_call" && PushChannels.appVisible) return
         PushChannels.ensure(this)
-        val intent = Intent(this, MainActivity::class.java)
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        message.data.forEach { (key, value) -> intent.putExtra("push_$key", value) }
+        val (channel, category, slotId) = when (event) {
+            "incoming_call" -> Triple(PushChannels.CALLS, NotificationCompat.CATEGORY_CALL, 2)
+            "missed_call" -> Triple(PushChannels.CALLS, NotificationCompat.CATEGORY_MISSED_CALL, 2)
+            "chat_message" -> Triple(PushChannels.MESSAGES, NotificationCompat.CATEGORY_MESSAGE, 3)
+            else -> Triple(PushChannels.RIDER, NotificationCompat.CATEGORY_STATUS, 0)
+        }
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            message.data.forEach { (key, value) -> putExtra("push_$key", value) }
+        }
         val contentIntent = PendingIntent.getActivity(
             this,
-            0,
+            slotId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = NotificationCompat.Builder(this, PushChannels.RIDER)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+        val body = notification.body.orEmpty()
+        val builder = NotificationCompat.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_stat_nova)
             .setContentTitle(notification.title ?: getString(R.string.app_name))
-            .setContentText(notification.body ?: "")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(contentIntent)
-        NotificationManagerCompat.from(this).notify(0, builder.build())
+            .setAutoCancel(true)
+            .setCategory(category)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+        runCatching { NotificationManagerCompat.from(this).notify(slotId, builder.build()) }
     }
 }

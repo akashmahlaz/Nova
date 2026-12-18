@@ -475,9 +475,22 @@ async function requestJson<T>(
 	}
 
 	const text = await res.text();
-	const parsed = text ? JSON.parse(text) : {};
+	let parsed: Record<string, unknown> = {};
+	if (text) {
+		try {
+			parsed = JSON.parse(text) as Record<string, unknown>;
+		} catch {
+			if (!res.ok) {
+				throw new ApiError(`http_${res.status}`);
+			}
+			throw new ApiError("invalid_response");
+		}
+	}
 	if (!res.ok) {
-		throw new ApiError(parsed.error || `http_${res.status}`);
+		throw new ApiError(
+			(typeof parsed.error === "string" && parsed.error) ||
+				`http_${res.status}`,
+		);
 	}
 	return parsed as T;
 }

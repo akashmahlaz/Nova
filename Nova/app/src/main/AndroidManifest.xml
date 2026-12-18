@@ -27,6 +27,12 @@
         <meta-data
             android:name="com.google.android.geo.API_KEY"
             android:value="${MAPS_API_KEY}" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_nova" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="nova_rider_updates" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -44,7 +50,6 @@
                 <data android:scheme="https" />
                 <data android:host="app.novataxis.co.nz" />
                 <data android:host="admin.novataxis.co.nz" />
-                <data android:host="nova-admin-ten.vercel.app" />
                 <data android:pathPrefix="/track/" />
             </intent-filter>
         </activity>

@@ -254,6 +254,11 @@ object DriverStore {
         updateShiftNotice()
     }
 
+    /** Re-asserts the foreground shift notification when returning to foreground (e.g. after Android 12+ background start block). */
+    fun ensureShiftNotice() {
+        if (::appContext.isInitialized) updateShiftNotice()
+    }
+
     /** The ongoing notification says what the shift is doing; it goes when the shift does. */
     private fun updateShiftNotice() {
         val ride = state.ride
@@ -524,11 +529,11 @@ object DriverStore {
             lastFix = fix
             location = fix
             onFixForRoute(fix)
-            if (System.currentTimeMillis() - lastSentAt >= 4_000) {
+            if (fix.latitude.isFinite() && fix.longitude.isFinite() && System.currentTimeMillis() - lastSentAt >= 4_000) {
                 // Moving: stream over the open socket (no request per fix); HTTP when it's down.
                 val extra = buildString {
-                    fix.headingOrNull()?.let { append(",\"heading\":$it") }
-                    fix.speedOrNull()?.let { append(",\"speed\":$it") }
+                    fix.headingOrNull()?.takeIf { it.isFinite() }?.let { append(",\"heading\":$it") }
+                    fix.speedOrNull()?.takeIf { it.isFinite() }?.let { append(",\"speed\":$it") }
                 }
                 val streamed = socket?.send("""{"type":"location","lat":${fix.latitude},"lng":${fix.longitude}$extra}""") == true
                 if (streamed) lastSentAt = System.currentTimeMillis() else send(fix)
@@ -587,8 +592,11 @@ object DriverStore {
                 ws.cancel()
             }
             if (opened.isCompleted) backoff = 2_000L
-            // An expired access token: refresh it before reconnecting.
-            if (code == 401) withContext(Dispatchers.IO) { DriverApi.freshAccessToken() }
+            // An expired access token: refresh it before reconnecting. Stop if refresh failed or signed out.
+            if (code == 401) {
+                val fresh = withContext(Dispatchers.IO) { DriverApi.freshAccessToken() }
+                if (fresh == null || AuthStore.session == null) return
+            }
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(30_000L)
         }

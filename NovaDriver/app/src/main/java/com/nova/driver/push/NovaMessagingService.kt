@@ -17,28 +17,38 @@ class NovaMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val notification = message.notification ?: return
-        val isOffer = message.data["event"] == "offer"
-        // The request screen is already showing (it chimes and buzzes itself).
-        if (isOffer && PushChannels.appVisible) return
+        val event = message.data["event"]
+        // The request or incoming call screen is already showing when the app is visible.
+        if ((event == "offer" || event == "incoming_call") && PushChannels.appVisible) return
         PushChannels.ensure(this)
-        val intent = Intent(this, MainActivity::class.java)
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        message.data.forEach { (key, value) -> intent.putExtra("push_$key", value) }
+        val (channel, category, slotId) = when (event) {
+            "offer" -> Triple(PushChannels.OFFERS, NotificationCompat.CATEGORY_CALL, 1)
+            "incoming_call" -> Triple(PushChannels.CALLS, NotificationCompat.CATEGORY_CALL, 2)
+            "missed_call" -> Triple(PushChannels.CALLS, NotificationCompat.CATEGORY_MISSED_CALL, 2)
+            "chat_message" -> Triple(PushChannels.MESSAGES, NotificationCompat.CATEGORY_MESSAGE, 3)
+            else -> Triple(PushChannels.DRIVER, NotificationCompat.CATEGORY_STATUS, 0)
+        }
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            message.data.forEach { (key, value) -> putExtra("push_$key", value) }
+        }
         val contentIntent = PendingIntent.getActivity(
             this,
-            0,
+            slotId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = NotificationCompat.Builder(this, if (isOffer) PushChannels.OFFERS else PushChannels.DRIVER)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+        val body = notification.body.orEmpty()
+        val builder = NotificationCompat.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_stat_nova)
             .setContentTitle(notification.title ?: getString(R.string.app_name))
-            .setContentText(notification.body ?: "")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
-            .setCategory(if (isOffer) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_STATUS)
+            .setCategory(category)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-        // Offers and other updates get their own slot, so one doesn't replace the other.
-        runCatching { NotificationManagerCompat.from(this).notify(if (isOffer) 1 else 0, builder.build()) }
+        // Offers, calls, messages, and general updates each get their own slot.
+        runCatching { NotificationManagerCompat.from(this).notify(slotId, builder.build()) }
     }
 }

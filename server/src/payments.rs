@@ -529,7 +529,7 @@ async fn charge(st: &AppState, rider: Uuid, ride: Uuid, kind: &str, amount: i64,
             p("metadata[ride_id]", ride),
             p("metadata[kind]", kind),
         ],
-        Some(&format!("{kind}-{ride}")),
+        Some(&if kind == "extra" { format!("{kind}-{ride}-{row}") } else { format!("{kind}-{ride}") }),
     )
     .await;
     let (status, intent, failure) = match &result {
@@ -1503,16 +1503,19 @@ async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
     Ok(Json(json!({ "received": true })))
 }
 
-/// Settles finished card rides still holding money and pays out transfers that were waiting.
+/// Settles finished card rides still holding money and pays out earnings/tips that were waiting.
 async fn retry_pending(st: &AppState) {
     let rides: Vec<Uuid> = sqlx::query_scalar(
         "SELECT r.id FROM rides r
-         WHERE r.payment_method = 'card' AND r.status IN ('completed', 'cancelled', 'no_drivers')
+         WHERE r.status IN ('completed', 'cancelled', 'no_drivers')
            AND r.ended_at > now() - interval '30 days'
-           AND (EXISTS (SELECT 1 FROM ride_payments p WHERE p.ride_id = r.id AND p.kind = 'fare' AND p.status = 'held')
-             OR EXISTS (SELECT 1 FROM drivers d WHERE d.user_id = r.driver_id AND d.payouts_enabled
+           AND ((r.payment_method = 'card' AND EXISTS (SELECT 1 FROM ride_payments p WHERE p.ride_id = r.id AND p.kind = 'fare' AND p.status = 'held'))
+             OR (r.payment_method = 'card' AND EXISTS (SELECT 1 FROM drivers d WHERE d.user_id = r.driver_id AND d.payouts_enabled
                         AND NOT EXISTS (SELECT 1 FROM driver_transfers t WHERE t.ride_id = r.id AND t.kind = 'earnings')
-                        AND EXISTS (SELECT 1 FROM ride_payments p WHERE p.ride_id = r.id AND p.status = 'succeeded')))
+                        AND EXISTS (SELECT 1 FROM ride_payments p WHERE p.ride_id = r.id AND p.kind IN ('fare', 'extra') AND p.status = 'succeeded')))
+             OR (r.tip_cents > 0 AND EXISTS (SELECT 1 FROM drivers d WHERE d.user_id = r.driver_id AND d.payouts_enabled
+                        AND NOT EXISTS (SELECT 1 FROM driver_transfers t WHERE t.ride_id = r.id AND t.kind = 'tip')
+                        AND EXISTS (SELECT 1 FROM ride_payments p WHERE p.ride_id = r.id AND p.kind = 'tip' AND p.status = 'succeeded'))))
          LIMIT 200",
     )
     .fetch_all(&st.pool)
