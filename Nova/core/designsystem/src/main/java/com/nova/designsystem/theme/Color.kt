@@ -133,8 +133,8 @@ internal val RiderLightColorScheme: ColorScheme = lightColorScheme(
 )
 
 internal val RiderDarkColorScheme: ColorScheme = darkColorScheme(
-    primary = NovaPalette.NightCobalt,
-    onPrimary = NovaPalette.NightOnCobalt,
+    primary = NovaPalette.Cobalt,
+    onPrimary = Color.White,
     primaryContainer = NovaPalette.NightCobaltContainer,
     onPrimaryContainer = NovaPalette.CobaltContainer,
     secondary = NovaPalette.NightPeriwinkle,

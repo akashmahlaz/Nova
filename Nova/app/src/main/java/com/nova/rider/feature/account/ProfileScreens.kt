@@ -1008,7 +1008,7 @@ fun SettingsScreen(nav: Navigator) {
     SubPage("Settings", onBack = { nav.back() }) {
         Group("Preferences")
         SegmentedColumn {
-            SwitchRow(0, 2, NovaIcons.Moon, "Dark theme", "Follow system when off", dark) { SettingsStore.setDarkTheme(context, it) }
+            SwitchRow(0, 2, NovaIcons.Moon, "Dark theme", "Use dark colours across the app", dark) { SettingsStore.setDarkTheme(context, it) }
             // English is the only language shipped; the row says so instead of opening an empty picker.
             NovaListItem(1, 2, "Language", supporting = "English", leading = { Icon(NovaIcons.Globe, null, tint = c.onSurfaceVariant) })
         }
