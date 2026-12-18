@@ -65,7 +65,7 @@ final class ApplePayService: NSObject, PKPaymentAuthorizationControllerDelegate 
 
     nonisolated func paymentAuthorizationControllerDidFinish(_ controller: PKPaymentAuthorizationController) {
         Task { @MainActor in
-            controller.dismiss()
+            await controller.dismiss()
             self.finish(self.result)
         }
     }

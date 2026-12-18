@@ -173,16 +173,6 @@ extension SavedCard {
     }
 }
 
-extension String {
-    /// "+64215550142" → "+64 21 555 0142" (NZ mobiles); other numbers stay as they are.
-    var phoneDisplay: String {
-        guard hasPrefix("+64"), count >= 11 else { return self }
-        let d = Array(dropFirst(3))
-        let a = String(d.prefix(2)), b = String(d.dropFirst(2).prefix(3)), c = String(d.dropFirst(5))
-        return "+64 \(a) \(b) \(c)"
-    }
-}
-
 /// Things Nova still has to supply for the account screens. Hidden while nil.
 extension NovaCompany {
     static let businessOffer: String? = nil

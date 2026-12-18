@@ -134,13 +134,14 @@ struct EmergencyContactsView: View {
         guard contacts.count < Self.maxContacts else { return }
         busy = true
         defer { busy = false }
+        let normalized = PhoneCountry.normalizeContactPhone(phone)
         do {
-            let c = try await NovaAPI.addEmergencyContact(name: name, phone: phone, relationship: nil)
+            let c = try await NovaAPI.addEmergencyContact(name: name, phone: normalized, relationship: nil)
             contacts.append(c)
             if contacts.count == 1 { nightIds.insert(c.id) }
             error = nil
         } catch let e as APIError where e.code == "invalid_phone" {
-            error = "\(name)'s number doesn't look like a mobile number. Pick a contact with a full number, like +64 21 555 0142."
+            error = "\(name)'s number doesn't look like a mobile number. Pick a contact with a full number, like \(PhoneCountry.current.exampleInternational)."
         } catch {
             self.error = error.localizedDescription
         }
@@ -158,11 +159,11 @@ struct EmergencyContactsView: View {
 }
 
 private extension String {
-    /// "+64270000931" → "+64 27 ··· 0931"
+    /// "+64270000931" → "+64 27 ··· 0931", "+919876543210" → "+91 98 ··· 3210"
     var masked: String {
         let shown = phoneDisplay
         let parts = shown.split(separator: " ")
-        if parts.count >= 3 { return "\(parts[0]) \(parts[1]) ··· \(String(shown.suffix(4)))" }
+        if parts.count >= 2 { return "\(parts[0]) \(parts[1].prefix(2)) ··· \(String(shown.suffix(4)))" }
         return "··· " + String(shown.suffix(4))
     }
 }

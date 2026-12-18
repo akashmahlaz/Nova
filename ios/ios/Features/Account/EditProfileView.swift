@@ -227,6 +227,8 @@ struct ChangeContactSheet: View {
     var onDone: (User) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var step = Step.enter
+    @State private var country: PhoneCountry = .current
+    @State private var showCountries = false
     @State private var value = ""
     @State private var code = ""
     @State private var hint = ""
@@ -248,11 +250,30 @@ struct ChangeContactSheet: View {
 
             Group {
                 if step == .enter {
-                    TextField(kind == .phone ? "021 555 0142" : "you@example.com", text: $value)
-                        .keyboardType(kind == .phone ? .phonePad : .emailAddress)
-                        .textContentType(kind == .phone ? .telephoneNumber : .emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    if kind == .phone {
+                        HStack(spacing: 10) {
+                            CountryCodeButton(country: country) { showCountries = true }
+                            Rectangle().fill(Nova.separator).frame(width: 1, height: 24)
+                            TextField(country.exampleNational, text: Binding(
+                                get: { value },
+                                set: { raw in
+                                    let parsed = PhoneCountry.normalizeInput(raw, current: country)
+                                    country = parsed.country
+                                    value = parsed.national
+                                }
+                            ))
+                            .keyboardType(.phonePad)
+                            .textContentType(.telephoneNumber)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        }
+                    } else {
+                        TextField("you@example.com", text: $value)
+                            .keyboardType(.emailAddress)
+                            .textContentType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                 } else {
                     TextField("6-digit code", text: $code)
                         .keyboardType(.numberPad)
@@ -283,6 +304,13 @@ struct ChangeContactSheet: View {
         .padding(20)
         .novaScreen(Nova.groupedBackground)
         .onAppear { focused = true }
+        .sheet(isPresented: $showCountries) {
+            CountryPickerSheet(selected: country) { picked in
+                country = picked
+                value = picked.formatNationalInput(value)
+                showCountries = false
+            }
+        }
     }
 
     private var title: String { kind == .phone ? "New mobile number" : "Email for receipts" }
@@ -294,17 +322,13 @@ struct ChangeContactSheet: View {
 
     private var normalized: String {
         if kind == .email { return value.trimmingCharacters(in: .whitespaces).lowercased() }
-        let raw = value.trimmingCharacters(in: .whitespaces)
-        if raw.hasPrefix("+") { return "+" + raw.filter(\.isNumber) }
-        var digits = raw.filter(\.isNumber)
-        if digits.hasPrefix("0") { digits.removeFirst() }
-        return "+64" + digits
+        return country.e164(from: value)
     }
 
     private var display: String { kind == .phone ? normalized.phoneDisplay : normalized }
 
     private var looksValid: Bool {
-        kind == .phone ? value.filter(\.isNumber).count >= 8 : (value.contains("@") && value.contains("."))
+        kind == .phone ? country.isValidNational(value) : (value.contains("@") && value.contains("."))
     }
 
     private func send() async {

@@ -237,7 +237,7 @@ struct HomeView: View {
         return part
     }
 
-    static func shortTime(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+    nonisolated static func shortTime(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
 
     // MARK: Data
 

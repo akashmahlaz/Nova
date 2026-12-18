@@ -15,7 +15,7 @@ final class NetworkMonitor {
 
     private init() {
         Self.watch(monitor) { [weak self] online in
-            Task { @MainActor in self?.update(online) }
+            Task { @MainActor [weak self] in self?.update(online) }
         }
     }
 

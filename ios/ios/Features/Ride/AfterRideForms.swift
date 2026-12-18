@@ -266,7 +266,7 @@ struct LostItemView: View {
                     Rectangle().fill(Nova.separator).frame(height: 0.5).padding(.leading, 16)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Nova Support can reach you on").nova(13).foregroundStyle(Nova.secondary)
-                        Text("\(app.session.user?.phoneE164 ?? "your account number") (kept private)").nova(17)
+                        Text("\(app.session.user?.phoneE164?.phoneDisplay ?? "your account number") (kept private)").nova(17)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)

@@ -8,6 +8,7 @@ struct SignInView: View {
     @Environment(AppModel.self) private var app
     @FocusState private var phoneFocused: Bool
     @State private var passkey = PasskeyService()
+    @State private var showCountries = false
     @State private var notice: String?
 
     var body: some View {
@@ -38,18 +39,12 @@ struct SignInView: View {
             }
 
             NovaField(label: "Mobile number", focused: phoneFocused) {
-                Menu {
-                    Picker("Country", selection: $auth.country) {
-                        ForEach(AuthModel.Country.allCases) { c in Text("\(c.short) \(c.rawValue)").tag(c) }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("\(auth.country.short) \(auth.country.rawValue)").nova(17, .semibold).foregroundStyle(.black)
-                        Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Nova.secondary)
-                    }
-                }
+                CountryCodeButton(country: auth.country) { showCountries = true }
                 Rectangle().fill(Nova.separator).frame(width: 1, height: 24)
-                TextField("21 555 0142", text: $auth.nationalNumber)
+                TextField(auth.country.exampleNational, text: Binding(
+                    get: { auth.nationalNumber },
+                    set: { auth.updatePhoneInput($0) }
+                ))
                     .nova(17)
                     .keyboardType(.phonePad)
                     .textContentType(.telephoneNumber)
@@ -75,6 +70,12 @@ struct SignInView: View {
                 .padding(.top, 4)
         }
         .animation(.snappy, value: auth.error)
+        .sheet(isPresented: $showCountries) {
+            CountryPickerSheet(selected: auth.country) { picked in
+                auth.selectCountry(picked)
+                showCountries = false
+            }
+        }
     }
 
     private var termsText: AttributedString {

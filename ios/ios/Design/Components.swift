@@ -142,6 +142,96 @@ struct PageDots: View {
     }
 }
 
+// MARK: - Phone & Country Picker
+
+/// Tappable flag + dial code chip inside phone fields.
+struct CountryCodeButton: View {
+    var country: PhoneCountry
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(country.flag).font(.system(size: 18))
+                Text(country.dialCode).nova(17, .semibold).foregroundStyle(.black).monospacedDigit()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Nova.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(country.name), \(country.dialCode)")
+        .accessibilityHint("Change country code")
+    }
+}
+
+/// Modal sheet for choosing the phone country code (NZ, AU, IN).
+struct CountryPickerSheet: View {
+    var selected: PhoneCountry
+    var onPick: (PhoneCountry) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Select country").nova(22, .bold, tracking: -0.4)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Nova.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Nova.fill))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(PhoneCountry.allCases.enumerated()), id: \.element.id) { index, country in
+                    let isSelected = country == selected
+                    Button { onPick(country) } label: {
+                        HStack(spacing: 12) {
+                            Text(country.flag).font(.system(size: 24))
+                            Text(country.name)
+                                .nova(17, isSelected ? .semibold : .regular)
+                                .foregroundStyle(.black)
+                            Spacer(minLength: 0)
+                            Text(country.dialCode)
+                                .nova(16, .semibold)
+                                .foregroundStyle(isSelected ? Nova.cobalt : Nova.secondary)
+                                .monospacedDigit()
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Nova.cobalt)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 56)
+                        .background(isSelected ? Nova.cobalt.opacity(0.06) : .white)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if index < PhoneCountry.allCases.count - 1 {
+                        Hairline().padding(.leading, 52)
+                    }
+                }
+            }
+            .background(.white)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Nova.groupedBackground.ignoresSafeArea())
+        .presentationDetents([.height(310), .medium])
+        .presentationDragIndicator(.visible)
+    }
+}
+
 // MARK: - Fields
 
 /// Label + 52pt rounded field (#F2F2F7, radius 16, focus ring 2pt Cobalt).

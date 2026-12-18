@@ -4,13 +4,7 @@ import Observation
 /// State shared by Sign in → Verify → Profile.
 @Observable
 final class AuthModel {
-    enum Country: String, CaseIterable, Identifiable {
-        case nz = "+64", au = "+61"
-        var id: String { rawValue }
-        var short: String { self == .nz ? "NZ" : "AU" }
-    }
-
-    var country: Country = .nz
+    var country: PhoneCountry = .detected
     var nationalNumber = ""
     var purpose: NovaAPI.OtpPurpose = .login
     var channel = "phone"
@@ -22,14 +16,20 @@ final class AuthModel {
     var busy = false
     var error: String?
 
-    var e164: String {
-        var digits = nationalNumber.filter(\.isNumber)
-        if digits.hasPrefix("0") { digits.removeFirst() }
-        return country.rawValue + digits
+    var e164: String { country.e164(from: nationalNumber) }
+    var displayNumber: String { e164.phoneDisplay }
+    var phoneLooksValid: Bool { country.isValidNational(nationalNumber) }
+
+    func updatePhoneInput(_ raw: String) {
+        let parsed = PhoneCountry.normalizeInput(raw, current: country)
+        country = parsed.country
+        nationalNumber = parsed.national
     }
 
-    var displayNumber: String { "\(country.rawValue) \(nationalNumber.trimmingCharacters(in: .whitespaces))" }
-    var phoneLooksValid: Bool { nationalNumber.filter(\.isNumber).count >= 8 }
+    func selectCountry(_ newCountry: PhoneCountry) {
+        country = newCountry
+        nationalNumber = newCountry.formatNationalInput(nationalNumber)
+    }
 
     /// Tries a login code first and falls back to sign-up when the number is new.
     func sendPhoneCode() async -> Bool {
