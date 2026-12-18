@@ -9,6 +9,8 @@ fun tripErrorMessage(code: String?): String = when (code) {
     "no_products" -> "No ride types are available here right now."
     "maps_unavailable", "maps_failed" -> "Maps are having trouble. Try again in a moment."
     "too_many_requests" -> "You're going a bit fast. Try again in a minute."
+    "server_timeout" -> "The server took too long to respond. Try again."
+    "server_unreachable" -> "Couldn't reach Nova's servers. Try again shortly."
     "network_error" -> "No connection. Check your internet and try again."
     "invalid_payment_method" -> "Add a card in Wallet to book a ride."
     "no_saved_card" -> "Add a card in Wallet to book a ride."

@@ -1061,6 +1061,15 @@ object NovaApi {
                 throw ApiException(error, conn.getHeaderField("Retry-After")?.toIntOrNull())
             }
             return parsed
+        } catch (e: java.net.SocketTimeoutException) {
+            android.util.Log.e("NovaApi", "Timeout connecting to $fullUrl", e)
+            throw ApiException("server_timeout")
+        } catch (e: java.net.ConnectException) {
+            android.util.Log.e("NovaApi", "Server unreachable at $fullUrl", e)
+            throw ApiException("server_unreachable")
+        } catch (e: javax.net.ssl.SSLException) {
+            android.util.Log.e("NovaApi", "TLS error connecting to $fullUrl", e)
+            throw ApiException("server_unreachable")
         } catch (e: IOException) {
             android.util.Log.e("NovaApi", "Network error connecting to $fullUrl", e)
             throw ApiException("network_error")

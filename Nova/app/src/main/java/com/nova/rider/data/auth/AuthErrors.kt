@@ -29,6 +29,8 @@ fun authErrorMessage(error: Throwable): String {
         "passkey_options_failed" -> "Couldn't start the passkey flow. Try again."
         "account_deactivated" -> "This account has been closed. Contact support."
         "unauthorized" -> "You need to be signed in for that."
+        "server_timeout" -> "The server took too long to respond. Try again."
+        "server_unreachable" -> "Couldn't reach Nova's servers. Try again shortly."
         "network_error" -> "No connection. Check your internet and try again."
         else -> "Something went wrong. Try again."
     }

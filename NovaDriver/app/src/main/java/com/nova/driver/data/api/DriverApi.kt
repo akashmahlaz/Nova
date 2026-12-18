@@ -816,7 +816,8 @@ object DriverApi {
     }
 
     private fun execute(method: String, path: String, body: JsonObject?, bearer: String?): JsonElement {
-        val conn = (URL(API_BASE_URL + path).openConnection() as HttpURLConnection).apply {
+        val fullUrl = API_BASE_URL + path
+        val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10_000
             readTimeout = 15_000
@@ -844,7 +845,17 @@ object DriverApi {
                 throw ApiException(error, conn.getHeaderField("Retry-After")?.toIntOrNull())
             }
             return parsed
+        } catch (e: java.net.SocketTimeoutException) {
+            android.util.Log.e("DriverApi", "Timeout connecting to $fullUrl", e)
+            throw ApiException("server_timeout")
+        } catch (e: java.net.ConnectException) {
+            android.util.Log.e("DriverApi", "Server unreachable at $fullUrl", e)
+            throw ApiException("server_unreachable")
+        } catch (e: javax.net.ssl.SSLException) {
+            android.util.Log.e("DriverApi", "TLS error connecting to $fullUrl", e)
+            throw ApiException("server_unreachable")
         } catch (e: IOException) {
+            android.util.Log.e("DriverApi", "Network error connecting to $fullUrl", e)
             throw ApiException("network_error")
         } finally {
             conn.disconnect()
@@ -907,6 +918,8 @@ fun errorMessage(error: Throwable): String = when ((error as? ApiException)?.cod
     "end_reason_required" -> "You're not at the drop-off yet. Choose why the trip is ending here."
     "wrong_pin" -> "That PIN doesn't match. Ask the rider to check their app."
     "unauthorized" -> "Please sign in again."
+    "server_timeout" -> "The server took too long to respond. Try again."
+    "server_unreachable" -> "Couldn't reach Nova's servers. Try again shortly."
     "network_error" -> "No connection. Check your internet and try again."
     else -> "Something went wrong. Try again."
 }
