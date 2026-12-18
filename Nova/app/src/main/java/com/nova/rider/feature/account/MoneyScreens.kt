@@ -431,7 +431,9 @@ private fun shareReceipt(context: android.content.Context, r: Ride) {
     }
     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
         .putExtra(android.content.Intent.EXTRA_SUBJECT, "Nova receipt").putExtra(android.content.Intent.EXTRA_TEXT, text)
-    context.startActivity(android.content.Intent.createChooser(send, "Share receipt"))
+    runCatching {
+        context.startActivity(android.content.Intent.createChooser(send, "Share receipt"))
+    }
 }
 
 @Composable

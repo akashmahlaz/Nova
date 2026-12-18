@@ -348,7 +348,7 @@ suspend fun CameraPositionState.fitTo(points: List<LatLng>, paddingPx: Int = 120
  * pickup/drop-off markers.
  */
 private fun novaMapStyle(land: Color, water: Color, park: Color, road: Color, label: Color, labelHalo: Color): String {
-    fun hex(c: Color) = String.format("#%06X", c.toArgb() and 0xFFFFFF)
+    fun hex(c: Color) = String.format(java.util.Locale.US, "#%06X", c.toArgb() and 0xFFFFFF)
     fun rule(feature: String?, element: String, stylers: String): String {
         val f = feature?.let { "\"featureType\":\"$it\"," }.orEmpty()
         return "{$f\"elementType\":\"$element\",\"stylers\":[$stylers]}"

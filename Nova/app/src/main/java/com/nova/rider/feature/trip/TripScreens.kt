@@ -161,7 +161,9 @@ private fun secondsSince(iso: String?): Long =
     iso?.let { runCatching { java.time.Duration.between(java.time.Instant.parse(it), java.time.Instant.now()).seconds }.getOrNull() } ?: 0L
 
 private fun callDriver(context: android.content.Context, phone: String) {
-    context.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:$phone")))
+    runCatching {
+        context.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:$phone")))
+    }
 }
 
 /** Live map for an assigned ride: the driver's car plus the pickup (or the drop-off once on board). */

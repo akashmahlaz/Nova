@@ -1032,14 +1032,14 @@ fun SettingsScreen(nav: Navigator) {
                 supporting = if (com.nova.rider.data.AppConfigStore.privacyUrl != null) "How Nova collects and uses data" else null,
                 leading = { Icon(NovaIcons.Shield, null, tint = c.onSurfaceVariant) },
                 trailing = { Icon(NovaIcons.Chev, null) },
-                onClick = { com.nova.rider.data.AppConfigStore.privacyUrl?.let { url -> linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } },
+                onClick = { com.nova.rider.data.AppConfigStore.privacyUrl?.let { url -> runCatching { linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } } },
             )
             NovaListItem(
                 2, 4, "Terms of service",
                 supporting = if (com.nova.rider.data.AppConfigStore.termsUrl != null) "The agreement to ride with Nova" else null,
                 leading = { Icon(NovaIcons.Doc, null, tint = c.onSurfaceVariant) },
                 trailing = { Icon(NovaIcons.Chev, null) },
-                onClick = { com.nova.rider.data.AppConfigStore.termsUrl?.let { url -> linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } },
+                onClick = { com.nova.rider.data.AppConfigStore.termsUrl?.let { url -> runCatching { linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } } },
             )
             NovaListItem(
                 3, 4, "Download my data",

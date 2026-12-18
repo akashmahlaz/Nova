@@ -410,7 +410,7 @@ fun OfflineScreen(nav: Navigator) {
             }
         }
         TextButton(
-            onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, "tel:$sos".toUri())) },
+            onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, "tel:$sos".toUri())) } },
             modifier = Modifier.heightIn(min = 48.dp).offset(y = (-8).dp),
         ) { Text("Emergency? Call $sos", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.error) }
     }
@@ -541,7 +541,7 @@ fun SosActiveScreen(nav: Navigator) {
         if (!dialled) {
             dialled = true
             // Opens the dialer with the local emergency number; placing the call stays with the user / system.
-            context.startActivity(Intent(Intent.ACTION_DIAL, "tel:$sos".toUri()))
+            runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, "tel:$sos".toUri())) }
         }
     }
     val pulse = rememberInfiniteTransition(label = "sos")
@@ -575,7 +575,7 @@ fun SosActiveScreen(nav: Navigator) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp, 20.dp, 4.dp, 4.dp)).background(c.errorContainer).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(NovaIcons.Pin, null, tint = c.onErrorContainer)
-                Text(place ?: here?.let { "%.5f, %.5f".format(it.lat, it.lng) } ?: "Finding your location…", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.onErrorContainer)
+                Text(place ?: here?.let { String.format(java.util.Locale.US, "%.5f, %.5f", it.lat, it.lng) } ?: "Finding your location…", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.onErrorContainer)
             }
             // Texts the rider's emergency contacts their location and the car, via the messaging app.
             Row(

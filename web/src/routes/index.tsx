@@ -309,7 +309,7 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
     void load()
     // Live numbers stay fresh while the console is open and visible.
     const poll = window.setInterval(() => document.visibilityState === 'visible' && void load(), 30_000)
-    const clock = window.setInterval(() => tick((t) => t + 1), 15_000)
+    const clock = window.setInterval(() => document.visibilityState === 'visible' && tick((t) => t + 1), 15_000)
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()

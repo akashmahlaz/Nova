@@ -183,7 +183,9 @@ fun ChooseRiderScreen(nav: Navigator, then: String) {
                         blocked = askedAndDenied && context.findActivity()?.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS) == false,
                         onAllow = { askContacts.launch(Manifest.permission.READ_CONTACTS) },
                         onOpenSettings = {
-                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                            }
                         },
                         onNotNow = { dismissedCard = true },
                         modifier = Modifier.widthIn(max = ReadableContentWidth).padding(bottom = 14.dp),

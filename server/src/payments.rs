@@ -320,11 +320,14 @@ pub(crate) async fn balance(st: &AppState) -> Option<Vec<(String, i64, i64)>> {
         for e in b[key].as_array().into_iter().flatten() {
             let cur = e["currency"].as_str().unwrap_or_default().to_ascii_uppercase();
             let amt = e["amount"].as_i64().unwrap_or(0);
-            let row = match out.iter_mut().position(|r| r.0 == cur) {
-                Some(i) => &mut out[i],
-                None => { out.push((cur, 0, 0)); out.last_mut().unwrap() }
+            let row_idx = match out.iter().position(|r| r.0 == cur) {
+                Some(i) => i,
+                None => {
+                    out.push((cur, 0, 0));
+                    out.len() - 1
+                }
             };
-            if idx == 1 { row.1 += amt } else { row.2 += amt }
+            if idx == 1 { out[row_idx].1 += amt } else { out[row_idx].2 += amt }
         }
     }
     Some(out)

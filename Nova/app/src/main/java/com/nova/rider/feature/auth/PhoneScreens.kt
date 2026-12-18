@@ -152,7 +152,9 @@ internal fun TermsText() {
             .fillMaxWidth()
             .clickable {
                 com.nova.rider.data.AppConfigStore.termsUrl?.let { url ->
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                    }
                 }
             },
     )

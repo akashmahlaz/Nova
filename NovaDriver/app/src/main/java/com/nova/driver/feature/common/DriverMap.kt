@@ -129,7 +129,7 @@ fun DriverMap(
     val headingUp = follow && navigating && me != null && !panned && !northUp
 
     // Frame the route/stops once they are known; otherwise centre on the driver.
-    val fitKey = fit.joinToString { "%.4f,%.4f".format(it.latitude, it.longitude) }
+    val fitKey = fit.joinToString { String.format(java.util.Locale.US, "%.4f,%.4f", it.latitude, it.longitude) }
     var placed by remember { androidx.compose.runtime.mutableStateOf(false) }
     LaunchedEffect(fitKey, me != null, headingUp) {
         // While navigating, the 3D camera owns the view; a bounds fit would fight it.
@@ -472,7 +472,7 @@ suspend fun CameraPositionState.fitTo(points: List<LatLng>, paddingPx: Int = 140
 
 /** Google Maps JSON style from Nova's design tokens (POI and transit icons hidden). */
 private fun novaMapStyle(land: Color, water: Color, park: Color, road: Color, label: Color, labelHalo: Color): String {
-    fun hex(c: Color) = String.format("#%06X", c.toArgb() and 0xFFFFFF)
+    fun hex(c: Color) = String.format(java.util.Locale.US, "#%06X", c.toArgb() and 0xFFFFFF)
     fun rule(feature: String?, element: String, stylers: String): String {
         val f = feature?.let { "\"featureType\":\"$it\"," }.orEmpty()
         return "{$f\"elementType\":\"$element\",\"stylers\":[$stylers]}"

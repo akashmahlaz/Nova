@@ -320,7 +320,7 @@ private fun CityPickerSheet(
                     modifier = Modifier.padding(vertical = 24.dp),
                 )
                 else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(cities.size) { i ->
+                    items(cities.size, key = { i -> "${cities[i].name}-${cities[i].region}-$i" }) { i ->
                         val item = cities[i]
                         val chosen = item.name.equals(selectedCity, ignoreCase = true)
                         Surface(

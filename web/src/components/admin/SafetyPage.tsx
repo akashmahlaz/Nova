@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	type AdminBroadcast,
 	type AdminSos,
@@ -42,7 +42,10 @@ export function SafetyPage({
 	const [sending, setSending] = useState(false);
 	const [confirmSend, setConfirmSend] = useState(false);
 
+	const loadingRef = useRef(false);
 	const load = useCallback(async () => {
+		if (loadingRef.current) return;
+		loadingRef.current = true;
 		try {
 			const [s, b] = await Promise.all([
 				api.listSos(true),
@@ -53,6 +56,8 @@ export function SafetyPage({
 			setError(null);
 		} catch (e) {
 			setError(formatError(e));
+		} finally {
+			loadingRef.current = false;
 		}
 	}, []);
 

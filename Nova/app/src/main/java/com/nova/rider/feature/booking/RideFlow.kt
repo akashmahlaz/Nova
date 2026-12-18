@@ -720,7 +720,9 @@ private fun shareTrip(context: android.content.Context, ride: Ride, passenger: P
         type = "text/plain"
         putExtra(android.content.Intent.EXTRA_TEXT, tripMessage(ride, passenger ?: ride.passenger))
     }
-    context.startActivity(android.content.Intent.createChooser(send, "Share trip"))
+    runCatching {
+        context.startActivity(android.content.Intent.createChooser(send, "Share trip"))
+    }
 }
 
 @Composable

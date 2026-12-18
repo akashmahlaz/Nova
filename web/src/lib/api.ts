@@ -399,10 +399,14 @@ export function getStoredSession(): Session | null {
 
 export function saveStoredSession(session: Session | null) {
 	if (typeof window === "undefined") return;
-	if (session) {
-		window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-	} else {
-		window.localStorage.removeItem(SESSION_KEY);
+	try {
+		if (session) {
+			window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+		} else {
+			window.localStorage.removeItem(SESSION_KEY);
+		}
+	} catch {
+		// Ignore storage quota or private-mode errors.
 	}
 }
 

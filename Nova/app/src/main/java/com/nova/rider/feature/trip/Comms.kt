@@ -435,7 +435,9 @@ fun ShareTripScreen(nav: Navigator) {
                     Column(
                         Modifier.clip(RoundedCornerShape(16.dp)).clickable(enabled = link.isNotBlank()) {
                             val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, message)
-                            context.startActivity(android.content.Intent.createChooser(send, "Share trip"))
+                            runCatching {
+                                context.startActivity(android.content.Intent.createChooser(send, "Share trip"))
+                            }
                         }.padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {

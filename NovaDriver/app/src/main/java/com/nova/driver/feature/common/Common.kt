@@ -487,7 +487,9 @@ fun CountdownRing(progress: Float, size: Dp, stroke: Dp, color: Color, track: Co
 
 /** Opens the phone dialer with [number] pre-filled (the user places the call). */
 fun dial(context: android.content.Context, number: String) {
-    context.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:$number")))
+    runCatching {
+        context.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:$number")))
+    }
 }
 
 /** Turn-by-turn in the driver's chosen app (Settings › Navigation app), else any maps app. */

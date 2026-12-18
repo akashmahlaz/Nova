@@ -93,11 +93,16 @@ export function DispatchPage({ rides, onOpenTrip, onChanged }: { rides: AdminRid
     }
   }, [pickup, dropoff, takeQuote])
 
+  const driversSeq = useRef(0)
   const loadDrivers = useCallback(async () => {
+    const seq = ++driversSeq.current
     try {
-      setDrivers(await novaAdminApi.dispatchDrivers(pickup ? { lat: pickup.lat, lng: pickup.lng } : undefined, productId ?? undefined))
+      const next = await novaAdminApi.dispatchDrivers(pickup ? { lat: pickup.lat, lng: pickup.lng } : undefined, productId ?? undefined)
+      if (seq !== driversSeq.current) return
+      setDrivers(next)
       setDriversError(null)
     } catch (err) {
+      if (seq !== driversSeq.current) return
       setDriversError(formatError(err))
     }
   }, [pickup, productId])

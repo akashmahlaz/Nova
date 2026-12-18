@@ -156,7 +156,7 @@ fun WelcomeScreen(nav: Navigator) {
                 ),
             )
             Text(
-                "Fair upfront fares across Auckland, with safety built into every ride.",
+                "Fair upfront fares, with safety built into every ride.",
                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp),
                 color = c.onSurfaceVariant,
             )
@@ -213,7 +213,9 @@ fun WelcomeScreen(nav: Navigator) {
                     .padding(top = 4.dp)
                     .clickable {
                         com.nova.rider.data.AppConfigStore.termsUrl?.let { url ->
-                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                            runCatching {
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                            }
                         }
                     },
             )

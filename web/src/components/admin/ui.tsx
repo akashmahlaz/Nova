@@ -503,7 +503,12 @@ export function applyTheme(mode: ThemeMode) {
 export function ThemeSwitch() {
   const [mode, setMode] = useState<ThemeMode>('auto')
   useEffect(() => {
-    const stored = window.localStorage.getItem('theme')
+    let stored: string | null = null
+    try {
+      stored = window.localStorage.getItem('theme')
+    } catch {
+      // Storage may be unavailable in private browsing.
+    }
     const initial: ThemeMode = stored === 'light' || stored === 'dark' || stored === 'auto' ? stored : 'auto'
     setMode(initial)
     applyTheme(initial)
@@ -528,7 +533,11 @@ export function ThemeSwitch() {
         const next = v as ThemeMode
         setMode(next)
         applyTheme(next)
-        window.localStorage.setItem('theme', next)
+        try {
+          window.localStorage.setItem('theme', next)
+        } catch {
+          // Ignore storage quota or private-mode errors.
+        }
       }}
       className="inline-flex items-center gap-0.5 rounded-lg bg-sunken p-0.5 ring-1 ring-line"
     >
@@ -682,7 +691,11 @@ export function DataTable<T>({
   const setVisible = (colId: string, visible: boolean) => {
     setHidden((cur) => {
       const next = visible ? cur.filter((h) => h !== colId) : [...new Set([...cur, colId])]
-      window.localStorage.setItem(storageKey, JSON.stringify(next))
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next))
+      } catch {
+        // Ignore storage quota or private-mode errors.
+      }
       return next
     })
   }
