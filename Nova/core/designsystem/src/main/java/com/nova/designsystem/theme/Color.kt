@@ -1,6 +1,7 @@
 package com.nova.designsystem.theme
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -58,6 +59,39 @@ object NovaPalette {
 
     // Plate
     val PlateYellow = Color(0xFFFFF6CC)
+
+    // Night (dark scheme). Neutral greys with a faint violet cast matching the day surfaces.
+    val NightSurface = Color(0xFF121316)
+    val NightSurfaceDim = Color(0xFF121316)
+    val NightSurfaceBright = Color(0xFF38393F)
+    val NightContainerLowest = Color(0xFF0D0E11)
+    val NightContainerLow = Color(0xFF1A1B1F)
+    val NightContainer = Color(0xFF1E1F24)
+    val NightContainerHigh = Color(0xFF292A2F)
+    val NightContainerHighest = Color(0xFF34353A)
+    val NightOnSurface = Color(0xFFE4E2EA)
+    val NightOnSurfaceVariant = Color(0xFFC6C5D0)
+    val NightOutline = Color(0xFF90909A)
+    val NightOutlineVariant = Color(0xFF46464F)
+    val NightCobalt = Color(0xFFB8C3FF)
+    val NightOnCobalt = Color(0xFF0A1A7A)
+    val NightCobaltContainer = Color(0xFF1D30A6)
+    val NightPeriwinkle = Color(0xFFC4C5DD)
+    val NightOnPeriwinkle = Color(0xFF2E2F42)
+    val NightPeriwinkleContainer = Color(0xFF444559)
+    val NightCoral = Color(0xFFFFB59E)
+    val NightOnCoral = Color(0xFF5E1700)
+    val NightCoralContainer = Color(0xFF822800)
+    val NightError = Color(0xFFFFB4AB)
+    val NightOnError = Color(0xFF690005)
+    val NightErrorContainer = Color(0xFF93000A)
+    val NightGreen = Color(0xFF8FD8A6)
+    val NightMintContainer = Color(0xFF0B5229)
+    val NightNavBar = Color(0xFF1A1B1F)
+    val NightMapLand = Color(0xFF1B1D22)
+    val NightMapWater = Color(0xFF0E2236)
+    val NightMapPark = Color(0xFF1A2A1D)
+    val NightMapRoad = Color(0xFF2D3038)
 }
 
 internal val RiderLightColorScheme: ColorScheme = lightColorScheme(
@@ -98,6 +132,44 @@ internal val RiderLightColorScheme: ColorScheme = lightColorScheme(
     scrim = Color.Black,
 )
 
+internal val RiderDarkColorScheme: ColorScheme = darkColorScheme(
+    primary = NovaPalette.NightCobalt,
+    onPrimary = NovaPalette.NightOnCobalt,
+    primaryContainer = NovaPalette.NightCobaltContainer,
+    onPrimaryContainer = NovaPalette.CobaltContainer,
+    secondary = NovaPalette.NightPeriwinkle,
+    onSecondary = NovaPalette.NightOnPeriwinkle,
+    secondaryContainer = NovaPalette.NightPeriwinkleContainer,
+    onSecondaryContainer = NovaPalette.Periwinkle,
+    tertiary = NovaPalette.NightCoral,
+    onTertiary = NovaPalette.NightOnCoral,
+    tertiaryContainer = NovaPalette.NightCoralContainer,
+    onTertiaryContainer = NovaPalette.CoralContainer,
+    error = NovaPalette.NightError,
+    onError = NovaPalette.NightOnError,
+    errorContainer = NovaPalette.NightErrorContainer,
+    onErrorContainer = NovaPalette.ErrorContainer,
+    background = NovaPalette.NightSurface,
+    onBackground = NovaPalette.NightOnSurface,
+    surface = NovaPalette.NightSurface,
+    onSurface = NovaPalette.NightOnSurface,
+    surfaceVariant = NovaPalette.NightContainerHighest,
+    onSurfaceVariant = NovaPalette.NightOnSurfaceVariant,
+    outline = NovaPalette.NightOutline,
+    outlineVariant = NovaPalette.NightOutlineVariant,
+    inverseSurface = NovaPalette.NightOnSurface,
+    inverseOnSurface = Color(0xFF2F3036),
+    inversePrimary = NovaPalette.Cobalt,
+    surfaceBright = NovaPalette.NightSurfaceBright,
+    surfaceDim = NovaPalette.NightSurfaceDim,
+    surfaceContainerLowest = NovaPalette.NightContainerLowest,
+    surfaceContainerLow = NovaPalette.NightContainerLow,
+    surfaceContainer = NovaPalette.NightContainer,
+    surfaceContainerHigh = NovaPalette.NightContainerHigh,
+    surfaceContainerHighest = NovaPalette.NightContainerHighest,
+    scrim = Color.Black,
+)
+
 /** Brand colours that Material's [ColorScheme] has no role for. */
 @Immutable
 data class NovaExtendedColors(
@@ -130,6 +202,22 @@ internal val RiderExtendedColors = NovaExtendedColors(
     mapPark = NovaPalette.MapPark,
     mapRoad = NovaPalette.MapRoad,
     onboardingGreen = NovaPalette.GreenOnboarding,
+)
+
+internal val RiderDarkExtendedColors = NovaExtendedColors(
+    success = NovaPalette.NightGreen,
+    successContainer = NovaPalette.NightMintContainer,
+    onSuccessContainer = NovaPalette.Mint,
+    volt = NovaPalette.Volt,
+    onVolt = NovaPalette.OnVolt,
+    coralBright = NovaPalette.CoralBright,
+    navBar = NovaPalette.NightNavBar,
+    plate = NovaPalette.PlateYellow,
+    mapLand = NovaPalette.NightMapLand,
+    mapWater = NovaPalette.NightMapWater,
+    mapPark = NovaPalette.NightMapPark,
+    mapRoad = NovaPalette.NightMapRoad,
+    onboardingGreen = NovaPalette.NightGreen,
 )
 
 val LocalNovaColors = staticCompositionLocalOf { RiderExtendedColors }

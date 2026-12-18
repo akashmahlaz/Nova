@@ -1,6 +1,8 @@
 package com.nova.designsystem.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
@@ -27,15 +29,16 @@ internal val NovaShapes = Shapes(
  * type, Nova shapes and the expressive spring-based [MotionScheme].
  */
 @Composable
-fun NovaTheme(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalNovaColors provides RiderExtendedColors) {
+fun NovaTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalNovaColors provides if (darkTheme) RiderDarkExtendedColors else RiderExtendedColors) {
         MaterialExpressiveTheme(
-            colorScheme = RiderLightColorScheme,
+            colorScheme = if (darkTheme) RiderDarkColorScheme else RiderLightColorScheme,
             motionScheme = MotionScheme.expressive(),
             shapes = NovaShapes,
             typography = NovaTypography,
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
+        }
     }
 }
 
