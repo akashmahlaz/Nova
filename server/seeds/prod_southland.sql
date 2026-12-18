@@ -1,5 +1,6 @@
 -- Production: Southland / Invercargill service area with starter NZD price cards.
--- NOT a migration — prices are business data. Run manually (idempotent):
+-- NOT a migration — prices are business data. deploy.sh applies prod_*.sql automatically only
+-- when service_areas is empty (first deploy), so admin edits are never overwritten. Run by hand:
 --   psql "$DATABASE_URL" -f server/seeds/prod_southland.sql
 --
 -- Covers Invercargill, Bluff, Riverton, Otautau, Tuatapere, Winton, Lumsden, Gore, Mataura,

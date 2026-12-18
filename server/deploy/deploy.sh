@@ -6,7 +6,9 @@
 # 2. Rebuilds /opt/nova/.env from SSM Parameter Store (values are never printed).
 # 3. Starts the stack. The server runs its SQL migrations before it listens, so a
 #    healthy /health means the schema is current.
-# 4. If /health does not pass within ~2 minutes, rolls back to the previous image.
+# 4. On the first deploy against an empty database (and only then), loads GeoNames place lists
+#    and applies seeds/prod_*.sql. Later deploys skip this, so admin edits are never touched.
+# 5. If /health does not pass within ~2 minutes, rolls back to the previous image.
 set -euo pipefail
 
 IMAGE="${1:?usage: deploy.sh <image-uri>}"
@@ -58,6 +60,38 @@ export NOVA_IMAGE="$IMAGE"
 docker compose up -d --remove-orphans
 
 if healthy; then
+  # One-time bootstrap data. Both checks are cheap counts and skipped once the database has
+  # data, so normal deploys never touch place lists, service areas or prices.
+  dburl=$(grep '^DATABASE_URL=' .env | cut -d= -f2-)
+  if command -v psql >/dev/null 2>&1; then
+    db_count() { psql "$dburl" -At -v ON_ERROR_STOP=1 -c "$1"; }
+    db_file() { psql "$dburl" -v ON_ERROR_STOP=1 -q < "$1"; }
+  else
+    db_count() {
+      docker run --rm -e PGURL="$dburl" postgres:16-alpine \
+        sh -c 'exec psql "$PGURL" -At -v ON_ERROR_STOP=1 -c "$1"' _ "$1"
+    }
+    db_file() {
+      docker run --rm -i -e PGURL="$dburl" postgres:16-alpine \
+        sh -c 'exec psql "$PGURL" -v ON_ERROR_STOP=1 -q' < "$1"
+    }
+  fi
+
+  places=$(db_count 'SELECT count(*) FROM geo_countries')
+  if [ "${places//[[:space:]]/}" = "0" ]; then
+    echo "loading GeoNames place lists (first deploy)..."
+    DATABASE_URL="$dburl" ./load_geonames.sh
+  fi
+
+  areas=$(db_count 'SELECT count(*) FROM service_areas')
+  if [ "${areas//[[:space:]]/}" = "0" ]; then
+    echo "applying starter service areas (first deploy)..."
+    for f in seeds/prod_*.sql; do
+      echo "  $f"
+      db_file "$f"
+    done
+  fi
+
   echo "$IMAGE" > current_image
   docker image prune -f >/dev/null
   echo "deployed $IMAGE"

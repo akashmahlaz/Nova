@@ -4,6 +4,11 @@
 #
 # Data: GeoNames (https://www.geonames.org), CC BY 4.0. Credit it wherever the lists are shown.
 # Safe to re-run: rows are upserted, and the Google ids already looked up are kept.
+# deploy.sh runs this automatically the first time (when geo_countries is empty), so a fresh
+# environment needs no manual seeding. Run it by hand to refresh the place lists.
+#
+# Needs curl, unzip and python3; runs SQL through psql, or the postgres:16-alpine image via docker
+# when psql is not installed (as on the API host).
 #
 # Usage: DATABASE_URL=postgres://... scripts/load_geonames.sh
 set -euo pipefail
@@ -56,15 +61,30 @@ out('cities.tsv', cities)
 print(f'{len(countries)} countries, {len(states)} states, {len(cities)} cities')
 PY
 
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q <<SQL
+if command -v psql >/dev/null 2>&1; then
+  data_dir="$work"
+  run_psql() { psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q; }
+elif command -v docker >/dev/null 2>&1; then
+  data_dir="/data"
+  chmod -R a+rX "$work"
+  run_psql() {
+    docker run --rm -i --network host -e PGURL="$DATABASE_URL" -v "$work:/data:ro" postgres:16-alpine \
+      sh -c 'exec psql "$PGURL" -v ON_ERROR_STOP=1 -q'
+  }
+else
+  echo "load_geonames.sh needs psql or docker" >&2
+  exit 1
+fi
+
+run_psql <<SQL
 BEGIN;
 CREATE TEMP TABLE s_countries (iso text, name text, currency text, population bigint, capital text) ON COMMIT DROP;
 CREATE TEMP TABLE s_states (id text, country_iso text, code text, name text, geoname_id bigint) ON COMMIT DROP;
 CREATE TEMP TABLE s_cities (geoname_id bigint, country_iso text, state_id text, name text, ascii_name text,
                             population bigint, lat double precision, lng double precision) ON COMMIT DROP;
-\copy s_countries FROM '$work/countries.tsv'
-\copy s_states FROM '$work/states.tsv'
-\copy s_cities FROM '$work/cities.tsv'
+\copy s_countries FROM '$data_dir/countries.tsv'
+\copy s_states FROM '$data_dir/states.tsv'
+\copy s_cities FROM '$data_dir/cities.tsv'
 
 INSERT INTO geo_countries (iso, name, currency, population, capital)
 SELECT iso, name, currency, population, capital FROM s_countries
