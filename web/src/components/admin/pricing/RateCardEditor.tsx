@@ -234,10 +234,10 @@ export function RateCardEditor({
 
       <Separator />
       <div className="flex items-center gap-2 px-5 py-4">
-        {rule.own && parentName && (
+        {rule.own && (
           <Button variant="ghost" size="sm" onClick={() => setConfirm('reset')}>
             <Undo2 aria-hidden />
-            Use {parentName}’s prices
+            {parentName ? `Use ${parentName}’s prices` : `Pause ${target}`}
           </Button>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -263,9 +263,13 @@ export function RateCardEditor({
       <ReasonDialog
         open={confirm === 'reset'}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title={`Use ${parentName}’s prices in ${target}?`}
-        description={`${target} stops having its own prices and follows ${parentName}. The old prices stay in the activity log.`}
-        confirmLabel="Use inherited prices"
+        title={parentName ? `Use ${parentName}’s prices in ${target}?` : `Pause bookings in ${target}?`}
+        description={
+          parentName
+            ? `${target} stops having its own prices and follows ${parentName}. If ${parentName} has no active prices, bookings in ${target} will pause.`
+            : `${target} will stop taking new bookings until prices are set again. Trips already booked are unaffected.`
+        }
+        confirmLabel={parentName ? 'Use inherited prices' : 'Pause bookings'}
         onConfirm={onReset}
       />
     </div>

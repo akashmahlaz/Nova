@@ -41,7 +41,7 @@ export interface AuditEntry {
 	admin_id: string;
 	admin_name: string;
 	action: string;
-	target_type: "user" | "driver" | "media" | "service_area" | "ride";
+	target_type: "user" | "driver" | "media" | "geo_pricing_rule" | "service_area" | "ride";
 	target_id: string;
 	summary: string;
 	reason: string | null;

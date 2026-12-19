@@ -41,6 +41,7 @@ export function ActivityPage({ version }: { version: number }) {
             onValueChange={setKind}
             options={[
               { value: 'all', label: 'All' },
+              { value: 'geo_pricing_rule', label: 'Pricing' },
               { value: 'driver', label: 'Drivers' },
               { value: 'user', label: 'Accounts' },
               { value: 'media', label: 'Files' },

@@ -154,6 +154,10 @@ async fn autocomplete(
     let key = maps_key(&st)?;
 
     let near = req.near.map(Point::checked).transpose()?;
+    let region_code = match near {
+        Some(at) => crate::geo_pricing::country_at(&st, at).await.ok().flatten(),
+        None => None,
+    };
     let suggestions = google::autocomplete(
         &st.http,
         key,
@@ -161,7 +165,7 @@ async fn autocomplete(
             input,
             session_token: &req.session_token,
             near,
-            region_code: None,
+            region_code: region_code.as_deref(),
         },
     )
     .await?;
@@ -567,8 +571,8 @@ async fn quote(
         .ok_or(ApiError::BadRequest("outside_service_area"))?;
 
     // 2. Prices from the place rules (zone -> city -> state -> country, most specific wins per
-    // product). The surge cap is the lowest cap among the matched rules.
-    let surge_cap = pricing.rates.iter().map(|g| g.max_surge).fold(3.0f64, f64::min).max(1.0);
+    // product). The surge cap is the lowest cap among the matched rules (no hardcoded 3.0 clamp).
+    let surge_cap = pricing.rates.iter().map(|g| g.max_surge).reduce(f64::min).unwrap_or(1.0).max(1.0);
     let geo_rules: Vec<(String, Uuid)> = pricing.rates.iter().map(|g| (g.product_id.clone(), g.rule_id)).collect();
     let rates: Vec<FareRate> = pricing
         .rates

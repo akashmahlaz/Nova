@@ -307,7 +307,11 @@ export default function SetFairPriceZoneWiseFlow() {
     const r = await novaAdminApi.resetPricingRule({ ...scope, zones: level === 'zone' ? [...picked] : undefined, reason })
     setRule(r)
     markRule(false)
-    toast.success(`${target} now uses ${parentName}’s prices`)
+    if (r.source.level !== 'none' && r.source.name) {
+      toast.success(`${target} now uses ${r.source.name}’s prices`)
+    } else {
+      toast.success(`Bookings paused in ${target}`)
+    }
   }
 
   const crumbs: { label: string; level: PricingLevel }[] = [{ label: 'Countries', level: 'country' }]

@@ -681,15 +681,16 @@ async fn put_rule(State(st): State<AppState>, headers: HeaderMap, Json(req): Jso
             return Err(ApiError::BadRequest("too_many_zones"));
         }
     }
-    // The Google boundary id is what a pickup is matched on at quote time (a country matches by
-    // its country place id too, not unconditionally).
-    let place_id = match target.level {
-        "state" => resolve(&st, "state", target.state.as_deref().unwrap_or_default()).await?.google_place_id,
-        "city" => resolve(&st, "city", &target.city.unwrap_or_default().to_string()).await?.google_place_id,
-        "country" => resolve(&st, "country", &target.country).await?.google_place_id,
+    // The Google boundary id is what a pickup is matched on at quote time (countries also match
+    // by ISO code from reverse geocoding, so territories without a probe city still work).
+    let resolved_place = match target.level {
+        "state" => Some(resolve(&st, "state", target.state.as_deref().unwrap_or_default()).await?),
+        "city" => Some(resolve(&st, "city", &target.city.unwrap_or_default().to_string()).await?),
+        "country" => Some(resolve(&st, "country", &target.country).await?),
         _ => None,
     };
-    if target.level != "zone" && place_id.is_none() {
+    let place_id = resolved_place.as_ref().and_then(|p| p.google_place_id.clone());
+    if matches!(target.level, "state" | "city") && place_id.is_none() {
         return Err(ApiError::Unavailable("boundary_not_found"));
     }
     let state_name = match &target.state {
@@ -799,8 +800,15 @@ async fn put_rule(State(st): State<AppState>, headers: HeaderMap, Json(req): Jso
     tx.commit().await?;
 
     let name = level_name(&st, &target, target.level).await?;
-    let what = if zones.len() > 1 { format!("{} zones in {city_name}", zones.len()) } else { name };
+    let what = if zones.len() > 1 { format!("{} zones in {city_name}", zones.len()) } else { name.clone() };
     audit(&st, admin.id, "pricing.rule_saved", "geo_pricing_rule", first_id.unwrap_or_default(), &format!("Set prices for {what}"), Some(reason)).await;
+    // Notify waitlisted riders when a place or H3 zones have at least one active product.
+    if req.rates.iter().any(|c| c.active) {
+        let launch_label = if target.level == "zone" && !city_name.is_empty() { city_name.clone() } else { name };
+        let active_zones: Vec<String> = zones.into_iter().flatten().collect();
+        let launch_bounds = resolved_place.and_then(|p| p.bounds);
+        crate::safety::notify_launch_for_rule(st.clone(), launch_label, launch_bounds, active_zones);
+    }
     Ok(Json(rule_at(&st, &target).await?))
 }
 
@@ -869,14 +877,25 @@ pub struct GeoRate {
 
 /// Google boundary ids containing a point, cached per zone cell for 30 days (boundaries rarely
 /// move, and this keeps it to one Geocoding call per ~5 km² a month).
-async fn place_ids_at(st: &AppState, at: LatLng) -> Result<Vec<String>, ApiError> {
-    let Ok(ll) = H3LatLng::new(at.lat, at.lng) else { return Ok(Vec::new()) };
+#[derive(Default, Serialize, Deserialize)]
+struct ResolvedPoint {
+    country_iso: Option<String>,
+    place_ids: Vec<String>,
+}
+
+/// Google boundary ids and ISO-2 country code containing a point, cached per zone cell for
+/// 30 days (boundaries rarely move, and this keeps it to one Geocoding call per ~5 km² a month).
+/// Empty results are never cached so transient ZERO_RESULTS responses cannot poison a cell.
+async fn resolve_point_at(st: &AppState, at: LatLng) -> Result<ResolvedPoint, ApiError> {
+    let Ok(ll) = H3LatLng::new(at.lat, at.lng) else { return Ok(ResolvedPoint::default()) };
     let cell = ll.to_cell(ZONE_RESOLUTION);
-    // v2: country place ids are included now, so old cached lists are incomplete.
-    let key = format!("nova:geo:places:v2:{cell}");
+    // v3: JSON payload storing both country_iso and Google boundary place_ids.
+    let key = format!("nova:geo:places:v3:{cell}");
     let mut redis = st.redis.clone();
     if let Some(hit) = redis.get::<_, Option<String>>(&key).await? {
-        return Ok(hit.split(',').filter(|s| !s.is_empty()).map(String::from).collect());
+        if let Ok(parsed) = serde_json::from_str::<ResolvedPoint>(&hit) {
+            return Ok(parsed);
+        }
     }
     let areas = google::areas_at(
         &st.http,
@@ -885,9 +904,20 @@ async fn place_ids_at(st: &AppState, at: LatLng) -> Result<Vec<String>, ApiError
         "country|administrative_area_level_1|administrative_area_level_2|administrative_area_level_3|locality",
     )
     .await?;
-    let ids: Vec<String> = areas.into_iter().map(|a| a.place_id).collect();
-    let _: () = redis.set_ex(&key, ids.join(","), 30 * 24 * 3600).await?;
-    Ok(ids)
+    let country_iso = areas.iter().find_map(|a| a.country_iso.clone());
+    let place_ids: Vec<String> = areas.into_iter().map(|a| a.place_id).collect();
+    let resolved = ResolvedPoint { country_iso, place_ids };
+    if !resolved.place_ids.is_empty() || resolved.country_iso.is_some() {
+        if let Ok(encoded) = serde_json::to_string(&resolved) {
+            let _: () = redis.set_ex(&key, encoded, 30 * 24 * 3600).await?;
+        }
+    }
+    Ok(resolved)
+}
+
+/// ISO-2 country code for a point (cached 30 days per H3 cell), used to bias place autocomplete.
+pub async fn country_at(st: &AppState, at: LatLng) -> Result<Option<String>, ApiError> {
+    Ok(resolve_point_at(st, at).await?.country_iso)
 }
 
 #[derive(FromRow)]
@@ -900,32 +930,32 @@ struct MatchedRule {
 }
 
 /// Active pricing rules matching a pickup, most specific first. A zone matches its H3 cell; a
-/// city/state/country matches when its stored Google place id contains the pickup.
+/// city/state matches its Google place id; a country matches by Google place id or ISO-2 code.
 async fn matched_rules(st: &AppState, at: LatLng) -> Result<Vec<MatchedRule>, ApiError> {
-    let any: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM geo_pricing_rules WHERE active)")
-        .fetch_one(&st.pool)
-        .await?;
+    let (any, has_place_rules): (bool, bool) = sqlx::query_as(
+        "SELECT COALESCE(bool_or(true), false), COALESCE(bool_or(scope_level <> 'zone'), false)
+         FROM geo_pricing_rules WHERE active",
+    )
+    .fetch_one(&st.pool)
+    .await?;
     if !any {
         return Ok(Vec::new());
     }
     let zone = H3LatLng::new(at.lat, at.lng).ok().map(|ll| ll.to_cell(ZONE_RESOLUTION).to_string());
-    // Zone rules need no geocode; only places (city/state/country) are matched by Google place id.
-    let has_place_rules: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM geo_pricing_rules WHERE active AND scope_level <> 'zone')",
-    )
-    .fetch_one(&st.pool)
-    .await?;
-    let place_ids = if has_place_rules { place_ids_at(st, at).await? } else { Vec::new() };
+    // Zone rules need no geocode; only places (city/state/country) need reverse geocoding.
+    let resolved = if has_place_rules { resolve_point_at(st, at).await? } else { ResolvedPoint::default() };
     Ok(sqlx::query_as::<_, MatchedRule>(
         "SELECT id, currency, max_surge, destination_uses_per_day, timezone
          FROM geo_pricing_rules
          WHERE active AND (
               (scope_level = 'zone' AND h3_index = $1)
-           OR (scope_level <> 'zone' AND place_id = ANY($2)))
+           OR (scope_level <> 'zone' AND place_id = ANY($2))
+           OR (scope_level = 'country' AND $3::text IS NOT NULL AND country_iso = $3))
          ORDER BY CASE scope_level WHEN 'zone' THEN 0 WHEN 'city' THEN 1 WHEN 'state' THEN 2 ELSE 3 END",
     )
     .bind(zone)
-    .bind(&place_ids)
+    .bind(&resolved.place_ids)
+    .bind(&resolved.country_iso)
     .fetch_all(&st.pool)
     .await?)
 }
@@ -940,13 +970,15 @@ pub async fn rates_at(st: &AppState, at: LatLng) -> Result<Option<PickupPricing>
     let matched = matched_rules(st, at).await?;
     let Some(top) = matched.first() else { return Ok(None) };
     let ids: Vec<Uuid> = matched.iter().map(|r| r.id).collect();
+    // Join all rate rows (including active = false) before DISTINCT ON so a more specific rule
+    // turning a product off properly overrides an ancestor rule that offers it.
     let rates = sqlx::query_as::<_, GeoRate>(
         "SELECT * FROM (
              SELECT DISTINCT ON (p.id) g.id AS rule_id, p.id AS product_id, p.name, p.seats, p.description,
                     f.base_cents, f.per_km_cents, f.per_min_cents, f.minimum_cents, f.booking_fee_cents,
                     g.fare_rounding_minor AS rounding_minor, g.max_surge, f.active, p.sort_order
              FROM geo_pricing_rules g
-             JOIN geo_fare_rates f ON f.rule_id = g.id AND f.active
+             JOIN geo_fare_rates f ON f.rule_id = g.id
              JOIN ride_products p ON p.id = f.product_id
              WHERE g.id = ANY($1) AND g.currency = $2
              ORDER BY p.id, CASE g.scope_level WHEN 'zone' THEN 0 WHEN 'city' THEN 1 WHEN 'state' THEN 2 ELSE 3 END

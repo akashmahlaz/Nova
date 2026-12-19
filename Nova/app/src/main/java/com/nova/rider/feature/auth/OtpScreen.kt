@@ -127,7 +127,12 @@ fun OtpScreen(nav: Navigator, route: Otp) {
                 override fun onReceive(c: Context, intent: Intent) {
                     if (SmsRetriever.SMS_RETRIEVED_ACTION == intent.action) {
                         val extras = intent.extras ?: return
-                        val status = extras.get(SmsRetriever.EXTRA_STATUS) as? Status
+                        val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            extras.getParcelable(SmsRetriever.EXTRA_STATUS, Status::class.java)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            extras.getParcelable(SmsRetriever.EXTRA_STATUS) as? Status
+                        }
                         if (status?.statusCode == CommonStatusCodes.SUCCESS) {
                             val consentIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 extras.getParcelable(SmsRetriever.EXTRA_CONSENT_INTENT, Intent::class.java)

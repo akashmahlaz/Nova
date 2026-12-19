@@ -21,7 +21,7 @@ object Payments {
         private set
 
     private fun recordError(result: Result<*>) {
-        lastError = result.exceptionOrNull()?.message
+        lastError = result.exceptionOrNull()?.let { com.nova.rider.data.trip.tripErrorMessage(it) }
     }
 
     /** Trips whose card was declined and still need paying; bookings wait until they're paid. */
@@ -49,18 +49,22 @@ object Payments {
     suspend fun refresh() {
         lastError = null
         val configResult = runCatching { NovaApi.paymentsConfig() }
-        recordError(configResult)
         configResult.onSuccess { config = it }
+        if (configResult.isFailure) {
+            recordError(configResult)
+            loaded = false
+            return
+        }
 
-        val cardsResult = if (configResult.isSuccess && cardsEnabled) {
+        val cardsResult = if (cardsEnabled) {
             runCatching { NovaApi.paymentMethods() }
         } else {
-            if (configResult.isSuccess) cards = emptyList()
+            cards = emptyList()
             Result.success(emptyList())
         }
         recordError(cardsResult)
         cardsResult.onSuccess { cards = it }
-        loaded = configResult.isSuccess && cardsResult.isSuccess
+        loaded = cardsResult.isSuccess
     }
 
     suspend fun refreshIfNeeded() { if (!loaded) refresh() }

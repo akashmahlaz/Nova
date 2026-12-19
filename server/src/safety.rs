@@ -126,6 +126,70 @@ async fn join_waitlist(State(st): State<AppState>, headers: HeaderMap, Json(at):
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Notifies waitlisted riders when an admin activates prices for a place or H3 zones.
+pub(crate) fn notify_launch_for_rule(
+    st: AppState,
+    place_name: String,
+    bounds: Option<crate::geo::google::GeoBounds>,
+    zones: Vec<String>,
+) {
+    tokio::spawn(async move {
+        let mut notified: Vec<Uuid> = Vec::new();
+        if let Some(b) = bounds {
+            match sqlx::query_scalar::<_, Uuid>(
+                "UPDATE launch_waitlist
+                 SET notified_at = now()
+                 WHERE notified_at IS NULL
+                   AND ST_Intersects(location::geometry, ST_MakeEnvelope($1, $2, $3, $4, 4326))
+                 RETURNING user_id",
+            )
+            .bind(b.west)
+            .bind(b.south)
+            .bind(b.east)
+            .bind(b.north)
+            .fetch_all(&st.pool)
+            .await
+            {
+                Ok(ids) => notified.extend(ids),
+                Err(err) => tracing::warn!(error = ?err, place = %place_name, "launch waitlist bounds notify failed"),
+            }
+        } else if !zones.is_empty() {
+            for z in zones {
+                let Ok(cell) = z.parse::<h3o::CellIndex>() else { continue };
+                let center = h3o::LatLng::from(cell);
+                match sqlx::query_scalar::<_, Uuid>(
+                    "UPDATE launch_waitlist
+                     SET notified_at = now()
+                     WHERE notified_at IS NULL
+                       AND ST_DWithin(location, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography, 2600)
+                     RETURNING user_id",
+                )
+                .bind(center.lat())
+                .bind(center.lng())
+                .fetch_all(&st.pool)
+                .await
+                {
+                    Ok(ids) => notified.extend(ids),
+                    Err(err) => tracing::warn!(error = ?err, zone = %z, "launch waitlist zone notify failed"),
+                }
+            }
+        }
+        for user in notified {
+            crate::account::notify(
+                &st,
+                user,
+                "rider",
+                "account",
+                "launched_here",
+                &format!("Nova is now in {place_name}"),
+                "You can book rides where you are. Open Nova to get a price.",
+                None,
+            )
+            .await;
+        }
+    });
+}
+
 async fn watch_surge(State(st): State<AppState>, headers: HeaderMap, Json(at): Json<PointReq>) -> Result<StatusCode, ApiError> {
     let user = require_user_id(&st, &headers)?;
     rate_limit(&st, "surge_watch", user, 10, 3600).await?;

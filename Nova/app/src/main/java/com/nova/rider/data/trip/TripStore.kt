@@ -176,6 +176,7 @@ object TripStore {
         // stopping as soon as one is within 25 m (good enough to stand at the right door).
         for (attempt in 1..3) {
             val cancel = CancellationTokenSource()
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
             val fresh = runCatching { client.getCurrentLocation(request, cancel.token).await(cancel) }.getOrNull()
                 ?: continue
             val accuracy = if (fresh.hasAccuracy()) fresh.accuracy else null

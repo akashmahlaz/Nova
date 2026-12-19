@@ -682,11 +682,13 @@ fn bad_shape(what: &'static str, err: serde_json::Error) -> ApiError {
 /// A boundary Google knows about (country, state, city), from reverse geocoding.
 #[derive(Debug, Clone)]
 pub struct GeoArea {
-    /// The most specific type, e.g. "locality" or "administrative_area_level_1".
+    /// The most specific matching type, e.g. "locality", "administrative_area_level_1", or "country".
     pub kind: String,
     pub place_id: String,
     pub center: LatLng,
     pub bounds: Option<GeoBounds>,
+    /// ISO 3166-1 alpha-2 country code (e.g. "IN", "NZ") when present in address components.
+    pub country_iso: Option<String>,
 }
 
 /// Reverse geocodes a point to the boundaries containing it, filtered to `result_types`
@@ -709,6 +711,7 @@ pub async fn areas_at(http: &reqwest::Client, key: &str, at: LatLng, result_type
             return Err(ApiError::Unavailable("maps_failed"));
         }
     }
+    let requested: Vec<&str> = result_types.split('|').filter(|s| !s.is_empty()).collect();
     let bounds = |b: &Value| -> Option<GeoBounds> {
         Some(GeoBounds {
             west: b["southwest"]["lng"].as_f64()?,
@@ -723,13 +726,38 @@ pub async fn areas_at(http: &reqwest::Client, key: &str, at: LatLng, result_type
         .unwrap_or_default()
         .iter()
         .filter_map(|r| {
-            let kind = r["types"].as_array()?.first()?.as_str()?.to_string();
+            let types = r["types"].as_array()?;
+            let kind = types
+                .iter()
+                .filter_map(|t| t.as_str())
+                .find(|t| requested.contains(t))
+                .or_else(|| types.iter().filter_map(|t| t.as_str()).find(|t| *t != "political"))
+                .or_else(|| types.first().and_then(|t| t.as_str()))?
+                .to_string();
+            let country_iso = r["address_components"]
+                .as_array()
+                .and_then(|comps| {
+                    comps.iter().find_map(|c| {
+                        let is_country = c["types"]
+                            .as_array()
+                            .is_some_and(|ts| ts.iter().any(|x| x.as_str() == Some("country")));
+                        if !is_country {
+                            return None;
+                        }
+                        c["short_name"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))
+                            .map(|s| s.to_ascii_uppercase())
+                    })
+                });
             let g = &r["geometry"];
             Some(GeoArea {
                 place_id: r["place_id"].as_str()?.to_string(),
                 center: LatLng { lat: g["location"]["lat"].as_f64()?, lng: g["location"]["lng"].as_f64()? },
                 bounds: bounds(&g["bounds"]).or_else(|| bounds(&g["viewport"])),
                 kind,
+                country_iso,
             })
         })
         .collect())
