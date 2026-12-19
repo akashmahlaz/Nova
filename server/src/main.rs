@@ -55,8 +55,6 @@ pub struct AppState {
     pub redis: ConnectionManager,
     pub cfg: Arc<Config>,
     pub http: reqwest::Client,
-    /// In-memory "H3 cell -> service area" memo (see geo::AreaCache).
-    pub areas: geo::AreaCache,
     /// Open WebSockets, for pushing offers and ride updates (see hub.rs).
     pub hub: hub::Hub,
     /// Running dispatch tasks, so a driver's answer wakes the right one (see dispatch.rs).
@@ -131,7 +129,6 @@ async fn main() {
             .timeout(Duration::from_secs(10))
             .build()
             .expect("failed to build HTTP client"),
-        areas: geo::AreaCache::default(),
         hub: hub::Hub::default(),
         dispatch: dispatch::Dispatch::default(),
     };

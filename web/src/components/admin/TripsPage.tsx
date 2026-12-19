@@ -28,7 +28,7 @@ export function TripsPage({ rides, onOpenChange }: { rides: AdminRide[]; onOpenC
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase()
     return rides.filter(
-      (r) => matches(r, filter) && (!q || [r.rider_name, r.driver_name ?? '', r.pickup_name, r.dropoff_name, r.service_area_name, r.id].some((s) => s.toLowerCase().includes(q))),
+      (r) => matches(r, filter) && (!q || [r.rider_name, r.driver_name ?? '', r.pickup_name, r.dropoff_name, r.id].some((s) => s.toLowerCase().includes(q))),
     )
   }, [rides, filter, query])
 
@@ -71,7 +71,7 @@ export function TripsPage({ rides, onOpenChange }: { rides: AdminRide[]; onOpenC
                   {r.pickup_name} <span className="text-fg-3">→</span> {r.dropoff_name}
                 </div>
                 <div className="text-xs text-fg-3">
-                  {productName(r.product_id)} · {km(r.distance_meters)} · {r.service_area_name}
+                  {productName(r.product_id)} · {km(r.distance_meters)}
                 </div>
               </>
             ),
@@ -293,7 +293,7 @@ export function TripDetail({ rideId, onClose, onChanged }: { rideId: string | nu
             <dl className="grid grid-cols-1 gap-x-8 gap-y-4 rounded-xl border border-line p-5 sm:grid-cols-2">
               <Item label="Pickup" value={ride.pickup_name} sub={ride.pickup_address} />
               <Item label="Drop-off" value={ride.dropoff_name} sub={ride.dropoff_address} />
-              <Item label="Ride type" value={productName(ride.product_id)} sub={ride.service_area_name} />
+              <Item label="Ride type" value={productName(ride.product_id)} />
               <Item label="Payment" value={paymentName(ride.payment_method)} sub={ride.surge_multiplier > 1 ? `${ride.surge_multiplier.toFixed(1)}× busy pricing` : undefined} />
             </dl>
             <p className="font-mono text-xs text-fg-3">Trip ID {ride.id}</p>

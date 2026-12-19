@@ -40,7 +40,10 @@ const TIMES: [TimeKey, string, string][] = [
 ]
 
 type CardDraft = { product_id: string; product_name: string; active: boolean } & Record<MoneyKey | TimeKey, string>
-type RulesDraft = Record<'max_surge' | 'service_fee' | 'cancel_cap' | 'rounding', string>
+type RulesNumberKey = 'max_surge' | 'service_fee' | 'cancel_cap' | 'rounding' | 'reprice_over_pct' | 'dropoff_radius_m' | 'arrive_radius_m' | 'destination_uses_per_day'
+type RulesDraft = Record<RulesNumberKey, string> & { timezone: string }
+
+const RULES_NUMBERS: RulesNumberKey[] = ['max_surge', 'service_fee', 'cancel_cap', 'rounding', 'reprice_over_pct', 'dropoff_radius_m', 'arrive_radius_m', 'destination_uses_per_day']
 
 const major = (minor: number) => (minor / 100).toFixed(2)
 const minor = (v: string) => Math.round(Number(v) * 100)
@@ -65,12 +68,22 @@ const rulesDraft = (r: PricingRules): RulesDraft => ({
   service_fee: String(r.service_fee_bps / 100),
   cancel_cap: String(r.cancel_fee_max_bps / 100),
   rounding: major(r.fare_rounding_minor),
+  timezone: r.timezone,
+  reprice_over_pct: String(r.reprice_over_pct),
+  dropoff_radius_m: String(r.dropoff_radius_m),
+  arrive_radius_m: String(r.arrive_radius_m),
+  destination_uses_per_day: String(r.destination_uses_per_day),
 })
 const toRules = (d: RulesDraft): PricingRules => ({
   max_surge: Number(d.max_surge),
   service_fee_bps: Math.round(Number(d.service_fee) * 100),
   cancel_fee_max_bps: Math.round(Number(d.cancel_cap) * 100),
   fare_rounding_minor: Math.max(1, minor(d.rounding)),
+  timezone: d.timezone.trim(),
+  reprice_over_pct: Math.round(Number(d.reprice_over_pct)),
+  dropoff_radius_m: Math.round(Number(d.dropoff_radius_m)),
+  arrive_radius_m: Math.round(Number(d.arrive_radius_m)),
+  destination_uses_per_day: Math.round(Number(d.destination_uses_per_day)),
 })
 
 /** A 10 km, 20 minute trip before surge, so a change reads as a price riders will see. */
@@ -110,7 +123,10 @@ export function RateCardEditor({
 
   const initial = useMemo(() => JSON.stringify([rulesDraft(rule.rules), rule.rates.map(toDraft)]), [rule])
   const dirty = JSON.stringify([rules, cards]) !== initial
-  const valid = Object.values(rules).every(isNum) && cards.every((c) => [...MONEY, ...TIMES].every(([k]) => isNum(c[k])))
+  const valid =
+    RULES_NUMBERS.every((k) => isNum(rules[k])) &&
+    rules.timezone.trim() !== '' &&
+    cards.every((c) => [...MONEY, ...TIMES].every(([k]) => isNum(c[k])))
   // Saving inherited prices unchanged still makes sense: it pins them to this level.
   const canSave = valid && (dirty || !rule.own)
   const word = zoneCount > 1 ? `${zoneCount} zones` : LEVEL_WORD[rule.level]
@@ -123,11 +139,7 @@ export function RateCardEditor({
   ) : (
     <Badge variant="outline" className="gap-1 font-normal text-muted-foreground">
       <CornerLeftUp className="size-3" aria-hidden />
-      {rule.source.level === 'none'
-        ? 'No prices yet'
-        : rule.source.level === 'service_area'
-          ? `Prefilled from ${rule.source.name}`
-          : `Inherited from ${rule.source.name}`}
+      {rule.source.level === 'none' ? 'No prices yet' : `Inherited from ${rule.source.name}`}
     </Badge>
   )
 
@@ -156,6 +168,23 @@ export function RateCardEditor({
             <NumField id="r-fee" label="Service fee" suffix="%" value={rules.service_fee} onChange={(v) => setRules({ ...rules, service_fee: v })} hint="Nova’s share" />
             <NumField id="r-cancel" label="Cancellation cap" suffix="%" value={rules.cancel_cap} onChange={(v) => setRules({ ...rules, cancel_cap: v })} hint="Of the fare" />
             <NumField id="r-round" label="Round fares to" suffix={rule.currency} value={rules.rounding} onChange={(v) => setRules({ ...rules, rounding: v })} />
+            <NumField id="r-reprice" label="Reprice when over" suffix="%" value={rules.reprice_over_pct} onChange={(v) => setRules({ ...rules, reprice_over_pct: v })} hint="Trip longer than route by" />
+            <NumField id="r-dest" label="Destination uses" suffix="per day" value={rules.destination_uses_per_day} onChange={(v) => setRules({ ...rules, destination_uses_per_day: v })} hint="Driver destination filters" />
+            <NumField id="r-dropoff" label="Drop-off radius" suffix="m" value={rules.dropoff_radius_m} onChange={(v) => setRules({ ...rules, dropoff_radius_m: v })} hint="Ending farther reprices on actuals" />
+            <NumField id="r-arrive" label="Arrived radius" suffix="m" value={rules.arrive_radius_m} onChange={(v) => setRules({ ...rules, arrive_radius_m: v })} hint="How close counts as arrived" />
+            <div className="col-span-2 space-y-1.5">
+              <Label htmlFor="r-timezone" className="text-xs font-normal text-muted-foreground">
+                Time zone
+              </Label>
+              <Input
+                id="r-timezone"
+                value={rules.timezone}
+                aria-invalid={rules.timezone.trim() === ''}
+                placeholder="Pacific/Auckland"
+                onChange={(e) => setRules({ ...rules, timezone: e.target.value })}
+              />
+              <p className="text-xs text-muted-foreground">IANA time zone for scheduled rides and daily driver limits.</p>
+            </div>
           </div>
         </section>
 

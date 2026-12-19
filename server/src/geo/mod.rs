@@ -1,12 +1,11 @@
-//! Geo and pricing API: place search, reverse geocoding, service areas and upfront fare quotes.
+//! Geo and pricing API: place search, reverse geocoding and upfront fare quotes.
 //!
 //! Why the app calls us instead of Google directly (industry practice, Google's API security docs):
 //!   * The Google key stays on the server, restricted by IP to these APIs. The Android app has its
 //!     own key used only for drawing map tiles.
 //!   * We authenticate every call and rate limit per user, so a leaked app or a script can't
 //!     burn the Maps budget.
-//!   * We can restrict and rank search results by the rider's service area, and later swap
-//!     providers without shipping a new app.
+//!   * We can swap providers without shipping a new app.
 //!
 //! Google Maps Platform rules followed here:
 //!   * Session tokens: autocomplete calls and the following Place Details share one token, which the
@@ -16,31 +15,22 @@
 //!     may be stored indefinitely, so saved places keep their place ID.
 //!
 //! Scaling (what keeps cost and DB load flat as riders grow):
-//!   * Service-area lookups run on every search and quote. Like Uber's geofence service (an in-memory
-//!     index, not a DB hit per request), we memoise the answer per H3 cell in a `dashmap`, so a busy
-//!     city resolves from RAM and PostGIS only sees the first lookup per ~0.1 km² cell.
-//!   * PostGIS tests points against ST_Subdivide'd boundary pieces (migration 0008), so a lookup
-//!     that does reach the DB is a small GiST hit with a cheap recheck.
+//!   * Coverage and pricing come from `geo_pricing_rules` (zone H3 cell or Google place id);
+//!     reverse-geocoded place ids are cached per H3 cell in Redis for 30 days.
 //!   * Quotes are reused for the same rider and the same trip while still valid, so bouncing
 //!     between screens does not pay for another traffic-aware Routes call.
 //!   * Autocomplete is not cached: Google's terms forbid caching Places content (only place IDs,
 //!     and coordinates for 30 days). The savings come from sessions (free when closed by Place
 //!     Details), app-side debounce/min length, and showing saved places with zero API calls.
 //!
-//! Libraries: PostGIS (`geography` + GiST) answers "which service area is this point in";
-//! geozero encodes `geo-types` points straight into sqlx parameters; h3o buckets pickups into
-//! hexagons for surge (see `pricing.rs`); Redis holds locked quotes and rate-limit counters.
+//! Libraries: PostGIS (`geography` + GiST) for ride/driver locations; h3o buckets pickups into
+//! hexagons for pricing zones and surge (see `pricing.rs`); Redis holds locked quotes, cached
+//! place lookups and rate-limit counters.
 
 pub mod google;
 pub mod matcher;
 pub mod pricing;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
-
-use dashmap::DashMap;
 use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
@@ -48,7 +38,6 @@ use axum::{
     Json, Router,
 };
 use garde::Validate;
-use geozero::wkb;
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -74,7 +63,6 @@ pub fn router() -> Router<AppState> {
         .route("/v1/geo/places/{place_id}", get(place_details))
         .route("/v1/geo/reverse", get(reverse))
         .route("/v1/geo/nearby", get(nearby))
-        .route("/v1/geo/area", get(area))
         .route("/v1/geo/onboarding-preview", get(onboarding_preview))
         .route("/v1/rides/quote", post(quote))
 }
@@ -99,36 +87,6 @@ impl Point {
     }
 }
 
-#[derive(Debug, Clone, Serialize, FromRow)]
-pub struct ServiceArea {
-    pub id: Uuid,
-    pub name: String,
-    pub region_code: String,
-    pub currency: String,
-    /// Highest surge allowed here (a legal cap in some countries).
-    pub max_surge: f64,
-}
-
-/// Per-process memo of "which service area is this H3 cell in".
-///
-/// Keyed by an H3 res-9 cell (~0.1 km², edge ~175 m). Points near an area edge may share a cell
-/// with points just outside, so the answer can be off by up to one cell width at the boundary,
-/// which is acceptable for "do we operate here". Entries expire so boundary edits show up within
-/// [AREA_CACHE_TTL], and the map is cleared if it ever grows past [AREA_CACHE_MAX] cells.
-#[derive(Clone, Default)]
-pub struct AreaCache(Arc<DashMap<u64, (Option<ServiceArea>, Instant)>>);
-
-impl AreaCache {
-    /// Forget every cached area, e.g. after an admin changes an area's rules.
-    pub fn clear(&self) {
-        self.0.clear();
-    }
-}
-
-const AREA_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
-const AREA_CACHE_MAX: usize = 200_000;
-const AREA_CACHE_RES: h3o::Resolution = h3o::Resolution::Nine;
-
 pub(crate) fn maps_key(st: &AppState) -> Result<&str, ApiError> {
     st.cfg.google_maps_api_key.as_deref().ok_or(ApiError::Unavailable("maps_unavailable"))
 }
@@ -150,41 +108,6 @@ pub(crate) async fn rate_limit(st: &AppState, bucket: &str, user: Uuid, limit: i
         return Err(ApiError::TooManyRequests(if ttl > 0 { ttl } else { window_secs }));
     }
     Ok(())
-}
-
-/// The active service area covering a point: memory first, then PostGIS.
-pub async fn area_at(st: &AppState, at: LatLng) -> Result<Option<ServiceArea>, ApiError> {
-    let cell = h3o::LatLng::new(at.lat, at.lng)
-        .map_err(|_| ApiError::BadRequest("invalid_location"))?
-        .to_cell(AREA_CACHE_RES);
-    let key = u64::from(cell);
-    if let Some(hit) = st.areas.0.get(&key) {
-        if hit.1.elapsed() < AREA_CACHE_TTL {
-            return Ok(hit.0.clone());
-        }
-    }
-
-    // geo-types uses (x, y) = (lng, lat). geozero writes it as EWKB; we stamp SRID 4326 (WGS84,
-    // what GPS and Google return). The subdivided parts are planar geometry with small, densified
-    // edges, so a planar ST_Intersects is both fast (index-assisted) and accurate here.
-    let point: geo_types::Geometry<f64> = geo_types::Point::new(at.lng, at.lat).into();
-    let row = sqlx::query_as::<_, ServiceArea>(
-        "SELECT a.id, a.name, a.region_code, a.currency, a.max_surge
-         FROM service_area_parts p
-         JOIN service_areas a ON a.id = p.service_area_id
-         WHERE a.active AND ST_Intersects(p.part, ST_SetSRID($1::geometry, 4326))
-         ORDER BY ST_Area(a.boundary) ASC
-         LIMIT 1",
-    )
-    .bind(wkb::Encode(point))
-    .fetch_optional(&st.pool)
-    .await?;
-
-    if st.areas.0.len() >= AREA_CACHE_MAX {
-        st.areas.0.clear();
-    }
-    st.areas.0.insert(key, (row.clone(), Instant::now()));
-    Ok(row)
 }
 
 /// Google session tokens must be URL-safe base64 of at most 36 chars; a UUID string qualifies.
@@ -231,12 +154,6 @@ async fn autocomplete(
     let key = maps_key(&st)?;
 
     let near = req.near.map(Point::checked).transpose()?;
-    // Limit results to the country of the rider's service area, when we know it.
-    let area = match near {
-        Some(at) => area_at(&st, at).await?,
-        None => None,
-    };
-
     let suggestions = google::autocomplete(
         &st.http,
         key,
@@ -244,7 +161,7 @@ async fn autocomplete(
             input,
             session_token: &req.session_token,
             near,
-            region_code: area.as_ref().map(|a| a.region_code.as_str()),
+            region_code: None,
         },
     )
     .await?;
@@ -342,8 +259,6 @@ async fn resolve_ip_geo(st: &AppState, headers: &HeaderMap) -> Option<IpGeo> {
 /// - `q` empty + no GPS -> IP geolocation (`ipwho.is`, cached in Redis) + `searchNearby` when in
 ///   the same country, falling back to `searchText` (`locality`) for `country_name` / `country`
 ///
-/// NOTE: Never query `service_areas` here — `service_areas` are pricing/dispatch geofences
-/// (e.g. "Punjab (dev)"), not a worldwide list of driver cities.
 async fn cities(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -514,16 +429,6 @@ async fn nearby(
     Ok(Json(NearbyRes { places }))
 }
 
-async fn area(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    Query(at): Query<Point>,
-) -> Result<Json<ServiceArea>, ApiError> {
-    require_user_id(&st, &headers)?;
-    let at = at.checked()?;
-    area_at(&st, at).await?.map(Json).ok_or(ApiError::NotFound("outside_service_area"))
-}
-
 // ---------- quotes ----------
 
 #[derive(Deserialize, Validate)]
@@ -542,7 +447,6 @@ pub struct QuoteReq {
 pub struct QuoteRes {
     quote_id: Uuid,
     expires_in: u64,
-    service_area: String,
     currency: String,
     distance_meters: i64,
     duration_seconds: i64,
@@ -557,7 +461,6 @@ pub struct QuoteRes {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct StoredQuote {
     pub user_id: Uuid,
-    pub service_area_id: Uuid,
     pub currency: String,
     pub pickup: Point,
     pub dropoff: Point,
@@ -567,7 +470,6 @@ pub(crate) struct StoredQuote {
     pub h3_cell: String,
     pub surge_multiplier: f64,
     pub polyline: String,
-    pub service_area: String,
     pub options: Vec<FareOption>,
     /// Product -> the place rule it was priced on, so booking copies that exact card.
     #[serde(default)]
@@ -600,7 +502,6 @@ impl StoredQuote {
         QuoteRes {
             quote_id,
             expires_in,
-            service_area: self.service_area,
             currency: self.currency,
             distance_meters: self.distance_meters,
             duration_seconds: self.duration_seconds,
@@ -659,50 +560,36 @@ async fn quote(
         }
     }
 
-    // 1. The pickup must be somewhere we operate. Drop-offs may leave the area (airport runs).
-    let area = area_at(&st, pickup).await?.ok_or(ApiError::BadRequest("outside_service_area"))?;
-
-    // 2. Prices. Place rules set from the dashboard (zone -> city -> state -> country, most
-    // specific wins per product) come first; otherwise the area's own rate cards.
-    let mut surge_cap = area.max_surge.max(1.0);
-    let geo_rates = crate::geo_pricing::rates_at(&st, &area.region_code, &area.currency, pickup).await?;
-    let geo_rules: Vec<(String, Uuid)> = geo_rates.iter().map(|g| (g.product_id.clone(), g.rule_id)).collect();
-    let rates = if !geo_rates.is_empty() {
-        // The lower of the area's legal cap and the rules' caps.
-        surge_cap = geo_rates.iter().map(|g| g.max_surge).fold(surge_cap, f64::min).max(1.0);
-        geo_rates
-            .into_iter()
-            .map(|g| FareRate {
-                product_id: g.product_id,
-                name: g.name,
-                seats: g.seats,
-                description: g.description,
-                base_cents: g.base_cents,
-                per_km_cents: g.per_km_cents,
-                per_min_cents: g.per_min_cents,
-                minimum_cents: g.minimum_cents,
-                booking_fee_cents: g.booking_fee_cents,
-                rounding_minor: g.rounding_minor,
-            })
-            .collect()
-    } else {
-        sqlx::query_as::<_, FareRate>(
-            "SELECT p.id AS product_id, p.name, p.seats, p.description,
-                    r.base_cents, r.per_km_cents, r.per_min_cents, r.minimum_cents, r.booking_fee_cents,
-                    a.fare_rounding_minor AS rounding_minor
-             FROM fare_rates r
-             JOIN ride_products p ON p.id = r.product_id
-             JOIN service_areas a ON a.id = r.service_area_id
-             WHERE r.service_area_id = $1 AND r.active
-             ORDER BY p.sort_order",
-        )
-        .bind(area.id)
-        .fetch_all(&st.pool)
+    // 1. The pickup must be covered by an active pricing rule. Drop-offs may leave the area
+    // (airport runs). A matched rule with no active products is a different problem.
+    let pricing = crate::geo_pricing::rates_at(&st, pickup)
         .await?
-    };
+        .ok_or(ApiError::BadRequest("outside_service_area"))?;
+
+    // 2. Prices from the place rules (zone -> city -> state -> country, most specific wins per
+    // product). The surge cap is the lowest cap among the matched rules.
+    let surge_cap = pricing.rates.iter().map(|g| g.max_surge).fold(3.0f64, f64::min).max(1.0);
+    let geo_rules: Vec<(String, Uuid)> = pricing.rates.iter().map(|g| (g.product_id.clone(), g.rule_id)).collect();
+    let rates: Vec<FareRate> = pricing
+        .rates
+        .into_iter()
+        .map(|g| FareRate {
+            product_id: g.product_id,
+            name: g.name,
+            seats: g.seats,
+            description: g.description,
+            base_cents: g.base_cents,
+            per_km_cents: g.per_km_cents,
+            per_min_cents: g.per_min_cents,
+            minimum_cents: g.minimum_cents,
+            booking_fee_cents: g.booking_fee_cents,
+            rounding_minor: g.rounding_minor,
+        })
+        .collect();
     if rates.is_empty() {
         return Err(ApiError::BadRequest("no_products"));
     }
+    let currency = pricing.currency;
 
     // 3. Traffic-aware route: the distance and duration we price on.
     let route = google::compute_route(&st.http, key, pickup, &stops, dropoff).await?;
@@ -727,8 +614,7 @@ async fn quote(
     let quote_id = Uuid::now_v7();
     let stored = StoredQuote {
         user_id: user,
-        service_area_id: area.id,
-        currency: area.currency.clone(),
+        currency,
         pickup: req.pickup,
         dropoff: req.dropoff,
         stops: req.stops.clone(),
@@ -737,7 +623,6 @@ async fn quote(
         h3_cell: cell.to_string(),
         surge_multiplier: surge,
         polyline: route.encoded_polyline,
-        service_area: area.name,
         options,
         geo_rules,
     };
@@ -798,7 +683,7 @@ async fn onboarding_preview(
     };
 
     // 1. Prefer the country-level (or shallowest active) rule in `geo_pricing_rules`.
-    let mut rows = sqlx::query_as::<_, PreviewRateRow>(
+    let rows = sqlx::query_as::<_, PreviewRateRow>(
         "WITH target_rule AS (
              SELECT id, currency, fare_rounding_minor
              FROM geo_pricing_rules
@@ -818,29 +703,6 @@ async fn onboarding_preview(
     .bind(iso)
     .fetch_all(&st.pool)
     .await?;
-
-    // 2. Fallback to active `service_areas` in that country.
-    if rows.is_empty() {
-        rows = sqlx::query_as::<_, PreviewRateRow>(
-            "WITH target_area AS (
-                 SELECT id, currency, fare_rounding_minor
-                 FROM service_areas
-                 WHERE active AND upper(region_code) = $1
-                 ORDER BY created_at ASC
-                 LIMIT 1
-             )
-             SELECT ta.currency, p.id AS product_id, p.name, p.seats, p.description,
-                    r.base_cents, r.per_km_cents, r.per_min_cents, r.minimum_cents, r.booking_fee_cents,
-                    ta.fare_rounding_minor AS rounding_minor
-             FROM target_area ta
-             JOIN fare_rates r ON r.service_area_id = ta.id AND r.active
-             JOIN ride_products p ON p.id = r.product_id
-             ORDER BY p.sort_order",
-        )
-        .bind(iso)
-        .fetch_all(&st.pool)
-        .await?;
-    }
 
     let currency = rows.first().map(|r| r.currency.clone());
     let options = rows

@@ -275,21 +275,6 @@ object Api {
             ),
         )
 
-    // ---------- areas & fares ----------
-
-    suspend fun serviceAreas(): List<AdminServiceArea> = get("/v1/admin/service-areas", ListSerializer(AdminServiceArea.serializer()))
-    suspend fun setAreaActive(id: String, active: Boolean) =
-        sendNoContent("PATCH", "/v1/admin/service-areas/$id", buildJsonObject { put("active", active) })
-    suspend fun areaPricing(id: String): AreaPricing = get("/v1/admin/service-areas/$id/pricing", AreaPricing.serializer())
-
-    suspend fun updateRateCard(areaId: String, card: RateCard, reason: String): AreaPricing {
-        val body = buildJsonObject {
-            json.encodeToJsonElement(RateCard.serializer(), card).jsonObject.forEach { (k, v) -> put(k, v) }
-            put("reason", reason)
-        }
-        return json.decodeFromString(AreaPricing.serializer(), raw("PUT", "/v1/admin/service-areas/$areaId/pricing/${card.productId}", body.toString(), true))
-    }
-
     // ---------- money ----------
 
     suspend fun payments(): AdminPayments = get("/v1/admin/payments", AdminPayments.serializer())
@@ -371,7 +356,7 @@ fun Throwable.friendly(): String {
         "code_expired" -> "That code has expired. Send a new one."
         "too_many_requests" -> "Too many tries. Wait a minute and try again."
         "invalid_phone" -> "That phone number doesn't look right."
-        "outside_service_area" -> "That pickup is outside every Nova service area."
+        "outside_service_area" -> "Nova isn't available at this pickup yet. No active prices cover it."
         "driver_cannot_take_ride" -> "That driver can't take this ride type."
         "quote_expired", "quote_not_found" -> "The price ran out. Get a new price and send again."
         "quote_already_booked" -> "This trip was already sent."

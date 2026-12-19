@@ -169,7 +169,7 @@ internal fun callerHero(phone: String, info: CallerInfo?, seconds: Long): HomeHe
     return HomeHero.Ringing(name ?: Fmt.phone(phone), name?.let { Fmt.initials(it) } ?: "?", line, seconds)
 }
 
-private fun areaLine(): String = DeskPrefs.areas.ifEmpty { listOf("All areas") }.joinToString(", ")
+private fun areaLine(): String = "Nova Taxis"
 
 private fun emptyHome(me: String, hero: HomeHero, loading: Boolean) = HomeView(
     areaLine(), LocalDate.now().format(homeDate), Fmt.initials(me), 0, hero,

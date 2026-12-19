@@ -260,7 +260,6 @@ private fun DeskNav(backStack: androidx.navigation3.runtime.NavBackStack<android
             entry<More> { MoreScreen() }
             entry<Reports> { ReportsScreen() }
             entry<Money> { MoneyScreen() }
-            entry<Fares> { FaresScreen() }
             entry<Team> { TeamScreen() }
             entry<Sos> { key -> SosScreen(key) }
             entry<Voice> { VoiceScreen() }

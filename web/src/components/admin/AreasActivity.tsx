@@ -1,73 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { type AdminServiceArea, type AuditEntry, novaAdminApi } from '../../lib/api'
+import { type AuditEntry, novaAdminApi } from '../../lib/api'
 import { formatError } from '../../lib/errors'
-import { count, date, time } from '../../lib/format'
-import { PricingPanel } from './PricingPanel'
-import { Button, ConfirmAction, DataTable, EmptyState, PageHeader, Panel, Segmented, Tag, notify } from './ui'
-
-export function AreasPage({ areas, onChanged }: { areas: AdminServiceArea[]; onChanged: () => Promise<void> }) {
-  const [pending, setPending] = useState<AdminServiceArea | null>(null)
-  const [pricing, setPricing] = useState<string | null>(null)
-  const active = areas.filter((a) => a.active).length
-  return (
-    <div className="space-y-6">
-      <PageHeader title="Service areas" meta={`${count(active)} of ${count(areas.length)} taking bookings`} />
-      <DataTable
-        id="areas"
-        label="Service areas"
-        rows={areas}
-        rowKey={(a) => a.id}
-        empty={{ title: 'No service areas yet' }}
-        summary={`${count(active)} of ${count(areas.length)} taking bookings`}
-        columns={[
-          { id: 'area', header: 'Area', hideable: false, className: 'font-medium text-fg', cell: (a) => a.name },
-          { id: 'region', header: 'Region', className: 'font-mono text-fg-2', cell: (a) => a.region_code },
-          { id: 'zone', header: 'Currency and time zone', className: 'text-fg-2', cell: (a) => `${a.currency} · ${a.timezone}` },
-          { id: 'rates', header: 'Fare rates', align: 'right', className: 'font-mono text-fg-2 tabular-nums', cell: (a) => count(a.rate_count) },
-          { id: 'trips', header: 'Trips', align: 'right', className: 'font-mono text-fg-2 tabular-nums', cell: (a) => count(a.ride_count) },
-          { id: 'bookings', header: 'Bookings', cell: (a) => (a.active ? <Tag tone="live">Open</Tag> : <Tag>Paused</Tag>) },
-          {
-            id: 'actions',
-            header: 'Actions',
-            hideable: false,
-            align: 'right',
-            cell: (a) => (
-              <div className="flex justify-end gap-2">
-                <Button size="sm" variant="secondary" onClick={() => setPricing(a.id)}>
-                  Prices and rules
-                </Button>
-                <Button size="sm" variant={a.active ? 'danger' : 'secondary'} onClick={() => setPending(a)}>
-                  {a.active ? 'Pause bookings' : 'Open for bookings'}
-                </Button>
-              </div>
-            ),
-          },
-        ]}
-      />
-      <PricingPanel areaId={pricing} onClose={() => setPricing(null)} />
-      {pending && (
-        <ConfirmAction
-          open
-          onOpenChange={(o) => !o && setPending(null)}
-          tone={pending.active ? 'danger' : 'primary'}
-          title={pending.active ? `Pause bookings in ${pending.name}?` : `Open ${pending.name} for bookings?`}
-          description={
-            pending.active
-              ? `Riders in ${pending.name} can't book new trips until you open it again. Trips already under way carry on.`
-              : `Riders in ${pending.name} can book trips straight away at the area's fare rates.`
-          }
-          confirmLabel={pending.active ? 'Pause bookings' : 'Open for bookings'}
-          formatError={formatError}
-          onConfirm={async () => {
-            await novaAdminApi.toggleServiceArea(pending.id, !pending.active)
-            notify.done(pending.active ? `${pending.name} paused` : `${pending.name} is open`)
-            await onChanged()
-          }}
-        />
-      )}
-    </div>
-  )
-}
+import { date, time } from '../../lib/format'
+import { EmptyState, PageHeader, Panel, Segmented } from './ui'
 
 type Kind = 'all' | AuditEntry['target_type']
 
@@ -109,7 +44,6 @@ export function ActivityPage({ version }: { version: number }) {
               { value: 'driver', label: 'Drivers' },
               { value: 'user', label: 'Accounts' },
               { value: 'media', label: 'Files' },
-              { value: 'service_area', label: 'Areas' },
             ]}
           />
         }

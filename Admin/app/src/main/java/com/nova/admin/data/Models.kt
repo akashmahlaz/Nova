@@ -87,7 +87,6 @@ data class AdminOverview(
     @SerialName("cancelled_rides") val cancelledRides: Long = 0,
     @SerialName("scheduled_rides") val scheduledRides: Long = 0,
     @SerialName("gross_fare_cents") val grossFareCents: Long = 0,
-    @SerialName("active_service_areas") val activeServiceAreas: Long = 0,
     @SerialName("media_pending_review") val mediaPendingReview: Long = 0,
     @SerialName("online_drivers") val onlineDrivers: Long = 0,
     @SerialName("daily_rides") val dailyRides: List<DailyRidePoint> = emptyList(),
@@ -100,7 +99,6 @@ data class AdminRide(
     @SerialName("driver_id") val driverId: String? = null,
     val status: String,
     @SerialName("product_id") val productId: String = "",
-    @SerialName("service_area_name") val serviceAreaName: String = "",
     @SerialName("rider_name") val riderName: String? = null,
     @SerialName("driver_name") val driverName: String? = null,
     @SerialName("pickup_name") val pickupName: String = "",
@@ -121,7 +119,6 @@ data class AdminRideDetail(
     val id: String,
     val status: String,
     @SerialName("product_id") val productId: String = "",
-    @SerialName("service_area_name") val serviceAreaName: String = "",
     @SerialName("rider_id") val riderId: String? = null,
     @SerialName("rider_name") val riderName: String = "",
     @SerialName("rider_phone") val riderPhone: String? = null,
@@ -273,7 +270,6 @@ data class FareOption(
 data class RideQuote(
     @SerialName("quote_id") val quoteId: String,
     @SerialName("expires_in") val expiresIn: Long = 300,
-    @SerialName("service_area") val serviceArea: String = "",
     val currency: String = "NZD",
     @SerialName("distance_meters") val distanceMeters: Long = 0,
     @SerialName("duration_seconds") val durationSeconds: Long = 0,
@@ -321,56 +317,6 @@ data class DispatchRequest(
 
 @Serializable
 data class DispatchResult(@SerialName("ride_id") val rideId: String, val status: String)
-
-@Serializable
-data class AdminServiceArea(
-    val id: String,
-    val name: String,
-    @SerialName("region_code") val regionCode: String = "",
-    val currency: String = "NZD",
-    val timezone: String = "",
-    val active: Boolean = false,
-    @SerialName("rate_count") val rateCount: Long = 0,
-    @SerialName("ride_count") val rideCount: Long = 0,
-)
-
-@Serializable
-data class AreaRules(
-    @SerialName("max_surge") val maxSurge: Double = 1.0,
-    @SerialName("service_fee_bps") val serviceFeeBps: Long = 0,
-    @SerialName("cancel_fee_max_bps") val cancelFeeMaxBps: Long = 0,
-    @SerialName("fare_rounding_minor") val fareRoundingMinor: Long = 0,
-    @SerialName("arrive_radius_m") val arriveRadiusM: Long = 0,
-    @SerialName("dropoff_radius_m") val dropoffRadiusM: Long = 0,
-    @SerialName("reprice_over_pct") val repriceOverPct: Long = 0,
-)
-
-@Serializable
-data class RateCard(
-    @SerialName("product_id") val productId: String,
-    @SerialName("product_name") val productName: String = "",
-    @SerialName("base_cents") val baseCents: Long = 0,
-    @SerialName("per_km_cents") val perKmCents: Long = 0,
-    @SerialName("per_min_cents") val perMinCents: Long = 0,
-    @SerialName("minimum_cents") val minimumCents: Long = 0,
-    @SerialName("booking_fee_cents") val bookingFeeCents: Long = 0,
-    @SerialName("wait_per_min_cents") val waitPerMinCents: Long = 0,
-    @SerialName("wait_grace_secs") val waitGraceSecs: Long = 0,
-    @SerialName("cancel_fee_cents") val cancelFeeCents: Long = 0,
-    @SerialName("cancel_grace_secs") val cancelGraceSecs: Long = 0,
-    @SerialName("no_show_wait_secs") val noShowWaitSecs: Long = 0,
-    @SerialName("long_pickup_after_secs") val longPickupAfterSecs: Long = 0,
-    val active: Boolean = true,
-)
-
-@Serializable
-data class AreaPricing(
-    val id: String,
-    val name: String = "",
-    val currency: String = "NZD",
-    val rules: AreaRules = AreaRules(),
-    val rates: List<RateCard> = emptyList(),
-)
 
 @Serializable
 data class AdminPaymentTotals(

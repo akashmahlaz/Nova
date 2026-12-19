@@ -18,8 +18,7 @@ const MESSAGES: Record<string, string> = {
 	invalid_rate_card:
 		"Check the prices: amounts can’t be negative and times must be under 3 hours.",
 	invalid_pricing_rules:
-		"Check the rules: surge cap 1–5×, percentages 0–100, radii within range.",
-	rate_card_not_found: "That ride type doesn’t exist in this area.",
+		"Check the rules: surge cap 1–5×, percentages 0–100, radii within range, and use an IANA time zone like Pacific/Auckland.",
 	cannot_change_own_role: "You can't change your own role. Ask another admin.",
 	cannot_deactivate_self: "You can't deactivate your own account.",
 	last_admin:
@@ -43,7 +42,7 @@ const MESSAGES: Record<string, string> = {
 	invalid_zone: "That zone isn’t a pricing zone.",
 	invalid_scope: "Pick a country, then a state, then a city.",
 	too_many_zones: "Too many zones at once. Select fewer.",
-	outside_service_area: "That pickup isn’t inside an active service area.",
+	outside_service_area: "Nova isn’t available at this pickup yet. No active prices cover this area.",
 	no_products: "No ride types are priced for that trip yet.",
 	quote_expired: "The price expired. Get a new price and send again.",
 	quote_already_booked:

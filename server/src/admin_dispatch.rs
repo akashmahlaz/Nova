@@ -307,24 +307,23 @@ async fn create(
     let mut tx = st.pool.begin().await?;
     let inserted = sqlx::query(
         "INSERT INTO rides (
-            id, share_token, rider_id, quote_id, service_area_id, product_id, status,
+            id, share_token, rider_id, quote_id, product_id, status,
             pickup_name, pickup_address, pickup_lat, pickup_lng, pickup,
             dropoff_name, dropoff_address, dropoff_lat, dropoff_lng,
             currency, fare_cents, upfront_fare_cents, surge_multiplier, distance_meters, duration_seconds, polyline,
             payment_method, passenger_name, passenger_phone, scheduled_at, requested_at, trip_pin,
             dispatched_by, assigned_driver_id, dispatch_fallback, dispatch_note, needs_wheelchair)
-         VALUES ($1, $2, $3, $4, $5, $6, $7,
-            $8, $9, $10, $11, ST_SetSRID(ST_MakePoint($11, $10), 4326)::geography,
-            $12, $13, $14, $15,
-            $16, $17, $17, $18, $19, $20, $21,
-            'cash', $22, $23, $24, CASE WHEN $7 = 'requested' THEN now() END, NULL,
-            $3, $25, $26, $27, $28)",
+         VALUES ($1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10, ST_SetSRID(ST_MakePoint($10, $9), 4326)::geography,
+            $11, $12, $13, $14,
+            $15, $16, $16, $17, $18, $19, $20,
+            'cash', $21, $22, $23, CASE WHEN $6 = 'requested' THEN now() END, NULL,
+            $3, $24, $25, $26, $27)",
     )
     .bind(id)
     .bind(&share_token)
     .bind(admin.id)
     .bind(req.quote_id)
-    .bind(quote.service_area_id)
     .bind(&option.product_id)
     .bind(status)
     .bind(&pickup_name)
@@ -384,7 +383,7 @@ async fn create(
         dispatch::spawn(&st, id);
     }
     // A caller with a Nova account sees the ride in their app.
-    crate::rides::notify_passenger(&st, id, admin.id, quote.service_area_id, &passenger_phone, &option.name, &pickup_name, &dropoff_name, scheduled_at).await;
+    crate::rides::notify_passenger(&st, id, admin.id, &passenger_phone, &option.name, &pickup_name, &dropoff_name, scheduled_at).await;
 
     let to = match &driver_name {
         Some(name) => format!(", sent to {name}"),

@@ -56,7 +56,7 @@ pub struct FareRate {
     pub per_min_cents: i32,
     pub minimum_cents: i32,
     pub booking_fee_cents: i32,
-    /// Round fares to this many minor units (service_areas.fare_rounding_minor): 10 in NZ, 100
+    /// Round fares to this many minor units (geo_pricing_rules.fare_rounding_minor): 10 in NZ, 100
     /// for whole rupees, 1 for none. Market data, so no currency is special-cased in code.
     pub rounding_minor: i32,
 }
@@ -137,7 +137,7 @@ pub fn surge_next(previous: f64, target: f64, cap: f64) -> f64 {
 
 /// Every minute, for each hexagon that had requests recently: count requests in it and its
 /// neighbours over the window, count free online drivers around it, and write the multiplier
-/// that quotes read. Capped by the service area's `max_surge` (2x in India by law).
+/// that quotes read. Capped by the pricing rules covering the cell (2x in India by law).
 pub fn spawn_surge_job(st: AppState) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(SURGE_EVERY_SECS));
@@ -177,8 +177,8 @@ async fn update_surge(st: &AppState) -> Result<(), ApiError> {
         };
         let free = crate::drivers::count_free(st, &nearby).await?;
 
-        let cap = match super::area_at(st, super::LatLng { lat: centre.lat(), lng: centre.lng() }).await? {
-            Some(area) => area.max_surge,
+        let cap = match crate::geo_pricing::surge_cap_at(st, crate::geo::google::LatLng { lat: centre.lat(), lng: centre.lng() }).await? {
+            Some(cap) => cap,
             None => continue,
         };
         let key = format!("nova:surge:{cell}");

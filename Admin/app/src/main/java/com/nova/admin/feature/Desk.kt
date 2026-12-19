@@ -34,10 +34,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 
-/** Rides in the dispatcher's area (all areas when none is picked). */
-internal fun List<AdminRide>.inMyArea(): List<AdminRide> =
-    DeskPrefs.areas.let { mine -> if (mine.isEmpty()) this else filter { it.serviceAreaName.isBlank() || it.serviceAreaName in mine } }
-
 internal fun AdminRide.isLive() = status in listOf("accepted", "arriving", "in_progress")
 internal fun AdminRide.needsDriver() = status == "requested"
 internal fun AdminRide.failed() = status in listOf("no_drivers", "expired")
@@ -56,7 +52,7 @@ internal data class DeskBoard(
 )
 
 internal suspend fun loadBoard(): DeskBoard {
-    val rides = Api.rides().inMyArea()
+    val rides = Api.rides()
     val drivers = runCatching { Api.dispatchDrivers(null, null) }.getOrDefault(emptyList())
     val sos = runCatching { Api.sos() }.getOrDefault(emptyList())
     val calls = runCatching { Api.calls(limit = 100) }.getOrDefault(emptyList())

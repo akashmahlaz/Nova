@@ -48,7 +48,6 @@ sealed interface Route : NavKey
 @Serializable data object More : Route                          // 28
 @Serializable data object Reports : Route                       // 29
 @Serializable data object Money : Route                         // 30
-@Serializable data object Fares : Route                         // 31
 @Serializable data object Team : Route                          // 32
 @Serializable data class Sos(val incidentId: String? = null) : Route // 33
 @Serializable data object Voice : Route                         // 34

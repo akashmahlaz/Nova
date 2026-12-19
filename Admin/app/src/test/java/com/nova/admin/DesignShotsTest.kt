@@ -12,9 +12,7 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.size
-import com.nova.admin.data.AdminServiceArea
 import com.nova.admin.data.DeskPrefs
-import com.nova.admin.data.RateCard
 import com.nova.admin.data.DispatchDriver
 import com.nova.admin.data.FareOption
 import com.nova.admin.data.PlaceDetails
@@ -119,8 +117,7 @@ class DesignShotsTest {
     }
     @Test fun onboard3() = shot("Onboard3") {
         Onboard3Content(
-            "Nova Taxis, Aroha speaking", {}, listOf("Wellington", "Hutt Valley", "Porirua", "Kāpiti"), false,
-            listOf("Wellington", "Hutt Valley"), {}, "07:00", "15:00", {}, true, {}, {}, {},
+            "Nova Taxis, Aroha speaking", {}, "07:00", "15:00", {}, true, {}, {}, {},
         )
     }
     @Test fun onboard4() = shot("Onboard4") { Onboard4Content(2, {}, {}, {}) }
@@ -549,7 +546,7 @@ class DesignShotsTest {
             MoreContent(
                 MoreView(
                     name = "Aroha Rangi", role = "Dispatcher · 7 AM to 3 PM", shift = "4:18 left · 38 calls taken",
-                    tiles = moreTiles("84 trips", "$1,180 cash out", "From $4.50", "2 on now", "9 today", "1 alert", true),
+                    tiles = moreTiles("84 trips", "$1,180 cash out", "2 on now", "9 today", "1 alert", true),
                     badges = mapOf("Feedback" to 3),
                 ),
                 MoreActions(),
@@ -579,30 +576,12 @@ class DesignShotsTest {
                 cash = "$1,180", cashNote = "From 52 cash trips", card = "$6,920", payout = "Friday payout",
                 payoutNote = "$5,410 to 17 drivers, less their cash",
                 lines = listOf(
-                    CashLine("1", "RK", NdShapes.cookie, "Rawiri Kereama", 7, "$186"),
-                    CashLine("2", "SP", NdShapes.puffy, "Sione Pulu", 5, "$142"),
-                    CashLine("3", "WT", NdShapes.gem, "Wiremu Tipene", 4, "$98"),
+                    CashLine("1", "RK", NdShapes.cookie, "Rawiri Kereama", "7 trips", "$186"),
+                    CashLine("2", "SP", NdShapes.puffy, "Sione Pulu", "5 trips", "$142"),
+                    CashLine("3", "WT", NdShapes.gem, "Wiremu Tipene", "4 trips", "$98"),
                 ),
             ),
             MoneyActions(),
-        )
-    }
-
-    @Test fun fares() = shot("Fares") {
-        fun rc(id: String, name: String) = RateCard(id, name)
-        FaresContent(
-            FaresView(
-                areas = listOf(AdminServiceArea("w", "Wellington and Hutt Valley", active = true)),
-                area = AdminServiceArea("w", "Wellington and Hutt Valley", active = true),
-                lines = listOf(
-                    FareLine(rc("ev", "Electric"), "Electric", "$4.50 + $2.80/km · min $12", NdIcons.sparkle, true),
-                    FareLine(rc("go", "Go"), "Go", "$4.50 + $2.60/km · min $11", NdIcons.car, false),
-                    FareLine(rc("comfort", "Comfort"), "Comfort", "$6.00 + $3.10/km · min $15", NdIcons.star, false),
-                    FareLine(rc("xl", "XL"), "XL · 6 seats", "$8.00 + $3.60/km · min $20", NdIcons.people, false),
-                ),
-                busy = false, busySub = "Off · callers always get the normal fare",
-            ),
-            FaresActions(),
         )
     }
 

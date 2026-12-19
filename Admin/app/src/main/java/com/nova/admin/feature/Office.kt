@@ -55,7 +55,7 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
-// Pieces shared by the office screens (More, Today, Money, Fares, Team, SOS, Voice, Accounts,
+// Pieces shared by the office screens (More, Today, Money, Team, SOS, Voice, Accounts,
 // Activity), each copied from the Nova Desk canvas.
 
 /** The canvas' figure tile (`flex: 1`, 24 dp corners, 12/14 padding): big figure, label, note. */
@@ -134,7 +134,7 @@ class MoreActions(
 )
 
 private data class MoreCounts(
-    val tripsToday: Int, val cashCents: Long, val fromCents: Long?, val team: Int, val laterToday: Int, val sos: Int,
+    val tripsToday: Int, val cashCents: Long, val team: Int, val laterToday: Int, val sos: Int,
     val feedback: Int, val callsToday: Int,
 )
 
@@ -145,12 +145,9 @@ fun MoreScreen() {
     val load = rememberLoad(pollMs = 30_000) {
         val rides = Api.rides()
         val calls = runCatching { Api.calls(limit = 300) }.getOrDefault(emptyList())
-        val areas = runCatching { Api.serviceAreas() }.getOrDefault(emptyList())
-        val from = areas.firstOrNull { it.active }?.let { a -> runCatching { Api.areaPricing(a.id).rates.minOfOrNull { it.baseCents } }.getOrNull() }
         MoreCounts(
             rides.count { isToday(it.createdAt) },
             rides.filter { inThisWeek(it.createdAt) && it.status == "completed" && it.paymentMethod != "card" }.sumOf { it.fareCents },
-            from,
             Api.users().count { it.role == "admin" && it.active },
             rides.count { it.status == "scheduled" && isToday(it.scheduledAt) },
             Api.sos().size,
@@ -176,7 +173,6 @@ fun MoreScreen() {
             tiles = moreTiles(
                 today = c?.let { "${it.tripsToday} trips" } ?: dash,
                 money = c?.let { "${Fmt.money(it.cashCents)} cash out" } ?: dash,
-                fares = c?.fromCents?.let { "From ${Fmt.money(it)}" } ?: "Prices by area",
                 team = c?.let { "${it.team} on the team" } ?: dash,
                 later = c?.let { "${it.laterToday} today" } ?: dash,
                 sos = c?.let { if (it.sos == 0) "All calm" else "${it.sos} alert${if (it.sos == 1) "" else "s"}" } ?: dash,
@@ -196,10 +192,9 @@ fun MoreScreen() {
     )
 }
 
-internal fun moreTiles(today: String, money: String, fares: String, team: String, later: String, sos: String, sosOn: Boolean) = listOf(
+internal fun moreTiles(today: String, money: String, team: String, later: String, sos: String, sosOn: Boolean) = listOf(
     MoreTile("Today", today, NdIcons.chart, NdShapes.cookie, Nd.indigoSoft, Nd.indigoInk, Reports),
     MoreTile("Money", money, NdIcons.wallet, NdShapes.gem, Nd.voltSoft, Nd.voltSoftInk, Money),
-    MoreTile("Fares", fares, NdIcons.tag, NdShapes.puffy, Nd.card, Nd.ink, Fares),
     MoreTile("Team", team, NdIcons.people, NdShapes.flower, Nd.card, Nd.ink, Team),
     MoreTile("Later", later, NdIcons.calendar, NdShapes.gem, Nd.card, Nd.ink, Later),
     MoreTile("Safety", sos, NdIcons.info, NdShapes.burst, if (sosOn) Nd.redSoft else Nd.card, if (sosOn) Nd.redInk else Nd.ink, Sos()),
@@ -549,154 +544,6 @@ private fun SettleCashDialog(o: CashDriver, busy: Boolean, onDismiss: () -> Unit
         )
         NdInputField("Amount", amount, { amount = it.take(10) }, "0.00", NdIcons.cash, type = KeyboardType.Decimal)
         NdInputField("Note (goes in the activity log)", note, { note = it.take(200) }, if (waive) "Goodwill after a bad week" else "Paid at the office", NdIcons.edit)
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// 31 Fares and areas
-
-data class FareLine(val product: RateCard, val title: String, val sub: String, val icon: NdIconData, val hot: Boolean)
-
-data class FaresView(
-    val areas: List<AdminServiceArea>,
-    val area: AdminServiceArea?,
-    val lines: List<FareLine>,
-    val busy: Boolean,
-    val busySub: String,
-    val loading: Boolean = false,
-)
-
-class FaresActions(
-    val back: () -> Unit = {},
-    val pick: (String) -> Unit = {},
-    val edit: (RateCard) -> Unit = {},
-    val toggleArea: () -> Unit = {},
-)
-
-private fun productIcon(id: String, name: String): Pair<NdIconData, Boolean> {
-    val k = (id + " " + name).lowercase()
-    return when {
-        "electric" in k || "ev" == id.lowercase() -> NdIcons.sparkle to true
-        "comfort" in k || "premium" in k -> NdIcons.star to false
-        "xl" in k || "van" in k || "6" in k -> NdIcons.people to false
-        "access" in k || "wheel" in k -> NdIcons.wheelchair to false
-        else -> NdIcons.car to false
-    }
-}
-
-@Composable
-fun FaresScreen() {
-    val nav = LocalNavigator.current
-    val run = rememberRunner()
-    val areas = rememberLoad { Api.serviceAreas() }
-    var picked by rememberSaveable { mutableStateOf<String?>(null) }
-    val area = areas.data?.let { list -> list.firstOrNull { it.id == picked } ?: list.firstOrNull { it.active } ?: list.firstOrNull() }
-    val pricing = rememberLoad(area?.id) { area?.let { Api.areaPricing(it.id) } }
-    var editing by remember { mutableStateOf<RateCard?>(null) }
-    var toggling by remember { mutableStateOf(false) }
-    val pr = pricing.data
-    val view = FaresView(
-        areas = areas.data.orEmpty(),
-        area = area,
-        lines = pr?.rates.orEmpty().map { rc ->
-            val (icon, hot) = productIcon(rc.productId, rc.productName)
-            val cur = pr!!.currency
-            FareLine(rc, rc.productName.ifBlank { rc.productId }, "${Fmt.money(rc.baseCents, cur)} + ${Fmt.money(rc.perKmCents, cur)}/km · min ${Fmt.money(rc.minimumCents, cur)}", icon, hot)
-        },
-        busy = (pr?.rules?.maxSurge ?: 1.0) > 1.0,
-        busySub = pr?.rules?.maxSurge?.let { if (it <= 1.0) "Off · callers always get the normal fare" else "Up to ×${"%.1f".format(it)} when it's busy" } ?: "",
-        loading = pr == null && pricing.error == null,
-    )
-    FaresContent(view, FaresActions(back = { nav.back() }, pick = { picked = it }, edit = { editing = it }, toggleArea = { toggling = true }))
-    editing?.let { rc ->
-        RateCardDialog(rc, run.busy, onDismiss = { editing = null }) { card, why ->
-            val id = area?.id ?: return@RateCardDialog
-            run.run("Fare saved") { Api.updateRateCard(id, card, why); pricing.refresh(); editing = null }
-        }
-    }
-    if (toggling && area != null) ReasonDialog(
-        if (area.active) "Stop taking trips in ${area.name}?" else "Start taking trips in ${area.name}?",
-        if (area.active) "Stop" else "Start", hint = if (area.active) "Riders there won't be able to book. Why?" else "Why now?",
-        destructive = area.active, minLength = 0, onDismiss = { toggling = false },
-    ) { _ ->
-        toggling = false
-        run.run("Saved") { Api.setAreaActive(area.id, !area.active); areas.refresh() }
-    }
-}
-
-@Composable
-fun FaresContent(v: FaresView, a: FaresActions) {
-    NdPage(top = 44.dp, gap = 10.dp, bottomSpace = 40.dp) {
-        NdBackHeader("Fares and areas", "Changes need Bhavya's OK", a.back)
-        if (v.areas.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            v.areas.forEach { ar -> NdChip(ar.name, ar.id == v.area?.id, { a.pick(ar.id) }) }
-        }
-        Box(Modifier.fillMaxWidth().height(148.dp).clip(RoundedCornerShape(28.dp)).background(Nd.mapWater).semantics { contentDescription = "Map of ${v.area?.name ?: "Nova's areas"}" }) {
-            Stage(358.dp, 148.dp) {
-                Art {
-                    svgPath("M0 40 C60 20 90 60 140 50 S220 10 260 30 S330 70 358 50 V148 H0z", Nd.mapLand)
-                    svgPath("M40 70 C80 50 140 80 170 70 S250 55 300 90 L280 140 H60z", Nd.coral, alpha = .18f)
-                    svgPath("M40 70 C80 50 140 80 170 70 S250 55 300 90 L280 140 H60z", Nd.coral, 2f, dash = floatArrayOf(6f, 6f), alpha = .18f)
-                    svgPath("M220 100 l40 -10 l20 30 l-50 12z", Nd.indigo, alpha = .25f)
-                    svgPath("M220 100 l40 -10 l20 30 l-50 12z", Nd.indigo, 2f, alpha = .25f)
-                }
-            }
-            Box(Modifier.padding(start = 14.dp, top = 12.dp).height(28.dp).clip(CircleShape).background(Nd.bg).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                T(v.area?.name ?: "Loading areas", nd(12, 900, Nd.ink), maxLines = 1)
-            }
-            v.area?.let { ar ->
-                Row(
-                    Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp).height(28.dp).clip(CircleShape)
-                        .background(if (ar.active) Nd.indigo else Nd.red).clickable(role = Role.Switch, onClick = a.toggleArea).padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    NdIcon(if (ar.active) NdIcons.flag else NdIcons.close, 14.dp, Nd.white)
-                    T(if (ar.active) "Taking trips" else "Not taking trips", nd(12, 900, Nd.white), maxLines = 1)
-                }
-            }
-        }
-        NdGroup {
-            if (v.lines.isEmpty()) EmptyRow(if (v.loading) "Loading fares" else "No fares set for this area", NdIcons.tag)
-            v.lines.forEachIndexed { i, l ->
-                PersonRow(i, v.lines.size, l.title, l.sub, 64.dp,
-                    leading = { Badge(NdShapes.gem, 44.dp, if (l.hot) Nd.voltSoft else Nd.chip, l.icon, if (l.hot) Nd.voltSoftInk else Nd.ink, 22.dp) },
-                    trailing = { NdIcon(NdIcons.edit, 20.dp, Nd.inkSoft) },
-                    onClick = { a.edit(l.product) })
-            }
-        }
-        NdGroup {
-            PersonRow(0, 1, "Busy-time prices", v.busySub, 64.dp,
-                leading = { Badge(NdShapes.gem, 40.dp, Nd.coralSoft, NdIcons.chart, Nd.coralInk) },
-                trailing = { NdSwitch(v.busy) })
-        }
-    }
-}
-
-@Composable
-private fun RateCardDialog(rc: RateCard, busy: Boolean, onDismiss: () -> Unit, onSave: (RateCard, String) -> Unit) {
-    fun d(c: Long) = "%.2f".format(c / 100.0)
-    var base by remember { mutableStateOf(d(rc.baseCents)) }
-    var km by remember { mutableStateOf(d(rc.perKmCents)) }
-    var min by remember { mutableStateOf(d(rc.perMinCents)) }
-    var minimum by remember { mutableStateOf(d(rc.minimumCents)) }
-    var booking by remember { mutableStateOf(d(rc.bookingFeeCents)) }
-    var why by remember { mutableStateOf("") }
-    fun c(s: String) = s.replace("$", "").trim().toDoubleOrNull()?.let { Math.round(it * 100) }
-    val ok = listOf(base, km, min, minimum, booking).all { (c(it) ?: -1) >= 0 } && why.trim().length >= 3
-    NdDialog(rc.productName.ifBlank { rc.productId }, "Save", ok, busy, onDismiss, {
-        onSave(rc.copy(baseCents = c(base)!!, perKmCents = c(km)!!, perMinCents = c(min)!!, minimumCents = c(minimum)!!, bookingFeeCents = c(booking)!!), why.trim())
-    }) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NdInputField("Start", base, { base = it }, "0.00", NdIcons.flag, Modifier.weight(1f), KeyboardType.Decimal)
-            NdInputField("Per km", km, { km = it }, "0.00", NdIcons.map, Modifier.weight(1f), KeyboardType.Decimal)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NdInputField("Per minute", min, { min = it }, "0.00", NdIcons.timer, Modifier.weight(1f), KeyboardType.Decimal)
-            NdInputField("Lowest", minimum, { minimum = it }, "0.00", NdIcons.tag, Modifier.weight(1f), KeyboardType.Decimal)
-        }
-        NdInputField("Booking fee", booking, { booking = it }, "0.00", NdIcons.cash, type = KeyboardType.Decimal)
-        NdInputField("Why (goes in the activity log)", why, { why = it.take(200) }, "Bhavya's OK on the phone", NdIcons.edit)
     }
 }
 
@@ -1055,12 +902,11 @@ data class ActivityView(val chip: Int, val me: String, val lines: List<ActivityL
 
 class ActivityActions(val back: () -> Unit = {}, val chip: (Int) -> Unit = {}, val wider: (String?) -> Unit = {})
 
-private val moneyActions = listOf("service_area.rate_card", "service_area.pricing_rules", "pricing.rule_saved", "pricing.rule_reset", "payment.retried")
+private val moneyActions = listOf("pricing.rule_saved", "pricing.rule_reset", "payment.retried")
 private val peopleActions = listOf("user.created", "user.deactivated", "user.reactivated", "user.role_changed", "user.updated", "media.deleted")
 
 private fun tagFor(action: String): String? = when (action) {
-    "service_area.rate_card" -> "Fare change"
-    "service_area.pricing_rules", "pricing.rule_saved", "pricing.rule_reset" -> "Price rules"
+    "pricing.rule_saved", "pricing.rule_reset" -> "Price rules"
     "payment.retried" -> "Card retried"
     "user.deactivated" -> "Blocked"
     "user.role_changed" -> "Role change"

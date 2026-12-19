@@ -154,7 +154,6 @@ data class OnboardingPreview(
 data class RideQuote(
     @SerialName("quote_id") val quoteId: String,
     @SerialName("expires_in") val expiresIn: Long,
-    @SerialName("service_area") val serviceArea: String,
     val currency: String,
     @SerialName("distance_meters") val distanceMeters: Long,
     @SerialName("duration_seconds") val durationSeconds: Long,
@@ -276,6 +275,7 @@ class ApiException(val code: String, val retryAfterSeconds: Int? = null) : Excep
 
 /** Thin HTTP client for the Nova auth API. Blocking IO runs on [Dispatchers.IO]. */
 object NovaApi {
+    private val prettyJson = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun sendOtp(channel: String, destination: String, purpose: String): SendOtpResult = withContext(Dispatchers.IO) {
@@ -534,7 +534,7 @@ object NovaApi {
     /** Everything the server holds about the rider, as pretty-printed JSON text. */
     suspend fun exportMyData(): String = withContext(Dispatchers.IO) {
         val doc = requestAuthElement("GET", "/v1/me/export", null)
-        Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), doc)
+        prettyJson.encodeToString(JsonElement.serializer(), doc)
     }
 
     /** Schedules account deletion; returns the ISO date after which it's permanent. */

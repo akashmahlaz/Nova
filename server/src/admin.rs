@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, State},
     http::HeaderMap,
     extract::Query,
-    routing::{get, patch, post, put},
+    routing::{get, patch, post},
     Json, Router,
 };
 use chrono::{DateTime, NaiveDate, Utc};
@@ -33,10 +33,6 @@ pub fn router() -> Router<AppState> {
         .route("/v1/admin/drivers/{id}", get(driver_detail).patch(update_driver))
         .route("/v1/admin/rides", get(list_rides))
         .route("/v1/admin/rides/{id}", get(ride_detail))
-        .route("/v1/admin/service-areas", get(list_service_areas))
-        .route("/v1/admin/service-areas/{id}", patch(update_service_area))
-        .route("/v1/admin/service-areas/{id}/pricing", get(area_pricing).put(update_area_rules))
-        .route("/v1/admin/service-areas/{id}/pricing/{product}", put(update_rate_card))
         .route("/v1/admin/media", get(list_media))
         .route("/v1/admin/media/{id}", patch(review_media).delete(delete_media))
         .route("/v1/admin/support", get(list_support_tickets))
@@ -176,8 +172,6 @@ struct OverviewCounts {
     cancelled_rides: i64,
     scheduled_rides: i64,
     gross_fare_cents: i64,
-    active_service_areas: i64,
-    total_service_areas: i64,
     saved_places: i64,
     emergency_contacts: i64,
     media_total: i64,
@@ -213,8 +207,6 @@ pub struct AdminOverview {
     cancelled_rides: i64,
     scheduled_rides: i64,
     gross_fare_cents: i64,
-    active_service_areas: i64,
-    total_service_areas: i64,
     saved_places: i64,
     emergency_contacts: i64,
     media_total: i64,
@@ -262,8 +254,6 @@ async fn overview(
             (SELECT count(*) FROM rides WHERE status IN ('cancelled', 'no_drivers')) AS cancelled_rides,
             (SELECT count(*) FROM rides WHERE status = 'scheduled') AS scheduled_rides,
             (SELECT COALESCE(SUM(fare_cents), 0)::BIGINT FROM rides WHERE status = 'completed') AS gross_fare_cents,
-            (SELECT count(*) FROM service_areas WHERE active) AS active_service_areas,
-            (SELECT count(*) FROM service_areas) AS total_service_areas,
             (SELECT count(*) FROM saved_places) AS saved_places,
             (SELECT count(*) FROM emergency_contacts) AS emergency_contacts,
             (SELECT count(*) FROM media_objects WHERE status <> 'pending') AS media_total,
@@ -309,8 +299,6 @@ async fn overview(
         cancelled_rides: c.cancelled_rides,
         scheduled_rides: c.scheduled_rides,
         gross_fare_cents: c.gross_fare_cents,
-        active_service_areas: c.active_service_areas,
-        total_service_areas: c.total_service_areas,
         saved_places: c.saved_places,
         emergency_contacts: c.emergency_contacts,
         media_total: c.media_total,
@@ -898,7 +886,6 @@ pub struct AdminRide {
     driver_id: Option<Uuid>,
     status: String,
     product_id: String,
-    service_area_name: String,
     rider_name: String,
     driver_name: Option<String>,
     pickup_name: String,
@@ -919,7 +906,7 @@ pub struct AdminRide {
 async fn list_rides(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<AdminRide>>, ApiError> {
     require_admin(&st, &headers).await?;
     let rows = sqlx::query_as::<_, AdminRide>(
-        "SELECT r.id, r.rider_id, r.driver_id, r.status, r.product_id, sa.name AS service_area_name,
+        "SELECT r.id, r.rider_id, r.driver_id, r.status, r.product_id,
                 CASE WHEN r.dispatched_by IS NOT NULL THEN r.passenger_name
                      ELSE trim(concat(ru.first_name, ' ', ru.last_name)) END AS rider_name,
                 CASE WHEN du.id IS NOT NULL THEN trim(concat(du.first_name, ' ', du.last_name)) ELSE NULL END AS driver_name,
@@ -928,7 +915,6 @@ async fn list_rides(State(st): State<AppState>, headers: HeaderMap) -> Result<Js
                 r.scheduled_at, r.arrived_at
          FROM rides r
          JOIN users ru ON ru.id = r.rider_id
-         JOIN service_areas sa ON sa.id = r.service_area_id
          LEFT JOIN users du ON du.id = r.driver_id
          WHERE r.id IN (SELECT id FROM rides ORDER BY created_at DESC LIMIT 120)
             OR r.status IN ('scheduled', 'requested', 'accepted', 'arriving', 'in_progress')
@@ -945,7 +931,6 @@ pub struct AdminRideDetail {
     id: Uuid,
     status: String,
     product_id: String,
-    service_area_name: String,
     rider_id: Uuid,
     rider_name: String,
     rider_phone: Option<String>,
@@ -1002,7 +987,7 @@ pub struct AdminRideDetail {
 async fn ride_detail(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<AdminRideDetail>, ApiError> {
     require_admin(&st, &headers).await?;
     let row = sqlx::query_as::<_, AdminRideDetail>(
-        "SELECT r.id, r.status, r.product_id, sa.name AS service_area_name,
+        "SELECT r.id, r.status, r.product_id,
                 r.rider_id, trim(concat(ru.first_name, ' ', ru.last_name)) AS rider_name, ru.phone_e164 AS rider_phone,
                 r.passenger_name, r.passenger_phone,
                 (SELECT trim(concat(x.first_name, ' ', x.last_name)) FROM users x WHERE x.id = r.dispatched_by) AS dispatched_by_name,
@@ -1023,7 +1008,6 @@ async fn ride_detail(State(st): State<AppState>, headers: HeaderMap, Path(id): P
                 (SELECT count(*) FROM ride_track_points t WHERE t.ride_id = r.id) AS trail_points
          FROM rides r
          JOIN users ru ON ru.id = r.rider_id
-         JOIN service_areas sa ON sa.id = r.service_area_id
          LEFT JOIN users du ON du.id = r.driver_id
          LEFT JOIN vehicles v ON v.id = r.vehicle_id
          WHERE r.id = $1",
@@ -1033,254 +1017,6 @@ async fn ride_detail(State(st): State<AppState>, headers: HeaderMap, Path(id): P
     .await?
     .ok_or(ApiError::NotFound("ride_not_found"))?;
     Ok(Json(row))
-}
-
-// ---------- service areas ----------
-
-#[derive(Serialize, FromRow)]
-pub struct AdminServiceArea {
-    id: Uuid,
-    name: String,
-    region_code: String,
-    currency: String,
-    timezone: String,
-    active: bool,
-    rate_count: i64,
-    ride_count: i64,
-    created_at: DateTime<Utc>,
-}
-
-async fn list_service_areas(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<AdminServiceArea>>, ApiError> {
-    require_admin(&st, &headers).await?;
-    let rows = sqlx::query_as::<_, AdminServiceArea>(
-        "SELECT sa.id, sa.name, sa.region_code, sa.currency, sa.timezone, sa.active,
-                (SELECT count(*) FROM fare_rates fr WHERE fr.service_area_id = sa.id AND fr.active) AS rate_count,
-                (SELECT count(*) FROM rides r WHERE r.service_area_id = sa.id) AS ride_count,
-                sa.created_at
-         FROM service_areas sa
-         ORDER BY sa.name ASC",
-    )
-    .fetch_all(&st.pool)
-    .await?;
-    Ok(Json(rows))
-}
-
-#[derive(Deserialize)]
-pub struct UpdateServiceAreaReq {
-    active: bool,
-}
-
-async fn update_service_area(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-    Json(req): Json<UpdateServiceAreaReq>,
-) -> Result<axum::http::StatusCode, ApiError> {
-    let admin = require_admin(&st, &headers).await?;
-    let done = sqlx::query("UPDATE service_areas SET active = $1, updated_at = now() WHERE id = $2")
-        .bind(req.active)
-        .bind(id)
-        .execute(&st.pool)
-        .await?;
-    if done.rows_affected() == 0 {
-        return Err(ApiError::NotFound("service_area_not_found"));
-    }
-    let name: String = sqlx::query_scalar("SELECT name FROM service_areas WHERE id = $1").bind(id).fetch_one(&st.pool).await?;
-    if req.active {
-        crate::safety::notify_launch(&st, id).await;
-    }
-    let summary = if req.active { format!("Opened {name} for bookings") } else { format!("Paused bookings in {name}") };
-    audit(&st, admin.id, if req.active { "service_area.opened" } else { "service_area.paused" }, "service_area", id, &summary, None).await;
-    Ok(axum::http::StatusCode::NO_CONTENT)
-}
-
-// ---------- pricing: rate cards and market rules ----------
-//
-// Prices are data edited here, never code. A change applies to new quotes only: rides already
-// booked keep the card copied onto them at booking (ride_rate_cards). Every change is audited.
-
-#[derive(Serialize, Deserialize, FromRow)]
-pub struct AreaRules {
-    max_surge: f64,
-    service_fee_bps: i32,
-    cancel_fee_max_bps: i32,
-    fare_rounding_minor: i32,
-    arrive_radius_m: i32,
-    dropoff_radius_m: i32,
-    reprice_over_pct: i32,
-}
-
-#[derive(Serialize, Deserialize, FromRow)]
-pub struct RateCard {
-    #[serde(default)]
-    product_id: String,
-    #[serde(default)]
-    product_name: String,
-    base_cents: i32,
-    per_km_cents: i32,
-    per_min_cents: i32,
-    minimum_cents: i32,
-    booking_fee_cents: i32,
-    wait_per_min_cents: i32,
-    wait_grace_secs: i32,
-    cancel_fee_cents: i32,
-    cancel_grace_secs: i32,
-    no_show_wait_secs: i32,
-    long_pickup_after_secs: i32,
-    active: bool,
-    #[serde(default = "Utc::now")]
-    updated_at: DateTime<Utc>,
-}
-
-#[derive(Serialize)]
-pub struct AreaPricing {
-    id: Uuid,
-    name: String,
-    currency: String,
-    rules: AreaRules,
-    rates: Vec<RateCard>,
-}
-
-const RATE_SELECT: &str = "SELECT f.product_id, p.name AS product_name, f.base_cents, f.per_km_cents, f.per_min_cents,
-        f.minimum_cents, f.booking_fee_cents, f.wait_per_min_cents, f.wait_grace_secs, f.cancel_fee_cents,
-        f.cancel_grace_secs, f.no_show_wait_secs, f.long_pickup_after_secs, f.active, f.updated_at
-     FROM fare_rates f JOIN ride_products p ON p.id = f.product_id";
-
-async fn area_pricing(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<AreaPricing>, ApiError> {
-    require_admin(&st, &headers).await?;
-    let (name, currency): (String, String) = sqlx::query_as("SELECT name, currency FROM service_areas WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&st.pool)
-        .await?
-        .ok_or(ApiError::NotFound("service_area_not_found"))?;
-    let rules = sqlx::query_as::<_, AreaRules>(
-        "SELECT max_surge, service_fee_bps, cancel_fee_max_bps, fare_rounding_minor, arrive_radius_m, dropoff_radius_m, reprice_over_pct
-         FROM service_areas WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_one(&st.pool)
-    .await?;
-    let rates = sqlx::query_as::<_, RateCard>(&format!("{RATE_SELECT} WHERE f.service_area_id = $1 ORDER BY p.sort_order"))
-        .bind(id)
-        .fetch_all(&st.pool)
-        .await?;
-    Ok(Json(AreaPricing { id, name, currency, rules, rates }))
-}
-
-#[derive(Deserialize)]
-pub struct RulesReq {
-    #[serde(flatten)]
-    rules: AreaRules,
-    reason: Option<String>,
-}
-
-async fn update_area_rules(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-    Json(req): Json<RulesReq>,
-) -> Result<Json<AreaPricing>, ApiError> {
-    let admin = require_admin(&st, &headers).await?;
-    let reason = required_reason(req.reason.as_deref())?;
-    let r = &req.rules;
-    let valid = (1.0..=5.0).contains(&r.max_surge)
-        && (0..=10_000).contains(&r.service_fee_bps)
-        && (0..=10_000).contains(&r.cancel_fee_max_bps)
-        && r.fare_rounding_minor >= 1
-        && (50..=2_000).contains(&r.arrive_radius_m)
-        && (50..=5_000).contains(&r.dropoff_radius_m)
-        && (5..=200).contains(&r.reprice_over_pct);
-    if !valid {
-        return Err(ApiError::BadRequest("invalid_pricing_rules"));
-    }
-    let name: Option<String> = sqlx::query_scalar(
-        "UPDATE service_areas SET max_surge = $2, service_fee_bps = $3, cancel_fee_max_bps = $4, fare_rounding_minor = $5,
-                arrive_radius_m = $6, dropoff_radius_m = $7, reprice_over_pct = $8, updated_at = now()
-         WHERE id = $1 RETURNING name",
-    )
-    .bind(id)
-    .bind(r.max_surge)
-    .bind(r.service_fee_bps)
-    .bind(r.cancel_fee_max_bps)
-    .bind(r.fare_rounding_minor)
-    .bind(r.arrive_radius_m)
-    .bind(r.dropoff_radius_m)
-    .bind(r.reprice_over_pct)
-    .fetch_optional(&st.pool)
-    .await?;
-    let name = name.ok_or(ApiError::NotFound("service_area_not_found"))?;
-    // Quotes read the surge cap through the area cache; drop it so the change applies now.
-    st.areas.clear();
-    audit(&st, admin.id, "service_area.pricing_rules", "service_area", id,
-        &format!("Changed pricing rules in {name}: surge cap {:.1}×, service fee {:.1}%", r.max_surge, r.service_fee_bps as f64 / 100.0),
-        Some(&reason)).await;
-    area_pricing(State(st), headers, Path(id)).await
-}
-
-#[derive(Deserialize)]
-pub struct RateReq {
-    #[serde(flatten)]
-    card: RateCard,
-    reason: Option<String>,
-}
-
-async fn update_rate_card(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    Path((id, product)): Path<(Uuid, String)>,
-    Json(req): Json<RateReq>,
-) -> Result<Json<AreaPricing>, ApiError> {
-    let admin = require_admin(&st, &headers).await?;
-    let reason = required_reason(req.reason.as_deref())?;
-    let c = &req.card;
-    let amounts = [c.base_cents, c.per_km_cents, c.per_min_cents, c.minimum_cents, c.booking_fee_cents, c.wait_per_min_cents, c.cancel_fee_cents];
-    let times = [c.wait_grace_secs, c.cancel_grace_secs, c.no_show_wait_secs, c.long_pickup_after_secs];
-    if amounts.iter().any(|v| !(0..=100_000_000).contains(v)) || times.iter().any(|v| !(0..=3_600).contains(v)) || c.long_pickup_after_secs == 0 {
-        return Err(ApiError::BadRequest("invalid_rate_card"));
-    }
-    let done = sqlx::query(
-        "INSERT INTO fare_rates (service_area_id, product_id, base_cents, per_km_cents, per_min_cents, minimum_cents,
-                booking_fee_cents, wait_per_min_cents, wait_grace_secs, cancel_fee_cents, cancel_grace_secs,
-                no_show_wait_secs, long_pickup_after_secs, active, updated_at)
-         SELECT $1, p.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now()
-         FROM ride_products p, service_areas a WHERE p.id = $2 AND a.id = $1
-         ON CONFLICT (service_area_id, product_id) DO UPDATE SET
-            base_cents = EXCLUDED.base_cents, per_km_cents = EXCLUDED.per_km_cents, per_min_cents = EXCLUDED.per_min_cents,
-            minimum_cents = EXCLUDED.minimum_cents, booking_fee_cents = EXCLUDED.booking_fee_cents,
-            wait_per_min_cents = EXCLUDED.wait_per_min_cents, wait_grace_secs = EXCLUDED.wait_grace_secs,
-            cancel_fee_cents = EXCLUDED.cancel_fee_cents, cancel_grace_secs = EXCLUDED.cancel_grace_secs,
-            no_show_wait_secs = EXCLUDED.no_show_wait_secs, long_pickup_after_secs = EXCLUDED.long_pickup_after_secs,
-            active = EXCLUDED.active, updated_at = now()",
-    )
-    .bind(id)
-    .bind(&product)
-    .bind(c.base_cents)
-    .bind(c.per_km_cents)
-    .bind(c.per_min_cents)
-    .bind(c.minimum_cents)
-    .bind(c.booking_fee_cents)
-    .bind(c.wait_per_min_cents)
-    .bind(c.wait_grace_secs)
-    .bind(c.cancel_fee_cents)
-    .bind(c.cancel_grace_secs)
-    .bind(c.no_show_wait_secs)
-    .bind(c.long_pickup_after_secs)
-    .bind(c.active)
-    .execute(&st.pool)
-    .await?;
-    if done.rows_affected() == 0 {
-        return Err(ApiError::NotFound("rate_card_not_found"));
-    }
-    let (area, product_name): (String, String) = sqlx::query_as(
-        "SELECT a.name, p.name FROM service_areas a, ride_products p WHERE a.id = $1 AND p.id = $2",
-    )
-    .bind(id)
-    .bind(&product)
-    .fetch_one(&st.pool)
-    .await?;
-    audit(&st, admin.id, "service_area.rate_card", "service_area", id,
-        &format!("Changed the {product_name} rate card in {area}"), Some(&reason)).await;
-    area_pricing(State(st), headers, Path(id)).await
 }
 
 // ---------- S3 media vault ----------

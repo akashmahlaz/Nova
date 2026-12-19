@@ -283,7 +283,7 @@ fun PaymentFailedScreen(nav: Navigator) {
     var message by remember { mutableStateOf<String?>(null) }
     var paid by rememberSaveable { mutableStateOf(false) }
     // Stripe's own sheet: pick a saved card or add one; 3-D Secure runs inside it.
-    val sheet = com.stripe.android.paymentsheet.rememberPaymentSheet { result ->
+    val paymentResultCallback by androidx.compose.runtime.rememberUpdatedState<(com.stripe.android.paymentsheet.PaymentSheetResult) -> Unit>({ result ->
         when (result) {
             is com.stripe.android.paymentsheet.PaymentSheetResult.Completed -> scope.launch {
                 due?.let { payments.checkDue(it.rideId) }
@@ -295,7 +295,8 @@ fun PaymentFailedScreen(nav: Navigator) {
             is com.stripe.android.paymentsheet.PaymentSheetResult.Canceled -> busy = false
             is com.stripe.android.paymentsheet.PaymentSheetResult.Failed -> { busy = false; message = result.error.localizedMessage ?: "That card didn't work. Try another." }
         }
-    }
+    })
+    val sheet = com.stripe.android.paymentsheet.PaymentSheet.Builder(paymentResultCallback).build()
     fun pay(d: com.nova.rider.data.auth.NovaApi.Due) {
         busy = true; message = null
         scope.launch {

@@ -7,7 +7,6 @@ import {
   FolderLock,
   Headset,
   LayoutDashboard,
-  MapPinned,
   ShieldAlert,
   Navigation,
   Search,
@@ -23,7 +22,6 @@ import {
   type AdminMediaItem,
   type AdminOverview,
   type AdminRide,
-  type AdminServiceArea,
   type AdminUser,
   ApiError,
   type AuditEntry,
@@ -44,14 +42,14 @@ import { FilesPage } from '../components/admin/FilesPage'
 import { SupportPage } from '../components/admin/SupportPage'
 import { PaymentsPage } from '../components/admin/PaymentsPage'
 import { SafetyPage } from '../components/admin/SafetyPage'
-import { ActivityPage, AreasPage } from '../components/admin/AreasActivity'
+import { ActivityPage } from '../components/admin/AreasActivity'
 import SetFairPriceZoneWiseFlow from '../components/admin/Set-fair-price-zone-wise-flow'
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/react/dialog'
 
 export const Route = createFileRoute('/')({ component: AdminConsole })
 
-type Page = 'overview' | 'dispatch' | 'trips' | 'payments' | 'drivers' | 'accounts' | 'support' | 'safety' | 'areas' | 'set-prices' | 'files' | 'activity'
-const PAGES: Page[] = ['overview', 'dispatch', 'trips', 'payments', 'drivers', 'accounts', 'support', 'safety', 'areas', 'set-prices', 'files', 'activity']
+type Page = 'overview' | 'dispatch' | 'trips' | 'payments' | 'drivers' | 'accounts' | 'support' | 'safety' | 'set-prices' | 'files' | 'activity'
+const PAGES: Page[] = ['overview', 'dispatch', 'trips', 'payments', 'drivers', 'accounts', 'support', 'safety', 'set-prices', 'files', 'activity']
 
 function AdminConsole() {
   const [session, setSession] = useState<Session | null>(null)
@@ -250,7 +248,6 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
   const [users, setUsers] = useState<AdminUser[]>([])
   const [drivers, setDrivers] = useState<AdminDriver[]>([])
   const [rides, setRides] = useState<AdminRide[]>([])
-  const [areas, setAreas] = useState<AdminServiceArea[]>([])
   const [media, setMedia] = useState<AdminMediaItem[]>([])
   const [activity, setActivity] = useState<AuditEntry[]>([])
   const [loadedAt, setLoadedAt] = useState<string | null>(null)
@@ -270,13 +267,12 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
     loadingRef.current = true
     setLoading(true)
     try {
-      const [ov, us, dr, rd, ar, md, au, sos] = await Promise.all([
+      const [ov, us, dr, rd, md, au, sos] = await Promise.all([
         // 180 days covers the chart's longest range (90 days) and the 90 before it.
         novaAdminApi.getOverview(180),
         novaAdminApi.listUsers(),
         novaAdminApi.listDrivers(),
         novaAdminApi.listRides(),
-        novaAdminApi.listServiceAreas(),
         novaAdminApi.listMedia(),
         novaAdminApi.listAudit({ limit: 20 }),
         // Open SOS alerts for the sidebar badge; never let it break the rest of the console.
@@ -287,7 +283,6 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
       setUsers(us)
       setDrivers(dr)
       setRides(rd)
-      setAreas(ar)
       setMedia(md)
       setActivity(au)
       setLoadedAt(new Date().toISOString())
@@ -347,7 +342,6 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
     {
       label: 'Network',
       items: [
-        { id: 'areas', title: 'Service areas', icon: MapPinned },
         { id: 'set-prices', title: 'Set prices', icon: Coins },
         { id: 'files', title: 'Files', icon: FolderLock, badge: overview?.media_pending_review },
       ],
@@ -427,7 +421,6 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
               }}
             />
           )}
-          {page === 'areas' && <AreasPage areas={areas} onChanged={load} />}
           {page === 'set-prices' && <SetFairPriceZoneWiseFlow />}
           {page === 'files' && <FilesPage media={media} overview={overview} onChanged={load} onOpenDriver={setOpenDriver} />}
           {page === 'support' && <SupportPage onOpenTrip={setOpenTrip} />}

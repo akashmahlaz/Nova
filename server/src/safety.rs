@@ -126,27 +126,6 @@ async fn join_waitlist(State(st): State<AppState>, headers: HeaderMap, Json(at):
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Tells everyone waiting inside a service area that just opened (called by admin).
-pub(crate) async fn notify_launch(st: &AppState, area: Uuid) {
-    let waiting: Result<Vec<(Uuid, String)>, _> = sqlx::query_as(
-        "UPDATE launch_waitlist w SET notified_at = now()
-         FROM service_areas a
-         WHERE a.id = $1 AND w.notified_at IS NULL AND ST_Covers(a.boundary, w.location)
-         RETURNING w.user_id, a.name",
-    )
-    .bind(area)
-    .fetch_all(&st.pool)
-    .await;
-    match waiting {
-        Ok(rows) => {
-            for (user, name) in rows {
-                crate::account::notify(st, user, "rider", "account", "launched_here", &format!("Nova is now in {name}"), "You can book rides where you are. Open Nova to get a price.", None).await;
-            }
-        }
-        Err(err) => tracing::warn!(error = ?err, %area, "launch waitlist notify failed"),
-    }
-}
-
 async fn watch_surge(State(st): State<AppState>, headers: HeaderMap, Json(at): Json<PointReq>) -> Result<StatusCode, ApiError> {
     let user = require_user_id(&st, &headers)?;
     rate_limit(&st, "surge_watch", user, 10, 3600).await?;

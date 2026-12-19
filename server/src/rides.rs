@@ -463,22 +463,21 @@ async fn book(
     let mut tx = st.pool.begin().await?;
     let inserted = sqlx::query(
         "INSERT INTO rides (
-            id, share_token, rider_id, quote_id, service_area_id, product_id, status,
+            id, share_token, rider_id, quote_id, product_id, status,
             pickup_name, pickup_address, pickup_lat, pickup_lng, pickup,
             dropoff_name, dropoff_address, dropoff_lat, dropoff_lng,
             currency, fare_cents, upfront_fare_cents, surge_multiplier, distance_meters, duration_seconds, polyline,
             payment_method, passenger_name, passenger_phone, scheduled_at, requested_at, trip_pin)
-         VALUES ($1, $2, $3, $4, $5, $6, $7,
-            $8, $9, $10, $11, ST_SetSRID(ST_MakePoint($11, $10), 4326)::geography,
-            $12, $13, $14, $15,
-            $16, $17, $17, $18, $19, $20, $21,
-            $22, $23, $24, $25, CASE WHEN $7 = 'requested' THEN now() END, $26)",
+         VALUES ($1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10, ST_SetSRID(ST_MakePoint($10, $9), 4326)::geography,
+            $11, $12, $13, $14,
+            $15, $16, $16, $17, $18, $19, $20,
+            $21, $22, $23, $24, CASE WHEN $6 = 'requested' THEN now() END, $25)",
     )
     .bind(id)
     .bind(&share_token)
     .bind(rider)
     .bind(req.quote_id)
-    .bind(quote.service_area_id)
     .bind(&option.product_id)
     .bind(status)
     .bind(&pickup_name)
@@ -556,7 +555,7 @@ async fn book(
         dispatch::spawn(&st, id);
     }
     if let Some((_, phone)) = &passenger {
-        notify_passenger(&st, id, rider, quote.service_area_id, phone, &option.name, &pickup_name, &dropoff_name, req.scheduled_at).await;
+        notify_passenger(&st, id, rider, phone, &option.name, &pickup_name, &dropoff_name, req.scheduled_at).await;
     }
     if req.scheduled_at.is_some() {
         // Times are formatted by the app in the rider's zone; the body names the ride, not the time.
@@ -780,7 +779,6 @@ pub(crate) async fn notify_passenger(
     st: &AppState,
     ride: Uuid,
     rider: Uuid,
-    area: Uuid,
     phone: &str,
     product: &str,
     pickup: &str,
@@ -795,13 +793,16 @@ pub(crate) async fn notify_passenger(
               AND u.deletion_requested_at IS NULL AND u.id <> $3
             RETURNING u.id
          )
-         SELECT p.id, CASE WHEN r.dispatched_by IS NOT NULL THEN 'Nova' ELSE b.first_name END, a.timezone
-         FROM p, users b, service_areas a, rides r WHERE b.id = $3 AND a.id = $4 AND r.id = $1",
+         SELECT p.id, CASE WHEN r.dispatched_by IS NOT NULL THEN 'Nova' ELSE b.first_name END,
+                COALESCE(g.timezone, 'UTC')
+         FROM p
+         JOIN users b ON b.id = $3
+         JOIN rides r ON r.id = $1
+         LEFT JOIN geo_pricing_rules g ON g.id = r.geo_rule_id",
     )
     .bind(ride)
     .bind(phone)
     .bind(rider)
-    .bind(area)
     .fetch_optional(&st.pool)
     .await
     .unwrap_or_else(|err| {

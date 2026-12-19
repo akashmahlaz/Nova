@@ -248,22 +248,18 @@ private fun PermissionRow(i: Int, shape: NdPolygon, fill: Color, icon: NdIconDat
 fun Onboard3Screen() {
     val nav = LocalNavigator.current
     val me = SessionStore.user
-    val areas = rememberLoad { Api.serviceAreas().filter { it.active }.map { it.name } }
     var greeting by rememberSaveable { mutableStateOf(DeskPrefs.greeting.ifBlank { "Nova Taxis, ${Fmt.firstName(me?.name ?: "")} speaking" }) }
-    var picked by rememberSaveable { mutableStateOf(DeskPrefs.areas) }
     var start by rememberSaveable { mutableStateOf(DeskPrefs.shiftStart) }
     var end by rememberSaveable { mutableStateOf(DeskPrefs.shiftEnd) }
     var cash by rememberSaveable { mutableStateOf(DeskPrefs.takeCash) }
     var picking by remember { mutableStateOf<String?>(null) }
     Onboard3Content(
         greeting = greeting, onGreeting = { greeting = it.take(80) },
-        areas = areas.data ?: picked, loadingAreas = areas.data == null && areas.error == null,
-        picked = picked, onArea = { a -> picked = if (a in picked) picked - a else picked + a },
         start = start, end = end, onPickTime = { picking = it },
         cash = cash, onCash = { cash = !cash },
         onBack = { nav.back() },
         onNext = {
-            DeskPrefs.saveGreeting(greeting.trim()); DeskPrefs.saveAreas(picked); DeskPrefs.setShift(start, end); DeskPrefs.saveTakeCash(cash)
+            DeskPrefs.saveGreeting(greeting.trim()); DeskPrefs.setShift(start, end); DeskPrefs.saveTakeCash(cash)
             nav.go(Onboard4)
         },
     )
@@ -281,10 +277,6 @@ fun Onboard3Screen() {
 fun Onboard3Content(
     greeting: String,
     onGreeting: (String) -> Unit,
-    areas: List<String>,
-    loadingAreas: Boolean,
-    picked: List<String>,
-    onArea: (String) -> Unit,
     start: String,
     end: String,
     onPickTime: (String) -> Unit,
@@ -293,16 +285,8 @@ fun Onboard3Content(
     onBack: () -> Unit,
     onNext: () -> Unit,
 ) {
-    SetupFrame(3, "Set up your desk", "So callers hear the right name, and you only see your area.", 12, "Back", onBack, "Continue", onNext) {
+    SetupFrame(3, "Set up your desk", "So callers hear the right name, and your shift is set.", 12, "Back", onBack, "Continue", onNext) {
         GreetingField(greeting, onGreeting)
-        NdLabel("Your area")
-        FlowRow(horizontalArrangement = ndChipGap, verticalArrangement = ndChipGap) {
-            when {
-                areas.isNotEmpty() -> areas.forEach { a -> NdChip(a, a in picked, { onArea(a) }) }
-                loadingAreas -> T("Loading areas…", nd(14, 700, Nd.inkSoft, 36))
-                else -> T("No areas are switched on yet. You'll see every trip.", nd(14, 700, Nd.inkSoft, 20))
-            }
-        }
         NdLabel("Today's shift")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             NdField("Starts", Modifier.weight(1f), leading = NdIcons.clock, onClick = { onPickTime("start") }) {

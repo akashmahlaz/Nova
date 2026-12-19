@@ -16,7 +16,6 @@ object DeskPrefs {
     var onboarded by mutableStateOf(false); private set
     var callRouting by mutableStateOf("sim"); private set          // app | forward | sim
     var greeting by mutableStateOf(""); private set
-    var areaName by mutableStateOf(""); private set
     var shiftStart by mutableStateOf("07:00"); private set
     var shiftEnd by mutableStateOf("15:00"); private set
     var takeCash by mutableStateOf(true); private set
@@ -37,7 +36,6 @@ object DeskPrefs {
         onboarded = prefs.getBoolean("onboarded", false)
         callRouting = prefs.getString("call_routing", "sim") ?: "sim"
         greeting = prefs.getString("greeting", "") ?: ""
-        areaName = prefs.getString("area_name", "") ?: ""
         shiftStart = prefs.getString("shift_start", "07:00") ?: "07:00"
         shiftEnd = prefs.getString("shift_end", "15:00") ?: "15:00"
         takeCash = prefs.getBoolean("take_cash", true)
@@ -54,11 +52,6 @@ object DeskPrefs {
     fun saveOnboarded(v: Boolean) { onboarded = v; prefs.edit().putBoolean("onboarded", v).apply() }
     fun saveCallRouting(v: String) { callRouting = v; prefs.edit().putString("call_routing", v).apply() }
     fun saveGreeting(v: String) { greeting = v; prefs.edit().putString("greeting", v).apply() }
-    fun saveAreaName(v: String) { areaName = v; prefs.edit().putString("area_name", v).apply() }
-
-    /** The areas this desk covers (none = all areas). Kept in area_name, "|" between names. */
-    val areas: List<String> get() = areaName.split('|').map { it.trim() }.filter { it.isNotEmpty() }
-    fun saveAreas(v: List<String>) = saveAreaName(v.joinToString("|"))
     fun setShift(start: String, end: String) {
         shiftStart = start; shiftEnd = end
         prefs.edit().putString("shift_start", start).putString("shift_end", end).apply()

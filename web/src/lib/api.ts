@@ -52,7 +52,6 @@ export interface AdminRideDetail {
 	id: string;
 	status: string;
 	product_id: string;
-	service_area_name: string;
 	rider_id: string;
 	rider_name: string;
 	rider_phone: string | null;
@@ -129,8 +128,6 @@ export interface AdminOverview {
 	cancelled_rides: number;
 	scheduled_rides: number;
 	gross_fare_cents: number;
-	active_service_areas: number;
-	total_service_areas: number;
 	saved_places: number;
 	emergency_contacts: number;
 	media_total: number;
@@ -218,7 +215,6 @@ export interface AdminRide {
 	driver_id: string | null;
 	status: string;
 	product_id: string;
-	service_area_name: string;
 	rider_name: string;
 	driver_name: string | null;
 	pickup_name: string;
@@ -264,7 +260,6 @@ export interface FareOption {
 export interface RideQuote {
 	quote_id: string;
 	expires_in: number;
-	service_area: string;
 	currency: string;
 	distance_meters: number;
 	duration_seconds: number;
@@ -302,54 +297,6 @@ export interface DispatchRequest {
 	driver_id?: string | null;
 	fallback: boolean;
 	wheelchair: boolean;
-}
-
-export interface AdminServiceArea {
-	id: string;
-	name: string;
-	region_code: string;
-	currency: string;
-	timezone: string;
-	active: boolean;
-	rate_count: number;
-	ride_count: number;
-	created_at: string;
-}
-
-export interface AreaRules {
-	max_surge: number;
-	service_fee_bps: number;
-	cancel_fee_max_bps: number;
-	fare_rounding_minor: number;
-	arrive_radius_m: number;
-	dropoff_radius_m: number;
-	reprice_over_pct: number;
-}
-
-export interface RateCard {
-	product_id: string;
-	product_name: string;
-	base_cents: number;
-	per_km_cents: number;
-	per_min_cents: number;
-	minimum_cents: number;
-	booking_fee_cents: number;
-	wait_per_min_cents: number;
-	wait_grace_secs: number;
-	cancel_fee_cents: number;
-	cancel_grace_secs: number;
-	no_show_wait_secs: number;
-	long_pickup_after_secs: number;
-	active: boolean;
-	updated_at: string;
-}
-
-export interface AreaPricing {
-	id: string;
-	name: string;
-	currency: string;
-	rules: AreaRules;
-	rates: RateCard[];
 }
 
 export interface AdminMediaItem {
@@ -809,33 +756,6 @@ export const novaAdminApi = {
 			true,
 		),
 
-	listServiceAreas: () =>
-		requestJson<AdminServiceArea[]>("/v1/admin/service-areas", {}, true),
-
-	toggleServiceArea: (id: string, active: boolean) =>
-		requestJson<void>(
-			`/v1/admin/service-areas/${id}`,
-			{ method: "PATCH", body: JSON.stringify({ active }) },
-			true,
-		),
-
-	getAreaPricing: (id: string) =>
-		requestJson<AreaPricing>(`/v1/admin/service-areas/${id}/pricing`, {}, true),
-
-	updateAreaRules: (id: string, rules: AreaRules, reason: string) =>
-		requestJson<AreaPricing>(
-			`/v1/admin/service-areas/${id}/pricing`,
-			{ method: "PUT", body: JSON.stringify({ ...rules, reason }) },
-			true,
-		),
-
-	updateRateCard: (id: string, card: RateCard, reason: string) =>
-		requestJson<AreaPricing>(
-			`/v1/admin/service-areas/${id}/pricing/${card.product_id}`,
-			{ method: "PUT", body: JSON.stringify({ ...card, reason }) },
-			true,
-		),
-
 	listMedia: () => requestJson<AdminMediaItem[]>("/v1/admin/media", {}, true),
 
 	payments: () => requestJson<AdminPayments>("/v1/admin/payments", {}, true),
@@ -1125,6 +1045,11 @@ export interface PricingRules {
 	service_fee_bps: number;
 	cancel_fee_max_bps: number;
 	fare_rounding_minor: number;
+	timezone: string;
+	reprice_over_pct: number;
+	dropoff_radius_m: number;
+	arrive_radius_m: number;
+	destination_uses_per_day: number;
 }
 export interface PricingCard {
 	product_id: string;
@@ -1146,7 +1071,7 @@ export interface PricingRule {
 	level: PricingLevel;
 	currency: string;
 	own: boolean;
-	source: { level: PricingLevel | "service_area" | "none"; name: string };
+	source: { level: PricingLevel | "none"; name: string };
 	rules: PricingRules;
 	rates: PricingCard[];
 	updated_at: string | null;

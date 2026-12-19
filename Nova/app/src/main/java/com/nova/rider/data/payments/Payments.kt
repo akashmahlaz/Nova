@@ -17,6 +17,13 @@ object Payments {
     var loaded: Boolean by mutableStateOf(false)
         private set
 
+    var lastError: String? by mutableStateOf(null)
+        private set
+
+    private fun recordError(result: Result<*>) {
+        lastError = result.exceptionOrNull()?.message
+    }
+
     /** Trips whose card was declined and still need paying; bookings wait until they're paid. */
     var due: List<NovaApi.Due> by mutableStateOf(emptyList())
         private set
@@ -24,24 +31,36 @@ object Payments {
     val cardsEnabled: Boolean get() = config?.enabled == true
 
     suspend fun refreshDue() {
-        runCatching { NovaApi.paymentsDue() }.onSuccess { due = it }
+        val result = runCatching { NovaApi.paymentsDue() }
+        recordError(result)
+        result.onSuccess { due = it }
     }
 
     /** After PaymentSheet: the server checks the payment with Stripe. */
     suspend fun checkDue(rideId: String) {
-        runCatching { NovaApi.checkDue(rideId) }.onSuccess { due = it }
+        val result = runCatching { NovaApi.checkDue(rideId) }
+        recordError(result)
+        result.onSuccess { due = it }
     }
 
     /** The card the server will charge. */
     val chargedCard: NovaApi.SavedCard? get() = cards.firstOrNull()
 
     suspend fun refresh() {
-        val gotConfig = runCatching { NovaApi.paymentsConfig() }.onSuccess { config = it }.isSuccess
-        val gotCards = if (cardsEnabled) runCatching { NovaApi.paymentMethods() }.onSuccess { cards = it }.isSuccess
-        else { cards = emptyList(); true }
-        // A failed read (no signal at app start) is tried again next time instead of leaving
-        // cards switched off for the whole session.
-        loaded = gotConfig && gotCards
+        lastError = null
+        val configResult = runCatching { NovaApi.paymentsConfig() }
+        recordError(configResult)
+        configResult.onSuccess { config = it }
+
+        val cardsResult = if (configResult.isSuccess && cardsEnabled) {
+            runCatching { NovaApi.paymentMethods() }
+        } else {
+            if (configResult.isSuccess) cards = emptyList()
+            Result.success(emptyList())
+        }
+        recordError(cardsResult)
+        cardsResult.onSuccess { cards = it }
+        loaded = configResult.isSuccess && cardsResult.isSuccess
     }
 
     suspend fun refreshIfNeeded() { if (!loaded) refresh() }
@@ -52,10 +71,20 @@ object Payments {
     /** Card can be picked for a trip in [currency]. */
     fun cardAvailable(currency: String?): Boolean = takesCardsIn(currency) && cards.isNotEmpty()
 
-    suspend fun remove(card: NovaApi.SavedCard): Boolean =
-        runCatching { NovaApi.removePaymentMethod(card.id) }.onSuccess { cards = cards - card }.isSuccess
+    suspend fun remove(card: NovaApi.SavedCard): Boolean {
+        val result = runCatching { NovaApi.removePaymentMethod(card.id) }
+        recordError(result)
+        result.onSuccess { cards = cards - card }
+        return result.isSuccess
+    }
 
-    fun clear() { config = null; cards = emptyList(); due = emptyList(); loaded = false }
+    fun clear() {
+        config = null
+        cards = emptyList()
+        due = emptyList()
+        loaded = false
+        lastError = null
+    }
 
     /** "Visa •••• 4242". */
     fun label(card: NovaApi.SavedCard): String =

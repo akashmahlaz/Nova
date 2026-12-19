@@ -630,8 +630,7 @@ async fn driver_ride(st: &AppState, driver: Uuid, id: Option<Uuid>) -> Result<Op
                 CASE WHEN r.dispatched_by IS NOT NULL THEN 'Nova dispatch'
                      WHEN r.passenger_name IS NOT NULL THEN u.first_name END AS booked_by,
                 r.accepted_at, r.arrived_at, r.started_at, r.completed_at,
-                COALESCE(c.no_show_wait_secs, f.no_show_wait_secs) AS no_show_wait_secs,
-                COALESCE(c.wait_grace_secs, f.wait_grace_secs) AS wait_grace_secs,
+                c.no_show_wait_secs, c.wait_grace_secs,
                 r.driver_earnings_cents, r.fare_basis,
                 r.dispatched_by IS NOT NULL AS dispatched_by_admin, r.dispatch_note,
                 r.trip_pin IS NOT NULL AS pin_required,
@@ -640,7 +639,6 @@ async fn driver_ride(st: &AppState, driver: Uuid, id: Option<Uuid>) -> Result<Op
          JOIN ride_products p ON p.id = r.product_id
          JOIN users u ON u.id = r.rider_id
          LEFT JOIN ride_rate_cards c ON c.ride_id = r.id
-         LEFT JOIN fare_rates f ON f.service_area_id = r.service_area_id AND f.product_id = r.product_id
          WHERE r.driver_id = $1 AND (($2::uuid IS NULL AND r.status IN {ACTIVE}) OR r.id = $2)
          LIMIT 1"
     ))
@@ -1636,16 +1634,13 @@ async fn destination(st: &AppState, driver: Uuid) -> Result<Option<Destination>,
     .await?)
 }
 
-/// Destination sets left today: the limit of the area the driver is in (2 by default), counted
-/// from local midnight in that area.
+/// Destination sets left today: the limit of the pricing rule covering the driver (2 by default),
+/// counted from local midnight in that rule's timezone.
 async fn destination_uses_left(st: &AppState, driver: Uuid) -> Result<i64, ApiError> {
     let here = last_location(st, driver).await;
     let (limit, tz): (i32, String) = match here {
-        Some((lat, lng)) => match crate::geo::area_at(st, crate::geo::google::LatLng { lat, lng }).await? {
-            Some(area) => sqlx::query_as("SELECT destination_uses_per_day, timezone FROM service_areas WHERE id = $1")
-                .bind(area.id)
-                .fetch_one(&st.pool)
-                .await?,
+        Some((lat, lng)) => match crate::geo_pricing::market_at(st, crate::geo::google::LatLng { lat, lng }).await? {
+            Some(market) => (market.destination_uses_per_day, market.timezone),
             None => (2, "UTC".into()),
         },
         None => (2, "UTC".into()),

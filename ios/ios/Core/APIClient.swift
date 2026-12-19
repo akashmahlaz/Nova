@@ -20,7 +20,7 @@ nonisolated struct APIError: Error, LocalizedError, Equatable {
         case "invalid_phone": "Enter a valid New Zealand mobile number."
         case "rate_limited", "http_429": "Please wait a moment before trying again."
         case "quote_expired": "That fare has expired. We'll get you a new one."
-        case "outside_service_area": "Nova doesn't cover that area yet."
+        case "outside_service_area": "Nova isn't available at this pickup yet."
         case "ride_active": "You already have a ride in progress."
         case "chat_closed": "Messages open once a driver accepts your ride."
         case "no_saved_card": "Add a card in Wallet before you book."

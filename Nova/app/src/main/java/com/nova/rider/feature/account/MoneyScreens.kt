@@ -465,7 +465,7 @@ fun WalletScreen(nav: Navigator) {
                 }
             }
         }
-        message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)) }
+        (message ?: payments.lastError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)) }
         SectionLabel("Payment methods", Modifier.padding(horizontal = 4.dp))
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val cards = payments.cards
@@ -538,7 +538,7 @@ fun WalletScreen(nav: Navigator) {
 private fun rememberAddCardSheet(onDone: (message: String?, saved: Boolean) -> Unit): suspend () -> Unit {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val sheet = com.stripe.android.paymentsheet.rememberPaymentSheet { result ->
+    val paymentResultCallback by androidx.compose.runtime.rememberUpdatedState<(com.stripe.android.paymentsheet.PaymentSheetResult) -> Unit>({ result ->
         when (result) {
             is com.stripe.android.paymentsheet.PaymentSheetResult.Completed -> scope.launch {
                 com.nova.rider.data.payments.Payments.refresh()
@@ -555,7 +555,8 @@ private fun rememberAddCardSheet(onDone: (message: String?, saved: Boolean) -> U
                 onDone(result.error.localizedMessage ?: "Couldn't save the card. Try again.", false)
             }
         }
-    }
+    })
+    val sheet = com.stripe.android.paymentsheet.PaymentSheet.Builder(paymentResultCallback).build()
     return remember@{
         val setup = runCatching { NovaApi.paymentsSetup() }
         setup.onFailure {

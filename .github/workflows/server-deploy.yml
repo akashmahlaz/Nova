@@ -152,14 +152,10 @@ jobs:
           IMAGE: ${{ steps.ecr.outputs.registry }}/nova-server:${{ github.sha }}
         run: |
           set -euo pipefail
-          # Ship the deploy files, seed SQL and GeoNames loader from this commit, then run deploy.sh.
+          # Ship the deploy files and GeoNames loader from this commit, then run deploy.sh.
           cmds=()
           for f in docker-compose.yml Caddyfile deploy.sh; do
             cmds+=("echo '$(base64 -w0 "server/deploy/$f")' | base64 -d > /opt/nova/$f")
-          done
-          cmds+=("mkdir -p /opt/nova/seeds")
-          for f in server/seeds/prod_*.sql; do
-            cmds+=("echo '$(base64 -w0 "$f")' | base64 -d > /opt/nova/seeds/$(basename "$f")")
           done
           cmds+=("echo '$(base64 -w0 server/scripts/load_geonames.sh)' | base64 -d > /opt/nova/load_geonames.sh")
           cmds+=("chmod 755 /opt/nova/deploy.sh /opt/nova/load_geonames.sh" "/opt/nova/deploy.sh $IMAGE")

@@ -87,7 +87,6 @@ nonisolated struct RideOption: Codable, Hashable, Sendable, Identifiable {
 nonisolated struct Quote: Codable, Sendable {
     var quoteId: String
     var expiresIn: Int?
-    var serviceArea: String?
     var currency: String?
     var distanceMeters: Int?
     var durationSeconds: Int?

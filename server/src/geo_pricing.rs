@@ -267,7 +267,7 @@ pub async fn resolve(st: &AppState, level: &str, id: &str) -> Result<Place, ApiE
         center_lng: row.center_lng.or(row.probe_lng).unwrap_or(0.0),
         bounds: row.bounds(),
     };
-    if row.resolved_at.is_some() {
+    if row.resolved_at.is_some() && row.google_place_id.is_some() {
         return Ok(out);
     }
     let (Some(lat), Some(lng)) = (row.probe_lat, row.probe_lng) else {
@@ -439,18 +439,42 @@ pub struct Card {
     active: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, FromRow)]
+#[derive(Serialize, Clone)]
 pub struct Rules {
     max_surge: f64,
     service_fee_bps: i32,
     cancel_fee_max_bps: i32,
     fare_rounding_minor: i32,
+    timezone: String,
+    reprice_over_pct: i32,
+    dropoff_radius_m: i32,
+    arrive_radius_m: i32,
+    destination_uses_per_day: i32,
+}
+
+/// Market fields are optional in requests so older admin clients keep working; omitted fields
+/// preserve the existing rule's value on update and fall back to the defaults on insert.
+#[derive(Deserialize)]
+struct RulesInput {
+    max_surge: f64,
+    service_fee_bps: i32,
+    cancel_fee_max_bps: i32,
+    fare_rounding_minor: i32,
+    #[serde(default)]
+    timezone: Option<String>,
+    #[serde(default)]
+    reprice_over_pct: Option<i32>,
+    #[serde(default)]
+    dropoff_radius_m: Option<i32>,
+    #[serde(default)]
+    arrive_radius_m: Option<i32>,
+    #[serde(default)]
+    destination_uses_per_day: Option<i32>,
 }
 
 #[derive(Serialize)]
 struct Source {
-    /// "country" | "state" | "city" | "zone", or "service_area" when only the old area card
-    /// exists, or "none".
+    /// "country" | "state" | "city" | "zone" | "none".
     level: String,
     name: String,
 }
@@ -476,6 +500,11 @@ struct RuleRow {
     service_fee_bps: i32,
     cancel_fee_max_bps: i32,
     fare_rounding_minor: i32,
+    timezone: String,
+    reprice_over_pct: i32,
+    dropoff_radius_m: i32,
+    arrive_radius_m: i32,
+    destination_uses_per_day: i32,
     updated_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -490,7 +519,8 @@ const CARD_COLS: &str = "p.id AS product_id, p.name AS product_name,
 /// Rules along the path, most specific first.
 async fn chain(st: &AppState, t: &Target) -> Result<Vec<RuleRow>, ApiError> {
     Ok(sqlx::query_as::<_, RuleRow>(
-        "SELECT id, scope_level, max_surge, service_fee_bps, cancel_fee_max_bps, fare_rounding_minor, updated_at
+        "SELECT id, scope_level, max_surge, service_fee_bps, cancel_fee_max_bps, fare_rounding_minor,
+                timezone, reprice_over_pct, dropoff_radius_m, arrive_radius_m, destination_uses_per_day, updated_at
          FROM geo_pricing_rules
          WHERE active AND (
               (scope_level = 'zone' AND h3_index = $4)
@@ -547,44 +577,42 @@ async fn rule_at(st: &AppState, t: &Target) -> Result<RuleRes, ApiError> {
                 service_fee_bps: r.service_fee_bps,
                 cancel_fee_max_bps: r.cancel_fee_max_bps,
                 fare_rounding_minor: r.fare_rounding_minor,
+                timezone: r.timezone.clone(),
+                reprice_over_pct: r.reprice_over_pct,
+                dropoff_radius_m: r.dropoff_radius_m,
+                arrive_radius_m: r.arrive_radius_m,
+                destination_uses_per_day: r.destination_uses_per_day,
             },
             rates,
             updated_at: Some(r.updated_at),
         });
     }
-    // Nothing set on this path yet: start from an operating area's card in this country, so the
-    // form opens on today's real prices rather than zeros.
-    let area: Option<(Uuid, String, Rules)> = sqlx::query_as::<_, (Uuid, String, f64, i32, i32, i32)>(
-        "SELECT id, name, max_surge, service_fee_bps, cancel_fee_max_bps, fare_rounding_minor
-         FROM service_areas WHERE upper(region_code) = $1 ORDER BY name LIMIT 1",
-    )
-    .bind(&t.country)
-    .fetch_optional(&st.pool)
-    .await?
-    .map(|(id, name, max_surge, service_fee_bps, cancel_fee_max_bps, fare_rounding_minor)| {
-        (id, name, Rules { max_surge, service_fee_bps, cancel_fee_max_bps, fare_rounding_minor })
-    });
-    let (source, rules, rates) = match area {
-        Some((id, name, rules)) => {
-            let rates = sqlx::query_as::<_, Card>(&format!(
-                "SELECT {CARD_COLS} FROM ride_products p LEFT JOIN fare_rates f ON f.product_id = p.id AND f.service_area_id = $1 ORDER BY p.sort_order"
-            ))
-            .bind(id)
-            .fetch_all(&st.pool)
-            .await?;
-            (Source { level: "service_area".into(), name }, rules, rates)
-        }
-        None => {
-            let rates = sqlx::query_as::<_, Card>(&format!(
-                "SELECT {CARD_COLS} FROM ride_products p LEFT JOIN geo_fare_rates f ON false ORDER BY p.sort_order"
-            ))
-            .fetch_all(&st.pool)
-            .await?;
-            let rules = Rules { max_surge: 2.0, service_fee_bps: 2000, cancel_fee_max_bps: 10000, fare_rounding_minor: 1 };
-            (Source { level: "none".into(), name: String::new() }, rules, rates)
-        }
+    // Nothing set on this path yet: show an empty card with sensible market defaults.
+    let rates = sqlx::query_as::<_, Card>(&format!(
+        "SELECT {CARD_COLS} FROM ride_products p LEFT JOIN geo_fare_rates f ON false ORDER BY p.sort_order"
+    ))
+    .fetch_all(&st.pool)
+    .await?;
+    let rules = Rules {
+        max_surge: 2.0,
+        service_fee_bps: 2000,
+        cancel_fee_max_bps: 10000,
+        fare_rounding_minor: 1,
+        timezone: "UTC".into(),
+        reprice_over_pct: 25,
+        dropoff_radius_m: 500,
+        arrive_radius_m: 320,
+        destination_uses_per_day: 2,
     };
-    Ok(RuleRes { level: t.level, currency, own: false, source, rules, rates, updated_at: None })
+    Ok(RuleRes {
+        level: t.level,
+        currency,
+        own: false,
+        source: Source { level: "none".into(), name: String::new() },
+        rules,
+        rates,
+        updated_at: None,
+    })
 }
 
 #[derive(Deserialize)]
@@ -594,17 +622,24 @@ struct PutRule {
     /// Zone level only: apply the same prices to all these zones of the city at once.
     #[serde(default)]
     zones: Vec<String>,
-    rules: Rules,
+    rules: RulesInput,
     rates: Vec<Card>,
     reason: String,
 }
 
-fn check(rules: &Rules, rates: &[Card]) -> Result<(), ApiError> {
+fn check(rules: &RulesInput, rates: &[Card]) -> Result<(), ApiError> {
     let ok_rules = (1.0..=5.0).contains(&rules.max_surge)
         && (0..=5000).contains(&rules.service_fee_bps)
         && (0..=10000).contains(&rules.cancel_fee_max_bps)
         && (1..=100_000).contains(&rules.fare_rounding_minor);
-    if !ok_rules {
+    let ok_market = rules.timezone.as_deref().is_none_or(|tz| {
+        let tz = tz.trim();
+        !tz.is_empty() && tz.parse::<chrono_tz::Tz>().is_ok()
+    }) && rules.reprice_over_pct.is_none_or(|v| (5..=200).contains(&v))
+        && rules.dropoff_radius_m.is_none_or(|v| (50..=5_000).contains(&v))
+        && rules.arrive_radius_m.is_none_or(|v| (50..=2_000).contains(&v))
+        && rules.destination_uses_per_day.is_none_or(|v| (0..=100).contains(&v));
+    if !ok_rules || !ok_market {
         return Err(ApiError::BadRequest("invalid_pricing_rules"));
     }
     let money_max = 100_000_000; // 1,000,000.00 in any currency's minor unit
@@ -646,14 +681,15 @@ async fn put_rule(State(st): State<AppState>, headers: HeaderMap, Json(req): Jso
             return Err(ApiError::BadRequest("too_many_zones"));
         }
     }
-    // The Google boundary id is what a pickup is matched on at quote time.
+    // The Google boundary id is what a pickup is matched on at quote time (a country matches by
+    // its country place id too, not unconditionally).
     let place_id = match target.level {
         "state" => resolve(&st, "state", target.state.as_deref().unwrap_or_default()).await?.google_place_id,
         "city" => resolve(&st, "city", &target.city.unwrap_or_default().to_string()).await?.google_place_id,
         "country" => resolve(&st, "country", &target.country).await?.google_place_id,
         _ => None,
     };
-    if matches!(target.level, "state" | "city") && place_id.is_none() {
+    if target.level != "zone" && place_id.is_none() {
         return Err(ApiError::Unavailable("boundary_not_found"));
     }
     let state_name = match &target.state {
@@ -684,16 +720,25 @@ async fn put_rule(State(st): State<AppState>, headers: HeaderMap, Json(req): Jso
     let mut tx = st.pool.begin().await?;
     let mut first_id = None;
     for zone in &zones {
+        let timezone = req.rules.timezone.as_deref().map(str::trim);
         let id: Uuid = sqlx::query_scalar(&format!(
             "INSERT INTO geo_pricing_rules (scope_level, country_iso, state_id, state_name, city_geoname_id, city_name, h3_index,
-                 place_id, currency, max_surge, service_fee_bps, cancel_fee_max_bps, fare_rounding_minor, active, updated_by)
-             VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, ''), $8, $9, $10, $11, $12, $13, true, $14)
+                 place_id, currency, max_surge, service_fee_bps, cancel_fee_max_bps, fare_rounding_minor,
+                 timezone, reprice_over_pct, dropoff_radius_m, arrive_radius_m, destination_uses_per_day, active, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, ''), $8, $9, $10, $11, $12, $13,
+                 COALESCE($15::text, 'UTC'), COALESCE($16::int, 25), COALESCE($17::int, 500),
+                 COALESCE($18::int, 320), COALESCE($19::int, 2), true, $14)
              ON CONFLICT {conflict} DO UPDATE SET
                  active = true, place_id = COALESCE(EXCLUDED.place_id, geo_pricing_rules.place_id), currency = EXCLUDED.currency,
                  state_id = EXCLUDED.state_id, state_name = EXCLUDED.state_name,
                  city_geoname_id = EXCLUDED.city_geoname_id, city_name = EXCLUDED.city_name,
                  max_surge = EXCLUDED.max_surge, service_fee_bps = EXCLUDED.service_fee_bps,
                  cancel_fee_max_bps = EXCLUDED.cancel_fee_max_bps, fare_rounding_minor = EXCLUDED.fare_rounding_minor,
+                 timezone = COALESCE($15::text, geo_pricing_rules.timezone),
+                 reprice_over_pct = COALESCE($16::int, geo_pricing_rules.reprice_over_pct),
+                 dropoff_radius_m = COALESCE($17::int, geo_pricing_rules.dropoff_radius_m),
+                 arrive_radius_m = COALESCE($18::int, geo_pricing_rules.arrive_radius_m),
+                 destination_uses_per_day = COALESCE($19::int, geo_pricing_rules.destination_uses_per_day),
                  updated_by = EXCLUDED.updated_by, updated_at = now()
              RETURNING id"
         ))
@@ -711,6 +756,11 @@ async fn put_rule(State(st): State<AppState>, headers: HeaderMap, Json(req): Jso
         .bind(req.rules.cancel_fee_max_bps)
         .bind(req.rules.fare_rounding_minor)
         .bind(admin.id)
+        .bind(timezone)
+        .bind(req.rules.reprice_over_pct)
+        .bind(req.rules.dropoff_radius_m)
+        .bind(req.rules.arrive_radius_m)
+        .bind(req.rules.destination_uses_per_day)
         .fetch_one(&mut *tx)
         .await?;
         first_id.get_or_insert(id);
@@ -822,7 +872,8 @@ pub struct GeoRate {
 async fn place_ids_at(st: &AppState, at: LatLng) -> Result<Vec<String>, ApiError> {
     let Ok(ll) = H3LatLng::new(at.lat, at.lng) else { return Ok(Vec::new()) };
     let cell = ll.to_cell(ZONE_RESOLUTION);
-    let key = format!("nova:geo:places:{cell}");
+    // v2: country place ids are included now, so old cached lists are incomplete.
+    let key = format!("nova:geo:places:v2:{cell}");
     let mut redis = st.redis.clone();
     if let Some(hit) = redis.get::<_, Option<String>>(&key).await? {
         return Ok(hit.split(',').filter(|s| !s.is_empty()).map(String::from).collect());
@@ -831,7 +882,7 @@ async fn place_ids_at(st: &AppState, at: LatLng) -> Result<Vec<String>, ApiError
         &st.http,
         maps_key(st)?,
         at,
-        "locality|administrative_area_level_3|administrative_area_level_2|administrative_area_level_1",
+        "country|administrative_area_level_1|administrative_area_level_2|administrative_area_level_3|locality",
     )
     .await?;
     let ids: Vec<String> = areas.into_iter().map(|a| a.place_id).collect();
@@ -839,49 +890,93 @@ async fn place_ids_at(st: &AppState, at: LatLng) -> Result<Vec<String>, ApiError
     Ok(ids)
 }
 
-/// Prices for a pickup from the place rules: per product, the zone's rule if it has one, else
-/// the city's, the state's, then the country's. Empty when no rule covers the pickup or the
-/// rules are in another currency than the area's.
-pub async fn rates_at(st: &AppState, country: &str, currency: &str, at: LatLng) -> Result<Vec<GeoRate>, ApiError> {
-    let country = country.trim().to_ascii_uppercase();
-    // Most countries have no place rules: skip the geocode entirely.
-    let any: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM geo_pricing_rules WHERE active AND country_iso = $1)")
-        .bind(&country)
+#[derive(FromRow)]
+struct MatchedRule {
+    id: Uuid,
+    currency: String,
+    max_surge: f64,
+    destination_uses_per_day: i32,
+    timezone: String,
+}
+
+/// Active pricing rules matching a pickup, most specific first. A zone matches its H3 cell; a
+/// city/state/country matches when its stored Google place id contains the pickup.
+async fn matched_rules(st: &AppState, at: LatLng) -> Result<Vec<MatchedRule>, ApiError> {
+    let any: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM geo_pricing_rules WHERE active)")
         .fetch_one(&st.pool)
         .await?;
     if !any {
         return Ok(Vec::new());
     }
     let zone = H3LatLng::new(at.lat, at.lng).ok().map(|ll| ll.to_cell(ZONE_RESOLUTION).to_string());
+    // Zone rules need no geocode; only places (city/state/country) are matched by Google place id.
     let has_place_rules: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM geo_pricing_rules WHERE active AND country_iso = $1 AND scope_level IN ('state', 'city'))",
+        "SELECT EXISTS (SELECT 1 FROM geo_pricing_rules WHERE active AND scope_level <> 'zone')",
     )
-    .bind(&country)
     .fetch_one(&st.pool)
     .await?;
     let place_ids = if has_place_rules { place_ids_at(st, at).await? } else { Vec::new() };
-    let rows = sqlx::query_as::<_, GeoRate>(
+    Ok(sqlx::query_as::<_, MatchedRule>(
+        "SELECT id, currency, max_surge, destination_uses_per_day, timezone
+         FROM geo_pricing_rules
+         WHERE active AND (
+              (scope_level = 'zone' AND h3_index = $1)
+           OR (scope_level <> 'zone' AND place_id = ANY($2)))
+         ORDER BY CASE scope_level WHEN 'zone' THEN 0 WHEN 'city' THEN 1 WHEN 'state' THEN 2 ELSE 3 END",
+    )
+    .bind(zone)
+    .bind(&place_ids)
+    .fetch_all(&st.pool)
+    .await?)
+}
+
+/// The prices in force at a pickup, or `None` when no active rule covers it (outside service).
+pub struct PickupPricing {
+    pub currency: String,
+    pub rates: Vec<GeoRate>,
+}
+
+pub async fn rates_at(st: &AppState, at: LatLng) -> Result<Option<PickupPricing>, ApiError> {
+    let matched = matched_rules(st, at).await?;
+    let Some(top) = matched.first() else { return Ok(None) };
+    let ids: Vec<Uuid> = matched.iter().map(|r| r.id).collect();
+    let rates = sqlx::query_as::<_, GeoRate>(
         "SELECT * FROM (
              SELECT DISTINCT ON (p.id) g.id AS rule_id, p.id AS product_id, p.name, p.seats, p.description,
                     f.base_cents, f.per_km_cents, f.per_min_cents, f.minimum_cents, f.booking_fee_cents,
                     g.fare_rounding_minor AS rounding_minor, g.max_surge, f.active, p.sort_order
              FROM geo_pricing_rules g
-             JOIN geo_fare_rates f ON f.rule_id = g.id
+             JOIN geo_fare_rates f ON f.rule_id = g.id AND f.active
              JOIN ride_products p ON p.id = f.product_id
-             WHERE g.active AND g.country_iso = $1 AND g.currency = $2 AND (
-                  (g.scope_level = 'zone' AND g.h3_index = $3)
-               OR (g.scope_level IN ('city', 'state') AND g.place_id = ANY($4))
-               OR g.scope_level = 'country')
+             WHERE g.id = ANY($1) AND g.currency = $2
              ORDER BY p.id, CASE g.scope_level WHEN 'zone' THEN 0 WHEN 'city' THEN 1 WHEN 'state' THEN 2 ELSE 3 END
          ) r WHERE r.active ORDER BY r.sort_order",
     )
-    .bind(&country)
-    .bind(currency)
-    .bind(zone)
-    .bind(&place_ids)
+    .bind(&ids)
+    .bind(&top.currency)
     .fetch_all(&st.pool)
     .await?;
-    Ok(rows)
+    Ok(Some(PickupPricing { currency: top.currency.clone(), rates }))
+}
+
+/// Market policy from the most specific rule covering a point (e.g. driver destination limit).
+pub struct MarketInfo {
+    pub timezone: String,
+    pub destination_uses_per_day: i32,
+}
+
+pub async fn market_at(st: &AppState, at: LatLng) -> Result<Option<MarketInfo>, ApiError> {
+    let matched = matched_rules(st, at).await?;
+    Ok(matched.first().map(|r| MarketInfo {
+        timezone: r.timezone.clone(),
+        destination_uses_per_day: r.destination_uses_per_day,
+    }))
+}
+
+/// Lowest surge cap among the rules covering a point; `None` when no rule covers it.
+pub async fn surge_cap_at(st: &AppState, at: LatLng) -> Result<Option<f64>, ApiError> {
+    let matched = matched_rules(st, at).await?;
+    Ok(matched.iter().map(|r| r.max_surge).reduce(f64::min))
 }
 
 #[cfg(test)]
