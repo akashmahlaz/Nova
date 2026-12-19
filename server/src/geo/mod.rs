@@ -571,8 +571,8 @@ async fn quote(
         .ok_or(ApiError::BadRequest("outside_service_area"))?;
 
     // 2. Prices from the place rules (zone -> city -> state -> country, most specific wins per
-    // product). The surge cap is the lowest cap among the matched rules (no hardcoded 3.0 clamp).
-    let surge_cap = pricing.rates.iter().map(|g| g.max_surge).reduce(f64::min).unwrap_or(1.0).max(1.0);
+    // product). The surge cap is the lowest cap among all matched rules.
+    let surge_cap = pricing.surge_cap;
     let geo_rules: Vec<(String, Uuid)> = pricing.rates.iter().map(|g| (g.product_id.clone(), g.rule_id)).collect();
     let rates: Vec<FareRate> = pricing
         .rates

@@ -872,7 +872,6 @@ pub struct GeoRate {
     pub minimum_cents: i32,
     pub booking_fee_cents: i32,
     pub rounding_minor: i32,
-    pub max_surge: f64,
 }
 
 /// Google boundary ids containing a point, cached per zone cell for 30 days (boundaries rarely
@@ -963,12 +962,15 @@ async fn matched_rules(st: &AppState, at: LatLng) -> Result<Vec<MatchedRule>, Ap
 /// The prices in force at a pickup, or `None` when no active rule covers it (outside service).
 pub struct PickupPricing {
     pub currency: String,
+    /// Lowest surge cap among all active rules covering the pickup.
+    pub surge_cap: f64,
     pub rates: Vec<GeoRate>,
 }
 
 pub async fn rates_at(st: &AppState, at: LatLng) -> Result<Option<PickupPricing>, ApiError> {
     let matched = matched_rules(st, at).await?;
     let Some(top) = matched.first() else { return Ok(None) };
+    let surge_cap = matched.iter().map(|r| r.max_surge).reduce(f64::min).unwrap_or(1.0).max(1.0);
     let ids: Vec<Uuid> = matched.iter().map(|r| r.id).collect();
     // Join all rate rows (including active = false) before DISTINCT ON so a more specific rule
     // turning a product off properly overrides an ancestor rule that offers it.
@@ -976,7 +978,7 @@ pub async fn rates_at(st: &AppState, at: LatLng) -> Result<Option<PickupPricing>
         "SELECT * FROM (
              SELECT DISTINCT ON (p.id) g.id AS rule_id, p.id AS product_id, p.name, p.seats, p.description,
                     f.base_cents, f.per_km_cents, f.per_min_cents, f.minimum_cents, f.booking_fee_cents,
-                    g.fare_rounding_minor AS rounding_minor, g.max_surge, f.active, p.sort_order
+                    g.fare_rounding_minor AS rounding_minor, f.active, p.sort_order
              FROM geo_pricing_rules g
              JOIN geo_fare_rates f ON f.rule_id = g.id
              JOIN ride_products p ON p.id = f.product_id
@@ -988,7 +990,7 @@ pub async fn rates_at(st: &AppState, at: LatLng) -> Result<Option<PickupPricing>
     .bind(&top.currency)
     .fetch_all(&st.pool)
     .await?;
-    Ok(Some(PickupPricing { currency: top.currency.clone(), rates }))
+    Ok(Some(PickupPricing { currency: top.currency.clone(), surge_cap, rates }))
 }
 
 /// Market policy from the most specific rule covering a point (e.g. driver destination limit).
