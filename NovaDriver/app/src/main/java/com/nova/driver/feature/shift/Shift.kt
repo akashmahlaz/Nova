@@ -78,8 +78,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -346,7 +347,7 @@ fun OnlineScreen(nav: Navigator) {
 private fun DestinationSheet(onDismiss: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
     val me = DriverStore.me
     val current = me?.destination
     val left = me?.destinationUsesLeft ?: 2
@@ -759,7 +760,7 @@ fun ChatScreen(nav: Navigator) {
 @Composable
 fun CancelTripScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val reasons = listOf("Rider asked me to cancel", "Too many passengers", "Pickup spot feels unsafe", "Vehicle problem", "Something else")
     var reason by rememberSaveable { mutableIntStateOf(-1) }
@@ -1000,7 +1001,7 @@ private val endEarlyReasons = listOf(
 @Composable
 private fun EndEarlySheet(dropoff: String, rider: String, busy: Boolean, onDismiss: () -> Unit, onEnd: (String) -> Unit) {
     val c = MaterialTheme.colorScheme
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
     var pick by rememberSaveable { mutableIntStateOf(-1) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = c.surface) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {

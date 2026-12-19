@@ -24,7 +24,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         com.nova.rider.push.PushChannels.ensure(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
         }
         super.onCreate(savedInstanceState)

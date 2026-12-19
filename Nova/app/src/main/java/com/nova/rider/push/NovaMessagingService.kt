@@ -11,6 +11,8 @@ import com.nova.rider.R
 
 /** Receives FCM messages when the app is in the foreground; background messages are shown by the system. */
 class NovaMessagingService : FirebaseMessagingService() {
+    // Server FCM HTTP v1 payload (server/src/push.rs) targets "token"; keep onNewToken until server migrates to FID.
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
         com.nova.rider.data.push.PushRegistrar.upload(token)
     }

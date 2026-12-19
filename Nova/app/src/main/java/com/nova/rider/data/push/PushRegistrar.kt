@@ -20,6 +20,8 @@ object PushRegistrar {
     fun registerCurrentToken() {
         if (AuthStore.session == null) return
         val messaging = runCatching { FirebaseMessaging.getInstance() }.getOrNull() ?: return
+        // Server FCM HTTP v1 payload (server/src/push.rs) targets "token"; stay on token until server migrates to FID.
+        @Suppress("DEPRECATION")
         messaging.token.addOnCompleteListener { task ->
             val token = runCatching { task.result }.getOrNull() ?: return@addOnCompleteListener
             upload(token)
@@ -37,6 +39,7 @@ object PushRegistrar {
     /** Best-effort removal on logout so another rider signing in on this phone won't get prior pushes. */
     suspend fun unregisterCurrentToken() {
         if (AuthStore.session == null) return
+        @Suppress("DEPRECATION")
         val token = runCatching { FirebaseMessaging.getInstance().token.await() }.getOrNull() ?: return
         withContext(Dispatchers.IO) {
             runCatching { NovaApi.unregisterPushToken(token, "rider") }

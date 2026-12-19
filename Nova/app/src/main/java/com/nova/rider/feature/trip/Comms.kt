@@ -53,8 +53,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -242,7 +243,7 @@ fun CallScreen(nav: Navigator) {
     val ride = TripStore.ride
     val driver = ride?.driver
     val name = driver?.firstName ?: "your driver"
-    val callable = ride != null && ride.status in setOf("accepted", "arriving", "in_progress")
+    val callableRide = ride?.takeIf { it.status in setOf("accepted", "arriving", "in_progress") }
     // The microphone is asked for at the first call (placing or answering one).
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val askMic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
@@ -257,7 +258,7 @@ fun CallScreen(nav: Navigator) {
     // Opening this screen with no call going places one.
     LaunchedEffect(Unit) {
         if (call.phase == com.nova.rider.data.calls.RideCall.Phase.Ended) call.dismiss()
-        if (call.phase == com.nova.rider.data.calls.RideCall.Phase.Idle && callable && ride != null) withMic { call.start(ride.id) }
+        if (call.phase == com.nova.rider.data.calls.RideCall.Phase.Idle && callableRide != null) withMic { call.start(callableRide.id) }
     }
     // After a call ends: show why for a moment, then go back (not when there's something to read).
     LaunchedEffect(call.phase, call.endReason) {
@@ -353,8 +354,8 @@ fun CallScreen(nav: Navigator) {
             ) { Icon(NovaIcons.Endcall, "End call", Modifier.size(32.dp)) }
             else Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NovaOutlinedButton("Close", onClick = { call.dismiss(); nav.back() }, modifier = Modifier.weight(1f))
-                if (callable && ride != null && phase != com.nova.rider.data.calls.RideCall.Phase.Idle) NovaButton(
-                    "Call again", onClick = { call.dismiss(); withMic { call.start(ride.id) } }, modifier = Modifier.weight(1f), height = 56.dp,
+                if (callableRide != null && phase != com.nova.rider.data.calls.RideCall.Phase.Idle) NovaButton(
+                    "Call again", onClick = { call.dismiss(); withMic { call.start(callableRide.id) } }, modifier = Modifier.weight(1f), height = 56.dp,
                 )
             }
         }
@@ -383,7 +384,7 @@ private fun CallToggle(label: String, icon: androidx.compose.ui.graphics.vector.
 fun ShareTripScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
     val context = androidx.compose.ui.platform.LocalContext.current
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val ride = TripStore.ride
     // The ride's public live-tracking link (opens Nova if installed, the web page otherwise).
@@ -496,7 +497,7 @@ fun ShareTripScreen(nav: Navigator) {
 @Composable
 fun CancelRideScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val reasons = listOf("Driver is taking too long", "I changed my plans", "Booked by mistake", "Driver asked me to cancel", "Something else")
     var reason by rememberSaveable { mutableIntStateOf(-1) }
