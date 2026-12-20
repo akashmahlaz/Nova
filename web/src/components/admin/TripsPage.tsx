@@ -153,7 +153,7 @@ export function TripDetail({ rideId, onClose, onChanged }: { rideId: string | nu
         canCancel || canReassign || canRefund ? (
           <>
             {canRefund && <Button onClick={() => setRefunding(true)}>Refund or lower fare</Button>}
-            {canReassign && <Button onClick={() => setReassigning(true)}>Find another driver</Button>}
+            {canReassign && <Button variant="primary" onClick={() => setReassigning(true)}>Find another driver</Button>}
             {canCancel && (
               <Button variant="danger" onClick={() => setCancelling(true)}>
                 Cancel phone booking

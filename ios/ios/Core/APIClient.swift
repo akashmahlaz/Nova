@@ -45,7 +45,11 @@ nonisolated struct APIError: Error, LocalizedError, Equatable {
 final class APIClient {
     static let shared = APIClient()
 
+    #if DEBUG
+    static let baseURL = URL(string: "http://10.237.196.215:3000")!
+    #else
     static let baseURL = URL(string: "https://api.novataxis.co.nz")!
+    #endif
 
     private let session: URLSession
     private var refreshTask: Task<Session, Error>?

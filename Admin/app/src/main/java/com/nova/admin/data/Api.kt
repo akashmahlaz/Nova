@@ -342,6 +342,11 @@ object Api {
     suspend fun logCall(request: LogCallRequest): DeskCall =
         send("POST", "/v1/admin/calls", request, LogCallRequest.serializer(), DeskCall.serializer())
 
+    suspend fun passengers(query: String = "", limit: Int = 60): List<Passenger> =
+        get("/v1/admin/passengers?limit=$limit&q=${enc(query)}", ListSerializer(Passenger.serializer()))
+    suspend fun matchPassengers(phones: List<String>): List<PassengerMatch> =
+        if (phones.isEmpty()) emptyList()
+        else send("POST", "/v1/admin/passengers/match", PassengerMatchRequest(phones.take(500)), PassengerMatchRequest.serializer(), ListSerializer(PassengerMatch.serializer()))
     suspend fun caller(phone: String): CallerInfo = get("/v1/admin/callers?phone=${enc(phone)}", CallerInfo.serializer())
 
     suspend fun sos(all: Boolean = false): List<SosIncident> =

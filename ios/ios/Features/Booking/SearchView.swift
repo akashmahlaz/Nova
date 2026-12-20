@@ -145,6 +145,7 @@ struct SearchView: View {
             }
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Nova.field))

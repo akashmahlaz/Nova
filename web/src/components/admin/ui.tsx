@@ -93,8 +93,8 @@ type ButtonVariant = 'primary' | 'solid' | 'secondary' | 'ghost' | 'danger' | 'd
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary: 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90',
   solid: 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90',
-  secondary: 'border border-input bg-background shadow-xs hover:bg-accent hover:text-accent-foreground',
-  ghost: 'hover:bg-accent hover:text-accent-foreground',
+  secondary: 'border border-input bg-background text-foreground shadow-xs hover:bg-accent hover:text-accent-foreground',
+  ghost: 'text-foreground hover:bg-accent hover:text-accent-foreground',
   danger: 'border border-input bg-background text-destructive shadow-xs hover:bg-destructive/10',
   'danger-solid': 'bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90',
 }

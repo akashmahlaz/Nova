@@ -35,6 +35,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/v1/admin/calls", get(list_calls).post(log_call))
         .route("/v1/admin/callers", get(lookup_caller))
+        .route("/v1/admin/passengers", get(search_passengers))
+        .route("/v1/admin/passengers/match", post(match_passengers))
         .route("/v1/admin/sos", get(list_sos))
         .route("/v1/admin/sos/{id}/close", post(close_sos))
         .route("/v1/admin/lost-items/{id}", patch(update_lost_item))
@@ -290,6 +292,140 @@ async fn lookup_caller(State(st): State<AppState>, headers: HeaderMap, Query(q):
         None => false,
     };
     Ok(Json(CallerInfo { phone_e164: phone, account, trips_count, recent_trips, calls_count, last_call, usual_pickup, open_sos }))
+}
+
+// ---------- passenger directory (booking for someone) ----------
+
+#[derive(Deserialize)]
+pub struct PassengerQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+}
+
+/// One person a dispatcher can book for: a Nova rider account (`kind = "account"`) or someone
+/// who was booked by phone before and has no account (`kind = "guest"`).
+#[derive(Serialize, FromRow)]
+pub struct Passenger {
+    kind: String,
+    user_id: Option<Uuid>,
+    name: String,
+    phone_e164: Option<String>,
+    email: Option<String>,
+    trips_count: i64,
+    last_trip_at: Option<DateTime<Utc>>,
+    usual_pickup: Option<String>,
+}
+
+const PASSENGER_SELECT: &str = "
+WITH accounts AS (
+    SELECT 'account'::text AS kind, u.id AS user_id,
+           trim(concat(u.first_name, ' ', u.last_name)) AS name, u.phone_e164, u.email::text AS email,
+           (SELECT count(*) FROM rides r WHERE r.rider_id = u.id OR r.passenger_user_id = u.id) AS trips_count,
+           (SELECT max(r.created_at) FROM rides r WHERE r.rider_id = u.id OR r.passenger_user_id = u.id) AS last_trip_at,
+           (SELECT r.pickup_name FROM rides r WHERE r.rider_id = u.id OR r.passenger_user_id = u.id
+             GROUP BY r.pickup_name ORDER BY count(*) DESC, max(r.created_at) DESC LIMIT 1) AS usual_pickup,
+           u.created_at AS seen_at
+    FROM users u
+    WHERE u.role = 'rider' AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+),
+guests AS (
+    SELECT 'guest'::text AS kind, NULL::uuid AS user_id,
+           coalesce((array_agg(r.passenger_name ORDER BY r.created_at DESC) FILTER (WHERE coalesce(r.passenger_name, '') <> ''))[1], '') AS name,
+           r.passenger_phone AS phone_e164, NULL::text AS email,
+           count(*) AS trips_count, max(r.created_at) AS last_trip_at,
+           mode() WITHIN GROUP (ORDER BY r.pickup_name) AS usual_pickup,
+           max(r.created_at) AS seen_at
+    FROM rides r
+    WHERE r.passenger_phone IS NOT NULL AND r.passenger_user_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.phone_e164 = r.passenger_phone)
+    GROUP BY r.passenger_phone
+),
+everyone AS (SELECT * FROM accounts UNION ALL SELECT * FROM guests)
+SELECT kind, user_id, name, phone_e164, email, trips_count, last_trip_at, usual_pickup FROM everyone";
+
+/// Searches Nova rider accounts and past phone passengers by name, phone digits or email.
+/// With no query it returns the most recently active people first.
+async fn search_passengers(State(st): State<AppState>, headers: HeaderMap, Query(q): Query<PassengerQuery>) -> Result<Json<Vec<Passenger>>, ApiError> {
+    require_admin(&st, &headers).await?;
+    let limit = q.limit.unwrap_or(60).clamp(1, 200);
+    let text = clean(q.q.as_deref().unwrap_or(""), 60);
+    let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+    let like = format!("%{}%", text.to_lowercase());
+    let digits_like = if digits.len() >= 3 { Some(format!("%{digits}%")) } else { None };
+    let rows = sqlx::query_as::<_, Passenger>(&format!(
+        "{PASSENGER_SELECT}
+         WHERE $1 = '%%'
+            OR lower(name) LIKE $1
+            OR lower(coalesce(email, '')) LIKE $1
+            OR ($2::text IS NOT NULL AND regexp_replace(coalesce(phone_e164, ''), '[^0-9]', '', 'g') LIKE $2)
+         ORDER BY last_trip_at DESC NULLS LAST, seen_at DESC
+         LIMIT $3"
+    ))
+    .bind(&like)
+    .bind(digits_like)
+    .bind(limit)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[derive(Deserialize)]
+pub struct MatchReq {
+    phones: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct PassengerMatch {
+    /// The number exactly as the phone sent it, so the app can map results back to its rows.
+    raw: String,
+    #[serde(flatten)]
+    passenger: Passenger,
+}
+
+/// Matches numbers from the dispatcher's call log or contacts against Nova accounts and past
+/// phone passengers. Numbers that match nobody are left out.
+async fn match_passengers(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<MatchReq>) -> Result<Json<Vec<PassengerMatch>>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    let region = admin_phone_region(&st, admin.id).await;
+    let mut raws = Vec::new();
+    let mut e164s = Vec::new();
+    for raw in req.phones.iter().take(500) {
+        if let Some(p) = desk_phone(raw, region) {
+            raws.push(raw.clone());
+            e164s.push(p);
+        }
+    }
+    if e164s.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let mut unique = e164s.clone();
+    unique.sort();
+    unique.dedup();
+    let rows = sqlx::query_as::<_, Passenger>(&format!(
+        "{PASSENGER_SELECT} WHERE phone_e164 = ANY($1) ORDER BY (kind = 'account') DESC"
+    ))
+    .bind(&unique)
+    .fetch_all(&st.pool)
+    .await?;
+    let mut out = Vec::new();
+    for (raw, e164) in raws.into_iter().zip(e164s) {
+        if let Some(p) = rows.iter().find(|p| p.phone_e164.as_deref() == Some(e164.as_str())) {
+            out.push(PassengerMatch {
+                raw,
+                passenger: Passenger {
+                    kind: p.kind.clone(),
+                    user_id: p.user_id,
+                    name: p.name.clone(),
+                    phone_e164: p.phone_e164.clone(),
+                    email: p.email.clone(),
+                    trips_count: p.trips_count,
+                    last_trip_at: p.last_trip_at,
+                    usual_pickup: p.usual_pickup.clone(),
+                },
+            });
+        }
+    }
+    Ok(Json(out))
 }
 
 // ---------- SOS ----------

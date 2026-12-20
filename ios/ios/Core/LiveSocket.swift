@@ -39,7 +39,7 @@ final class LiveSocket {
         wanted = true
         guard task == nil, let token = SessionStore.shared.accessToken else { return }
         var url = URLComponents(url: APIClient.baseURL, resolvingAgainstBaseURL: false)!
-        url.scheme = "wss"
+        url.scheme = APIClient.baseURL.scheme == "https" ? "wss" : "ws"
         url.path = "/v1/ws"
         var request = URLRequest(url: url.url!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
