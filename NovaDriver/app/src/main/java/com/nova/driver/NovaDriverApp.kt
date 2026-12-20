@@ -125,9 +125,22 @@ fun NovaDriverApp(
     LaunchedEffect(AuthStore.session == null) {
         if (AuthStore.session == null && backStack.lastOrNull() !in setOf(Splash, Welcome, SignUp, Login, Otp, Help)) nav.reset(Welcome)
     }
-    LaunchedEffect(pushEvent, AuthStore.session != null) {
+    // Any incoming trip offer opens Request immediately from any signed-in screen (never racing Splash).
+    LaunchedEffect(DriverStore.state.offer?.offerId, backStack.lastOrNull()) {
+        val top = backStack.lastOrNull()
+        if (DriverStore.state.offer != null && DriverStore.state.ride == null &&
+            top != null &&
+            top !in setOf(Splash, Welcome, SignUp, Login, Otp, Vehicle, Documents, Bank, Pending, Request, Call) &&
+            top !is Scan
+        ) {
+            nav.go(Request)
+        }
+    }
+    LaunchedEffect(pushEvent, AuthStore.session != null, backStack.lastOrNull() == Splash) {
         val event = pushEvent ?: return@LaunchedEffect
         if (AuthStore.session == null) return@LaunchedEffect
+        // Wait for Splash to finish routing so it never wipes the destination pushed from a notification tap.
+        if (backStack.lastOrNull() == Splash) return@LaunchedEffect
         when (event) {
             "offer" -> {
                 runCatching { DriverStore.refreshState() }

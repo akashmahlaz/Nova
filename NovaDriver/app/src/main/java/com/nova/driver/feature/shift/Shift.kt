@@ -451,9 +451,17 @@ fun RequestScreen(nav: Navigator) {
     val offer = DriverStore.state.offer
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val total = (offer?.offerSeconds ?: 15).coerceAtLeast(1)
-    // Time left comes from the server (expires_in_ms), so the phone's clock can't cheat it.
-    var left by remember(offer?.offerId) { mutableIntStateOf(((offer?.expiresInMs ?: 0L) / 1000).toInt().coerceIn(0, total)) }
+    val total = (offer?.offerSeconds ?: 25).coerceAtLeast(1)
+    // Time left comes from the server (expires_in_ms); track against monotonic elapsedRealtime so
+    // backgrounding never drifts and sub-second remainders never truncate prematurely to 0.
+    val initialLeft = remember(offer?.offerId) {
+        val ms = offer?.expiresInMs ?: 0L
+        if (ms <= 0L) 0 else ((ms + 999L) / 1000L).toInt().coerceIn(1, total)
+    }
+    var left by remember(offer?.offerId) { mutableIntStateOf(initialLeft) }
+    val deadlineMs = remember(offer?.offerId) {
+        android.os.SystemClock.elapsedRealtime() + (offer?.expiresInMs ?: 0L).coerceAtLeast(0L)
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     LaunchedEffect(offer?.offerId) {
@@ -466,7 +474,13 @@ fun RequestScreen(nav: Navigator) {
                 delay(600); tone.release()
             }
         }
-        while (left > 0) { delay(1000); left-- }
+        while (true) {
+            val remainMs = deadlineMs - android.os.SystemClock.elapsedRealtime()
+            if (remainMs <= 0L) break
+            left = ((remainMs + 999L) / 1000L).toInt().coerceIn(1, total)
+            delay(250L)
+        }
+        left = 0
         DriverStore.dropOffer(offer.offerId)
         nav.replaceTop(Online) // timed out → keep looking
     }

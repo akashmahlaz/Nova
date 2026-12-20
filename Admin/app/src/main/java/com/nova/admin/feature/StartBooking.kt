@@ -76,6 +76,21 @@ fun StartBookingScreen() {
 
     val riders = rememberLoad { Api.users().filter { it.role == "rider" } }
 
+    // Warm the dispatcher's current GPS fix and nearby landmarks while they pick a passenger,
+    // so the Pickup screen can auto-fill their current location immediately.
+    LaunchedEffect(Unit) {
+        if (com.nova.admin.platform.hasLocationPermission(context)) {
+            val loc = com.nova.admin.platform.currentDeviceLocation(context)
+            if (loc != null) {
+                CallDraft.deviceLocation = loc
+                if (CallDraft.nearbyPlaces.isEmpty()) {
+                    runCatching { Api.nearbyPlaces(loc.lat, loc.lng) }
+                        .onSuccess { if (it.isNotEmpty()) CallDraft.nearbyPlaces = it }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(hasPerm) {
         if (hasPerm) {
             loadingContacts = true
@@ -138,18 +153,20 @@ fun StartBookingScreen() {
     val canContinue = phone.count { it.isDigit() } >= 7 || name.trim().length >= 2
 
     NdPage(top = 44.dp, gap = 12.dp, bottomSpace = 40.dp) {
-        NdBackHeader("New booking", "Step 1 of 3 · Passenger & sender", onBack = { nav.back() })
+        NdBackHeader("New booking", "Choose a passenger to begin", onBack = { nav.back() })
+        BookingSteps(step = 1)
 
         // Manual entry / selected passenger card
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Nd.card).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Nd.card).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            NdInputField("Passenger / caller name", name, { name = it.take(60) }, "Who is riding?", NdIcons.person)
-            NdInputField("Phone number", phone, { phone = it.take(20) }, "021 … or landline", NdIcons.phone, type = KeyboardType.Phone)
-            NdInputField("Booked by / sender (optional)", bookedBy, { bookedBy = it.take(60) }, "Hotel desk, family member…", NdIcons.people)
+            NdLabel("Passenger details")
+            NdInputField("Passenger name", name, { name = it.take(60) }, "Full name", NdIcons.person)
+            NdInputField("Phone number", phone, { phone = it.take(20) }, "Mobile or landline", NdIcons.phone, type = KeyboardType.Phone)
+            NdInputField("Booked by (optional)", bookedBy, { bookedBy = it.take(60) }, "Hotel desk, family, reception…", NdIcons.people)
             NdButton(
-                "Next: Pickup & drop-off",
+                "Continue to route",
                 onClick = { proceed(name.ifBlank { phone }, phone, bookedBy) },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 height = 54.dp,

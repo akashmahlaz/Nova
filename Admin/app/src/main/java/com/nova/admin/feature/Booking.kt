@@ -6,6 +6,7 @@
 
 package com.nova.admin.feature
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -43,7 +44,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +65,8 @@ import com.nova.admin.platform.DeskWatcher
 import com.nova.admin.platform.InCall
 import com.nova.admin.platform.Net
 import com.nova.admin.platform.Phone
+import com.nova.admin.platform.currentDeviceLocation
+import com.nova.admin.platform.hasLocationPermission
 import com.nova.admin.ui.AdminDriversMap
 import com.nova.admin.ui.components.rememberRunner
 import com.nova.admin.ui.nd.*
@@ -98,14 +100,40 @@ private fun rememberHangUp(): () -> Unit {
     }
 }
 
+/** 3-step progress indicator shared across StartBooking, Pickup/Route, and Dispatch. */
+@Composable
+internal fun BookingSteps(step: Int, modifier: Modifier = Modifier) {
+    val steps = listOf(1 to "Passenger", 2 to "Route & fare", 3 to "Dispatch")
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        steps.forEach { (num, label) ->
+            val done = num < step
+            val active = num == step
+            val bg = when {
+                active -> Nd.coral
+                done -> Nd.greenSoft
+                else -> Nd.field
+            }
+            val ink = when {
+                active -> Nd.white
+                done -> Nd.greenInk
+                else -> Nd.inkSoft
+            }
+            Row(
+                Modifier.weight(1f).height(34.dp).clip(CircleShape).background(bg).padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (done) NdIcon(NdIcons.check, 13.dp, ink, 2.8f)
+                else T("$num", nd(12, 1000, ink))
+                T(label, nd(12, if (active) 900 else 800, ink), ellipsis = true)
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The call bar at the top of the booking screens: who you're talking to, mute, speaker, hang up.
 
-/**
- * [big] is the call sheet's 60 dp bar (mint dot with a ring, plain buttons), otherwise the 56 dp
- * bar (green pulsing dot, round tinted buttons). Android doesn't let another app hold a phone
- * call, so the speaker takes the hold button's place.
- */
 @Composable
 fun NdCallBar(
     name: String,
@@ -221,15 +249,79 @@ fun PickupScreen(key: Pickup) {
     var results by remember { mutableStateOf<List<PlaceSuggestion>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    var hasLocPerm by remember { mutableStateOf(hasLocationPermission(context)) }
+    var locating by remember { mutableStateOf(false) }
+    var currentPlace by remember { mutableStateOf<PlaceDetails?>(null) }
+    var autoFilledName by remember(key.field) { mutableStateOf<String?>(null) }
+    var nearby by remember { mutableStateOf(CallDraft.nearbyPlaces) }
+    var askedPermOnce by rememberSaveable { mutableStateOf(false) }
+
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    LaunchedEffect(query) {
-        if (query.trim().length < 2) { results = emptyList(); return@LaunchedEffect }
+    val locPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        hasLocPerm = granted[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    }
+
+    // Request location permission automatically once on entry so pickup auto-fills and nearby places load.
+    LaunchedEffect(Unit) {
+        if (!hasLocPerm && !askedPermOnce) {
+            askedPermOnce = true
+            runCatching {
+                locPermLauncher.launch(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                )
+            }
+        }
+    }
+
+    // Resolve current GPS position -> auto-fill pickup (if empty) + load nearest landmarks.
+    LaunchedEffect(hasLocPerm, key.field) {
+        if (!hasLocPerm) return@LaunchedEffect
+        locating = true
+        val loc = currentDeviceLocation(context) ?: CallDraft.deviceLocation
+        if (loc != null) {
+            CallDraft.deviceLocation = loc
+            if (isPickup) {
+                runCatching { Api.reverseGeocode(loc.lat, loc.lng) }.onSuccess { place ->
+                    currentPlace = place
+                    if (CallDraft.pickup == null && CallDraft.seedPickup.isBlank() && query.isBlank()) {
+                        CallDraft.pickup = place
+                        query = place.name
+                        autoFilledName = place.name
+                    }
+                }
+            }
+            if (nearby.isEmpty()) {
+                runCatching { Api.nearbyPlaces(loc.lat, loc.lng) }.onSuccess { list ->
+                    nearby = list
+                    CallDraft.nearbyPlaces = list
+                }
+            }
+        }
+        locating = false
+    }
+
+    // Focus the search field when picking drop-off or when pickup isn't auto-filled.
+    LaunchedEffect(key.field) {
+        if (!isPickup || seed.isNotBlank()) runCatching { focus.requestFocus() }
+    }
+
+    LaunchedEffect(query, CallDraft.deviceLocation) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2 || (autoFilledName != null && trimmed == autoFilledName)) {
+            results = emptyList()
+            return@LaunchedEffect
+        }
         delay(280)
         searching = true
         try {
-            val near = CallDraft.pickup?.let { LatLng(it.lat, it.lng) }
-            results = Api.searchPlaces(query.trim(), CallDraft.placesSession, near)
+            val near = if (isPickup) {
+                CallDraft.deviceLocation ?: CallDraft.pickup?.let { LatLng(it.lat, it.lng) }
+            } else {
+                CallDraft.pickup?.let { LatLng(it.lat, it.lng) } ?: CallDraft.deviceLocation
+            }
+            results = Api.searchPlaces(trimmed, CallDraft.placesSession, near)
             error = null
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -237,24 +329,44 @@ fun PickupScreen(key: Pickup) {
         }
         searching = false
     }
-    fun choose(s: PlaceSuggestion) = run.run {
-        val place = Api.placeDetails(s.placeId, CallDraft.placesSession)
-        CallDraft.newPlacesSession()
-        if (isPickup) { CallDraft.pickup = place; CallDraft.seedPickup = "" } else { CallDraft.dropoff = place; CallDraft.seedDropoff = "" }
+
+    fun selectPlace(place: PlaceDetails) {
+        if (isPickup) {
+            CallDraft.pickup = place
+            CallDraft.seedPickup = ""
+        } else {
+            CallDraft.dropoff = place
+            CallDraft.seedDropoff = ""
+        }
         CallDraft.quote = null
         if (isPickup && CallDraft.dropoff == null) nav.replaceTop(Pickup("dropoff")) else nav.backToOrReplace(CallSheet)
     }
+
+    fun choose(s: PlaceSuggestion) = run.run {
+        val place = Api.placeDetails(s.placeId, CallDraft.placesSession)
+        CallDraft.newPlacesSession()
+        selectPlace(place)
+    }
+
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { query = it.take(80) }
+        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
+            autoFilledName = null
+            query = it.take(80)
+        }
     }
     val phone = CallDraft.callerPhone
     val usual = CallDraft.caller?.recentTrips.orEmpty().flatMap { listOf(it.pickupName, it.dropoffName) }.filter { it.isNotBlank() }.distinct().take(4)
     val chosen = if (isPickup) CallDraft.pickup else CallDraft.dropoff
     val hangUp = rememberHangUp()
+
     PickupContent(
         name = callerTitle(), clock = callClock(), live = CallDraft.callStartedAt > 0,
         isPickup = isPickup, first = Fmt.firstName(CallDraft.callerName.ifBlank { "them" }),
-        query = query, onQuery = { query = it.take(80) },
+        query = query,
+        onQuery = {
+            autoFilledName = null
+            query = it.take(80)
+        },
         searching = searching, error = error, results = results, usual = usual,
         sayBack = results.firstOrNull()?.let { sayBack(it.primaryText, it.secondaryText) } ?: chosen?.let { sayBack(it.name, it.address) },
         canText = phone.isNotBlank() && !Fmt.isLandline(phone),
@@ -271,7 +383,39 @@ fun PickupScreen(key: Pickup) {
         onTextLink = {
             Phone.text(context, phone, "Hi, it's Nova Taxis. To show us where you are, open Google Maps, tap the blue dot, then Share, and send it to this number.")
         },
-        onUsual = { query = it },
+        onUsual = { autoFilledName = null; query = it },
+        currentPlace = currentPlace ?: if (isPickup) CallDraft.pickup else null,
+        locating = locating,
+        needsLocationPerm = !hasLocPerm,
+        nearby = nearby,
+        onPickPlace = ::selectPlace,
+        onUseCurrentLocation = {
+            val p = currentPlace
+            if (p != null) {
+                selectPlace(p)
+            } else if (!hasLocPerm) {
+                runCatching {
+                    locPermLauncher.launch(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                    )
+                }
+            } else {
+                run.run {
+                    val loc = currentDeviceLocation(context) ?: error("Couldn't get GPS location yet. Try again.")
+                    CallDraft.deviceLocation = loc
+                    val place = Api.reverseGeocode(loc.lat, loc.lng)
+                    currentPlace = place
+                    selectPlace(place)
+                }
+            }
+        },
+        onEnableLocation = {
+            runCatching {
+                locPermLauncher.launch(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                )
+            }
+        },
     )
 }
 
@@ -300,20 +444,30 @@ fun PickupContent(
     onVoice: () -> Unit = {},
     onTextLink: () -> Unit = {},
     onUsual: (String) -> Unit = {},
+    currentPlace: PlaceDetails? = null,
+    locating: Boolean = false,
+    needsLocationPerm: Boolean = false,
+    nearby: List<PlaceDetails> = emptyList(),
+    onPickPlace: (PlaceDetails) -> Unit = {},
+    onUseCurrentLocation: () -> Unit = {},
+    onEnableLocation: () -> Unit = {},
 ) {
     NdPage(top = 44.dp, gap = 12.dp, bottomSpace = 24.dp) {
         if (live) NdCallBar(name, clock, live, onEnd, onBack = onBack)
-        else NdBackHeader(if (isPickup) "Pickup" else "Drop-off", "$name · Step 2 of 3", onBack)
-        T(if (isPickup) "Where are you, $first?" else "Where are you going?", nd(28, 1000, Nd.ink, 32, -.5), Modifier.padding(top = 4.dp))
+        else {
+            NdBackHeader(if (isPickup) "Pickup location" else "Drop-off location", name, onBack)
+            BookingSteps(step = 2)
+        }
+        T(if (isPickup) "Where are you picking up $first?" else "Where is $first going?", nd(24, 1000, Nd.ink, 29, -.4), Modifier.padding(top = 2.dp))
         val field = RoundedCornerShape(18.dp)
         Row(
             Modifier.fillMaxWidth().height(60.dp).clip(field).background(Nd.field).border(2.dp, Nd.coral, field).padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NdIcon(NdIcons.search, 22.dp, Nd.inkSoft)
+            NdIcon(NdIcons.search, 20.dp, Nd.inkSoft)
             Column(Modifier.weight(1f)) {
-                T(if (isPickup) "Pickup" else "Drop-off", nd(12, 800, Nd.coral, 16))
+                T(if (isPickup) "Pickup" else "Drop-off", nd(11, 800, Nd.coral, 14))
                 val style = nd(16, 700, Nd.ink, 22)
                 BasicTextField(
                     query, onQuery,
@@ -324,16 +478,24 @@ fun PickupContent(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     decorationBox = { inner ->
                         Box {
-                            if (query.isEmpty()) T("Street, place or landmark", style.copy(color = Nd.inkMute), ellipsis = true)
+                            if (query.isEmpty()) T("Street, village, landmark or town", style.copy(color = Nd.inkMute), ellipsis = true)
                             inner()
                         }
                     },
                 )
             }
-            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                if (searching) LoadingIndicator(Modifier.requiredSize(28.dp), color = Nd.coral)
+            if (query.isNotEmpty() && !searching) {
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).background(Nd.chip)
+                        .clickable(role = Role.Button, onClickLabel = "Clear", onClick = { onQuery("") })
+                        .semantics { contentDescription = "Clear search" },
+                    contentAlignment = Alignment.Center,
+                ) { NdIcon(NdIcons.close, 15.dp, Nd.inkSoft) }
+            }
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                if (searching || locating) LoadingIndicator(Modifier.requiredSize(26.dp), color = Nd.coral)
                 else Box(
-                    Modifier.requiredSize(40.dp).clip(CircleShape)
+                    Modifier.requiredSize(38.dp).clip(CircleShape)
                         .clickable(role = Role.Button, onClickLabel = "Say the place", onClick = onVoice)
                         .semantics { contentDescription = "Say the place" },
                     contentAlignment = Alignment.Center,
@@ -341,8 +503,45 @@ fun PickupContent(
             }
         }
         if (error != null) T(error, nd(13, 700, Nd.red, 17), Modifier.padding(horizontal = 4.dp))
+
+        // Auto-filled current location shortcut for Pickup (or prompt to enable GPS).
+        if (isPickup && currentPlace != null && results.isEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Nd.greenSoft)
+                    .clickable(role = Role.Button, onClick = onUseCurrentLocation)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BlobIcon(NdShapes.gem, 40.dp, Nd.green, NdIcons.pin, 20.dp, Nd.white)
+                Column(Modifier.weight(1f)) {
+                    T("Current location · auto-filled", nd(11, 900, Nd.greenInk, 14))
+                    T(currentPlace.name, nd(15, 900, Nd.ink, 19), ellipsis = true)
+                    if (currentPlace.address.isNotBlank() && currentPlace.address != currentPlace.name) {
+                        T(currentPlace.address, nd(12, 600, Nd.inkSoft, 16), ellipsis = true)
+                    }
+                }
+                NdTag("Use", Nd.green, Nd.white, NdIcons.chevronRight)
+            }
+        } else if (needsLocationPerm && results.isEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Nd.indigoSoft)
+                    .clickable(role = Role.Button, onClick = onEnableLocation)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NdIcon(NdIcons.pin, 20.dp, Nd.indigoInk)
+                Column(Modifier.weight(1f)) {
+                    T("Turn on location", nd(14, 900, Nd.indigoInk, 18))
+                    T("Auto-fill pickup and suggest the closest places first", nd(12, 600, Nd.indigoInk, 16))
+                }
+                NdTag("Allow", Nd.indigo, Nd.white)
+            }
+        }
+
         if (results.isNotEmpty()) NdGroup {
-            val shown = results.take(5)
+            val shown = results.take(6)
             shown.forEachIndexed { i, s ->
                 val top = i == 0
                 NdGroupRow(
@@ -357,9 +556,25 @@ fun PickupContent(
                     onClick = { onChoose(s) },
                 )
             }
-        } else if (query.trim().length >= 2 && !searching && error == null) {
-            T("No places match yet. Try a street name or a landmark.", nd(13, 600, Nd.inkSoft, 17), Modifier.padding(horizontal = 4.dp))
+        } else if (nearby.isNotEmpty()) {
+            NdLabel("Nearest to you", modifier = Modifier.padding(horizontal = 4.dp))
+            NdGroup {
+                val shown = nearby.take(5)
+                shown.forEachIndexed { i, p ->
+                    NdGroupRow(
+                        i, shown.size, p.name,
+                        p.address.takeIf { it.isNotBlank() && it != p.name },
+                        minHeight = 60.dp,
+                        leading = { BlobIcon(NdShapes.gem, 38.dp, Nd.chip, NdIcons.pin, 18.dp, Nd.ink) },
+                        trailing = { NdIcon(NdIcons.chevronRight, 18.dp, Nd.inkSoft) },
+                        onClick = { onPickPlace(p) },
+                    )
+                }
+            }
+        } else if (query.trim().length >= 2 && !searching && error == null && (currentPlace == null || query.trim() != currentPlace.name)) {
+            T("No places match yet. Try adding the town or district name.", nd(13, 600, Nd.inkSoft, 17), Modifier.padding(horizontal = 4.dp))
         }
+
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PickTile(
                 Modifier.weight(1f).fillMaxHeight(), Nd.indigoSoft, Nd.indigoInk, NdIcons.link, "Text them a\nlocation link",
@@ -570,21 +785,25 @@ fun CallSheetContent(v: SheetView, a: SheetActions) {
                 .padding(start = 16.dp, end = 16.dp, bottom = 120.dp),
         ) {
             if (v.live) NdCallBar(v.name, v.clock, v.live, a.onEnd, big = true)
-            else NdBackHeader("Booking details", "${v.name} · Step 2 of 3", a.onBack)
-            VSpace(16.dp)
-            Row(Modifier.fillMaxWidth().height(32.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                T(if (v.first.isNotBlank()) "New trip for ${v.first}" else "New trip", nd(24, 1000, Nd.ink, 30, -.3), Modifier.weight(1f), ellipsis = true)
+            else {
+                NdBackHeader("Trip details", v.name, a.onBack)
+                VSpace(8.dp)
+                BookingSteps(step = 2)
+            }
+            VSpace(14.dp)
+            Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                T(if (v.first.isNotBlank()) "Trip for ${v.first}" else "New trip", nd(22, 1000, Nd.ink, 28, -.3), Modifier.weight(1f), ellipsis = true)
                 if (v.heldSeconds != null) {
                     val low = v.heldSeconds < 60
                     val ink = if (low) Nd.amber else Nd.greenInk
                     Row(
-                        Modifier.height(32.dp).clip(CircleShape).background(if (low) Nd.amberSoft else Nd.greenSoft).padding(horizontal = 10.dp)
+                        Modifier.height(30.dp).clip(CircleShape).background(if (low) Nd.amberSoft else Nd.greenSoft).padding(horizontal = 10.dp)
                             .semantics { contentDescription = "Price held for ${Fmt.clock(v.heldSeconds)} more" },
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        NdIcon(NdIcons.clock, 15.dp, ink)
-                        T("Price held ${Fmt.clock(v.heldSeconds)}", nd(13, 800, ink))
+                        NdIcon(NdIcons.clock, 14.dp, ink)
+                        T("Held ${Fmt.clock(v.heldSeconds)}", nd(12, 800, ink))
                     }
                 }
             }
@@ -592,27 +811,28 @@ fun CallSheetContent(v: SheetView, a: SheetActions) {
                 VSpace(12.dp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SheetInput(v.callerName, a.onCallerName, "Caller's name", Modifier.weight(1f))
-                    SheetInput(v.callerPhone, a.onCallerPhone, "Number", Modifier.weight(1f), KeyboardType.Phone)
+                    SheetInput(v.callerPhone, a.onCallerPhone, "Phone number", Modifier.weight(1f), KeyboardType.Phone)
                 }
             }
-            VSpace(16.dp)
+            VSpace(14.dp)
             RouteCard(v, a)
-            VSpace(26.dp)
+            VSpace(14.dp)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SheetChip("Add stop", NdIcons.plus, a.onAddStop)
                 SheetChip("Airport", null) { a.onQuick("Airport") }
-                SheetChip("Train station", null) { a.onQuick("Train station") }
+                SheetChip("Bus stand", null) { a.onQuick("Bus stand") }
+                SheetChip("Railway station", null) { a.onQuick("Railway station") }
             }
-            VSpace(16.dp)
+            VSpace(18.dp)
             if (q != null) {
                 SheetLabel(
-                    "Ride · ${Fmt.km(q.distanceMeters)} · about ${Fmt.mins(q.durationSeconds)}" +
+                    "Vehicle class · ${Fmt.km(q.distanceMeters)} · ~${Fmt.mins(q.durationSeconds)}" +
                         if (q.surgeMultiplier > 1.0) " · busy ×${"%.1f".format(q.surgeMultiplier)}" else "",
                 )
                 VSpace(8.dp)
                 RideOptions(q, v.productId, a.onProduct)
             } else {
-                SheetLabel("Ride")
+                SheetLabel("Vehicle class")
                 VSpace(8.dp)
                 Row(
                     Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(22.dp)).background(Nd.field).padding(horizontal = 18.dp),
@@ -620,12 +840,12 @@ fun CallSheetContent(v: SheetView, a: SheetActions) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (v.pickup != null && v.dropoff != null) {
-                        LoadingIndicator(Modifier.size(32.dp), color = Nd.coral)
-                        T("Pricing the trip…", nd(15, 800, Nd.ink))
-                    } else T("Add the pickup and drop-off to see prices", nd(14, 700, Nd.inkSoft, 18))
+                        LoadingIndicator(Modifier.size(30.dp), color = Nd.coral)
+                        T("Calculating fare…", nd(15, 800, Nd.ink))
+                    } else T("Select pickup and drop-off to view fares", nd(14, 700, Nd.inkSoft, 18))
                 }
             }
-            VSpace(15.dp)
+            VSpace(14.dp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SheetToggle(if (v.cash) "Cash" else "No cash", NdIcons.cash, if (v.cash) Nd.greenSoft else Nd.field, if (v.cash) Nd.greenInk else Nd.inkSoft, null, weight = 900)
                 SheetToggle("Wheelchair", NdIcons.wheelchair, if (v.wheelchair) Nd.coralSoft else Nd.field, if (v.wheelchair) Nd.coralInk else Nd.ink, a.onWheelchair)
@@ -637,40 +857,47 @@ fun CallSheetContent(v: SheetView, a: SheetActions) {
             }
             VSpace(16.dp)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SheetLabel("Note to driver")
+                SheetLabel("Note for driver")
                 val shape = RoundedCornerShape(16.dp)
-                val style = nd(16, 600, Nd.ink)
+                val style = nd(15, 600, Nd.ink)
                 BasicTextField(
                     v.note, a.onNote,
-                    Modifier.fillMaxWidth().height(52.dp).clip(shape).background(Nd.bg).border(2.dp, Nd.inkMute, shape),
+                    Modifier.fillMaxWidth().height(52.dp).clip(shape).background(Nd.card).border(1.5.dp, Nd.line, shape),
                     singleLine = true,
                     textStyle = style,
                     cursorBrush = SolidColor(Nd.coral),
                     decorationBox = { inner ->
-                        Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-                            if (v.note.isEmpty()) T("Gate code, walker, which door…", style.copy(color = Nd.inkMute), ellipsis = true)
+                        Box(Modifier.fillMaxSize().padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
+                            if (v.note.isEmpty()) T("Gate code, landmark, luggage, special instructions…", style.copy(color = Nd.inkMute), ellipsis = true)
                             inner()
                         }
                     },
                 )
             }
             if (option != null) {
-                VSpace(20.dp)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.Bottom) {
-                    T("${option.name} · ${if (v.cash) "cash to driver" else "pay the driver"}", nd(14, 700, Nd.inkSoft), Modifier.weight(1f).alignByBaseline(), ellipsis = true)
-                    T(Fmt.money(option.fareCents, q.currency), nd(30, 1000, Nd.ink, tracking = -.5), Modifier.alignByBaseline())
+                VSpace(18.dp)
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Nd.card).border(1.dp, Nd.line, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        T("${option.name} · ${option.seats} seats", nd(15, 900, Nd.ink), ellipsis = true)
+                        T(if (v.cash) "Cash collected by driver" else "Pay the driver", nd(12, 600, Nd.inkSoft), ellipsis = true)
+                    }
+                    T(Fmt.money(option.fareCents, q.currency), nd(26, 1000, Nd.ink, tracking = -.4))
                 }
             }
         }
         var menu by remember { mutableStateOf(false) }
         Row(
             Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = ndBottomInset() + 4.dp).height(64.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = ndBottomInset() + 4.dp).height(62.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             SplitMain(v.primary, NdIcons.car, Nd.coral, Nd.white, v.ready, v.busy, Modifier.weight(1f), a.onPrimary)
             Box {
-                SplitMore("More ways to book", Nd.coral, Nd.white, 64.dp) { menu = true }
+                SplitMore("More ways to book", Nd.coral, Nd.white, 60.dp) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(text = { Text(if (v.later != null) "Send now instead" else "Book for later") }, onClick = { menu = false; a.onLater() })
                     DropdownMenuItem(text = { Text("Call dropped") }, onClick = { menu = false; a.onDropped() })
@@ -704,7 +931,7 @@ private fun SheetInput(value: String, onValue: (String) -> Unit, label: String, 
 
 @Composable
 private fun RouteCard(v: SheetView, a: SheetActions) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(24.dp)
     Row(
         Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(shape).background(Nd.card).border(1.dp, Nd.line, shape)
             .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
@@ -744,16 +971,16 @@ private fun RouteStop(label: String, place: PlaceDetails?, fromHistory: Boolean,
         verticalArrangement = Arrangement.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            T(label.uppercase(), nd(12, 800, Nd.inkSoft))
+            T(label.uppercase(), nd(11, 800, Nd.inkSoft))
             if (fromHistory) Box(
-                Modifier.height(20.dp).clip(RoundedCornerShape(6.dp)).background(Nd.indigoSoft).padding(horizontal = 6.dp),
+                Modifier.height(18.dp).clip(RoundedCornerShape(6.dp)).background(Nd.indigoSoft).padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
-            ) { T("From history", nd(11, 800, Nd.indigoInk)) }
+            ) { T("Usual", nd(10, 800, Nd.indigoInk)) }
         }
         if (place != null) {
             T(place.name, nd(16, 900, Nd.ink), ellipsis = true)
-            if (place.address.isNotBlank() && place.address != place.name) T(place.address, nd(13, 400, Nd.inkSoft), ellipsis = true)
-        } else T("Add ${label.lowercase()}", nd(16, 900, Nd.inkMute))
+            if (place.address.isNotBlank() && place.address != place.name) T(place.address, nd(12, 500, Nd.inkSoft), ellipsis = true)
+        } else T("Tap to set ${label.lowercase()}", nd(15, 800, Nd.inkMute))
     }
 }
 
@@ -761,51 +988,44 @@ private fun RouteStop(label: String, place: PlaceDetails?, fromHistory: Boolean,
 private fun SheetChip(text: String, icon: NdIconData?, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Row(
-        Modifier.height(40.dp).clip(shape).border(1.dp, Nd.inkMute, shape).clickable(role = Role.Button, onClick = onClick)
+        Modifier.height(38.dp).clip(shape).background(Nd.card).border(1.dp, Nd.line, shape).clickable(role = Role.Button, onClick = onClick)
             .padding(start = if (icon != null) 10.dp else 14.dp, end = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) NdIcon(icon, 18.dp, Nd.ink)
-        T(text, nd(14, 800, Nd.ink))
+        if (icon != null) NdIcon(icon, 16.dp, Nd.ink)
+        T(text, nd(13, 800, Nd.ink))
     }
 }
 
 @Composable
 private fun RideOptions(q: RideQuote, selected: String?, onPick: (String) -> Unit) {
     val n = q.options.size
-    val scroll = n > 4
+    val scroll = n > 3
     Row(
-        Modifier.fillMaxWidth().height(76.dp).then(if (scroll) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Modifier.fillMaxWidth().height(84.dp).then(if (scroll) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        q.options.forEachIndexed { i, o ->
+        q.options.forEach { o ->
             val on = o.productId == selected
-            val big = 22.dp
-            val small = 8.dp
-            val shape = if (on) RoundedCornerShape(big) else RoundedCornerShape(
-                topStart = if (i == 0) big else small, bottomStart = if (i == 0) big else small,
-                topEnd = if (i == n - 1) big else small, bottomEnd = if (i == n - 1) big else small,
-            )
+            val shape = RoundedCornerShape(20.dp)
             val label = o.name + if (o.seats > 4) " · ${o.seats}" else ""
-            val size = if (on) (if (scroll) Modifier.width(150.dp) else Modifier.weight(1f)) else Modifier.width(78.dp)
+            val size = if (scroll) Modifier.width(124.dp) else Modifier.weight(1f)
             Column(
-                size.fillMaxHeight().clip(shape).background(if (on) Nd.coral else Nd.field)
+                size.fillMaxHeight().clip(shape)
+                    .background(if (on) Nd.coral else Nd.card)
+                    .border(if (on) 2.dp else 1.dp, if (on) Nd.coral else Nd.line, shape)
                     .clickable(role = Role.RadioButton, onClick = { onPick(o.productId) })
+                    .padding(horizontal = 10.dp)
                     .semantics { contentDescription = "$label, ${Fmt.money(o.fareCents, q.currency)}" + if (on) ", chosen" else "" },
-                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (on) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        NdIcon(NdIcons.check, 16.dp, Nd.white, 3f)
-                        T(label, nd(14, 900, Nd.white), ellipsis = true)
-                    }
-                    T(Fmt.money(o.fareCents, q.currency), nd(22, 1000, Nd.white))
-                } else {
-                    T(label, nd(13, 800, Nd.ink), ellipsis = true)
-                    T(Fmt.money(o.fareCents, q.currency), nd(16, 1000, Nd.ink))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (on) NdIcon(NdIcons.check, 14.dp, Nd.white, 3f)
+                    T(label, nd(13, 900, if (on) Nd.white else Nd.ink), ellipsis = true)
                 }
+                T(Fmt.money(o.fareCents, q.currency), nd(if (on) 20 else 17, 1000, if (on) Nd.white else Nd.ink))
             }
         }
     }
@@ -835,7 +1055,7 @@ private fun SheetToggle(
     }
 }
 
-/** Left half of a split button: 999 / 10 corners, 18 / 1000 label, icon 22. */
+/** Left half of a split button: 999 / 10 corners, 17 / 1000 label, icon 20. */
 @Composable
 private fun SplitMain(text: String, icon: NdIconData, bg: Color, ink: Color, enabled: Boolean, busy: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Row(
@@ -844,10 +1064,10 @@ private fun SplitMain(text: String, icon: NdIconData, bg: Color, ink: Color, ena
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (busy) LoadingIndicator(Modifier.size(32.dp), color = ink)
+        if (busy) LoadingIndicator(Modifier.size(30.dp), color = ink)
         else {
-            NdIcon(icon, 22.dp, ink, 2.4f)
-            T(text, nd(18, 1000, ink), ellipsis = true)
+            NdIcon(icon, 20.dp, ink, 2.4f)
+            T(text, nd(17, 1000, ink), ellipsis = true)
         }
     }
 }
@@ -859,7 +1079,7 @@ private fun SplitMore(label: String, bg: Color, ink: Color, width: Dp, onClick: 
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { NdIcon(NdIcons.chevronDown, 24.dp, ink, 2.6f) }
+    ) { NdIcon(NdIcons.chevronDown, 22.dp, ink, 2.6f) }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -868,10 +1088,7 @@ private fun SplitMore(label: String, bg: Color, ink: Color, width: Dp, onClick: 
 /** Rough minutes for a driver this far away, at city speed (about 25 km/h). */
 internal fun etaMinutes(meters: Long?): Long? = meters?.let { ((it / 1000.0) / 25.0 * 60).toLong().coerceAtLeast(1) }
 
-/**
- * Where a driver sits on the send map. The rings are minutes away (3, 6, 9), not streets, so a
- * driver goes on their ring at a steady angle of their own.
- */
+/** Kept for DesignShotsTest / map helper compatibility. */
 internal fun mapSpot(d: DispatchDriver): Offset {
     val m = (etaMinutes(d.distanceMeters) ?: 12).toFloat()
     val r = (if (m <= 3f) 20f * m else 60f + (m - 3f) * 50f / 3f).coerceIn(30f, 165f)
@@ -976,37 +1193,40 @@ fun DispatchContent(
     onRetry: () -> Unit = {},
 ) {
     val pickedFirst = picked?.let { Fmt.firstName(it.name.ifBlank { "the driver" }) }
+    val freeCount = drivers.count { it.free }
+    val busyCount = drivers.size - freeCount
     Box(Modifier.fillMaxSize().background(Nd.bg)) {
         if (LocalNdPreview.current) NdStatusBar()
         Column(
             Modifier.fillMaxSize().ndTop(8.dp).verticalScroll(rememberScrollState()).align(Alignment.TopCenter).widthIn(max = 560.dp)
                 .padding(bottom = 120.dp),
         ) {
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                NdBackHeader(
+                    if (later != null) "Schedule dispatch" else "Choose a driver",
+                    if (drivers.isNotEmpty()) "$freeCount free · $busyCount busy · $product" else "Live drivers near pickup",
+                    onBack = onBack,
+                )
+            }
+            if (later == null) {
+                VSpace(8.dp)
+                BookingSteps(step = 3, modifier = Modifier.padding(horizontal = 16.dp))
+            }
+            VSpace(12.dp)
+            // Crisp trip summary card
             Row(
-                Modifier.padding(start = 12.dp, end = 16.dp).height(52.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp)).background(Nd.card).border(1.dp, Nd.line, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape)
-                        .clickable(role = Role.Button, onClickLabel = "Back to the trip", onClick = onBack)
-                        .semantics { contentDescription = "Back" },
-                    contentAlignment = Alignment.Center,
-                ) { NdIcon(NdIcons.back, 24.dp, Nd.ink, 2.4f) }
-                T(if (later != null) "Book for later" else "Send to a driver", nd(24, 1000, Nd.ink, 30, -.3))
-            }
-            VSpace(8.dp)
-            Row(Modifier.padding(horizontal = 16.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    Modifier.height(36.dp).clip(CircleShape).background(Nd.indigoSoft).padding(start = 6.dp, end = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(26.dp).clip(CircleShape).background(Nd.indigo), contentAlignment = Alignment.Center) { T(initials, nd(11, 900, Nd.white)) }
-                    T(route, nd(13, 800, Nd.indigoInk))
+                Box(Modifier.size(38.dp).clip(CircleShape).background(Nd.indigoSoft), contentAlignment = Alignment.Center) {
+                    T(initials, nd(13, 900, Nd.indigoInk))
                 }
-                Box(Modifier.height(36.dp).clip(CircleShape).background(Nd.field).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                    T(later?.let { "$fare · $it" } ?: fare, nd(13, 800, Nd.ink))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    T(route, nd(14, 900, Nd.ink, 18), maxLines = 2)
+                    T(later?.let { "$fare · $it" } ?: fare, nd(12, 700, Nd.inkSoft, 16), ellipsis = true)
                 }
             }
             VSpace(12.dp)
@@ -1016,22 +1236,26 @@ fun DispatchContent(
                 pickupLng = pickupLng,
                 selectedDriverId = picked?.id,
                 onSelectDriver = onPick,
-                height = 240.dp,
+                height = 230.dp,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             VSpace(14.dp)
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 var all by remember { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SheetLabel("Nearest free drivers · $product", Modifier.weight(1f))
-                    if (drivers.size > 3) T(
-                        if (all) "Fewer" else "All ${drivers.size}", nd(13, 900, Nd.coral),
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SheetLabel("Available drivers · $product", Modifier.weight(1f))
+                    if (drivers.size > 4) T(
+                        if (all) "Show fewer" else "Show all ${drivers.size}", nd(13, 900, Nd.coral),
                         Modifier.clickable(role = Role.Button) { all = !all }.padding(horizontal = 4.dp),
                     )
                 }
                 when {
-                    loading -> Row(Modifier.height(60.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        LoadingIndicator(Modifier.size(32.dp), color = Nd.coral)
+                    loading -> Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Nd.card).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        LoadingIndicator(Modifier.size(28.dp), color = Nd.coral)
                         T("Finding drivers near the pickup…", nd(14, 700, Nd.inkSoft))
                     }
                     error != null && drivers.isEmpty() -> NdSection(bg = Nd.redSoft) {
@@ -1040,115 +1264,54 @@ fun DispatchContent(
                     }
                     drivers.isEmpty() -> NdSection {
                         T("No drivers online for $product", nd(15, 900, Nd.ink, 20))
-                        T("Offer it to every driver, or book it for later.", nd(13, 600, Nd.inkSoft, 17))
-                        NdPill("What now", Nd.coralSoft, Nd.coralInk, onNoDrivers, height = 40.dp, fontSize = 13)
+                        T("You can still broadcast the trip to all drivers as they come online, or schedule it for later.", nd(13, 600, Nd.inkSoft, 18))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NdPill("Offer to everyone", Nd.coral, Nd.white, onEveryone, height = 40.dp, fontSize = 13)
+                            NdPill("More options", Nd.field, Nd.ink, onNoDrivers, height = 40.dp, fontSize = 13)
+                        }
                     }
-                    else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val shown = if (all) drivers else drivers.take(3).let { top -> if (picked != null && top.none { it.id == picked.id }) top.take(2) + picked else top }
-                        shown.forEachIndexed { i, dr -> DriverRow(dr, i, shown.size, dr.id == picked?.id) { onPick(dr) } }
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val shown = if (all) drivers else drivers.take(4).let { top -> if (picked != null && top.none { it.id == picked.id }) top.take(3) + picked else top }
+                        shown.forEach { dr -> DriverRow(dr, dr.id == picked?.id) { onPick(dr) } }
                     }
                 }
             }
             if (drivers.isNotEmpty() && picked != null) {
-                VSpace(20.dp)
+                VSpace(14.dp)
                 Row(
-                    Modifier.padding(start = 20.dp, end = 16.dp).heightIn(min = 36.dp).fillMaxWidth()
-                        .clickable(role = Role.Switch, onClick = onFallback),
+                    Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp)).background(Nd.card).border(1.dp, Nd.line, RoundedCornerShape(18.dp))
+                        .clickable(role = Role.Switch, onClick = onFallback)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(40.dp, 24.dp).clip(CircleShape).background(if (fallback) Nd.coral else Nd.chip)) {
-                        Box(
-                            Modifier.align(if (fallback) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 3.dp).size(18.dp)
-                                .clip(CircleShape).background(if (fallback) Nd.white else Nd.inkMute),
-                        )
+                    NdSwitch(fallback)
+                    Column(Modifier.weight(1f)) {
+                        T("Auto-fallback if $pickedFirst misses it", nd(14, 800, Nd.ink, 18))
+                        T("Automatically offers to the next nearest free driver", nd(12, 600, Nd.inkSoft, 16))
                     }
-                    T("If $pickedFirst says no, offer it to the nearest driver", nd(13, 700, Nd.inkSoft, 17))
                 }
             }
         }
         var menu by remember { mutableStateOf(false) }
         Row(
             Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = ndBottomInset()).height(64.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = ndBottomInset()).height(62.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            NdRoundButton(NdIcons.phone, "Call ${pickedFirst ?: "the driver"}", Nd.field, Nd.ink, 64.dp, 64.dp, 22.dp, 24.dp, onClick = onCall)
+            NdRoundButton(NdIcons.phone, "Call ${pickedFirst ?: "the driver"}", Nd.field, Nd.ink, 62.dp, 62.dp, 20.dp, 22.dp, onClick = onCall)
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 SplitMain(
                     if (picked != null) "Send to $pickedFirst" else "Offer to everyone", NdIcons.send, Nd.volt, Nd.voltInk,
                     !loading, busy, Modifier.weight(1f),
                 ) { if (picked != null) onSend() else onEveryone() }
                 Box {
-                    SplitMore("Other ways to send", Nd.volt, Nd.voltInk, 56.dp) { menu = true }
+                    SplitMore("Other ways to send", Nd.volt, Nd.voltInk, 54.dp) { menu = true }
                     DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem(text = { Text("Offer to every driver") }, onClick = { menu = false; onEveryone() })
+                        DropdownMenuItem(text = { Text("Offer to every free driver") }, onClick = { menu = false; onEveryone() })
                         DropdownMenuItem(text = { Text("No driver free nearby") }, onClick = { menu = false; onNoDrivers() })
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DriverMap(drivers: List<DispatchDriver>, picked: DispatchDriver?, spot: (DispatchDriver) -> Offset, modifier: Modifier) {
-    val pickedAt = picked?.let(spot)
-    Box(
-        modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(36.dp)).background(Nd.mapLand)
-            .semantics { contentDescription = "Drivers around the pickup. Each ring is three more minutes away." },
-    ) {
-        Stage(358.dp, 300.dp) {
-            Art {
-                svgPath("M-10 250 C 70 215 140 280 230 250 S 360 200 380 196 L380 320 L-10 320Z", Nd.mapWater)
-                svgPath("M250 20 q40 10 60 50 q-30 20 -70 5z", Nd.mapPark)
-                listOf("M-10 120 L370 140", "M120 -10 L150 310", "M250 -10 L235 310").forEach { svgPath(it, Nd.white, 9f, round = true) }
-                val s = density
-                listOf(60f, 110f, 160f).forEach { r ->
-                    drawCircle(
-                        Nd.inkMute.copy(alpha = .55f), r * s, Offset(179 * s, 150 * s),
-                        style = Stroke(1.5f * s, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * s, 6 * s))),
-                    )
-                }
-                drawCircle(Nd.coral.copy(alpha = .08f), 60 * s, Offset(179 * s, 150 * s))
-                if (pickedAt != null) drawLine(
-                    Nd.olive, Offset(179 * s, 150 * s), Offset(pickedAt.x * s, pickedAt.y * s), 3 * s,
-                    cap = StrokeCap.Round,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(2 * s, 5 * s)),
-                )
-            }
-            listOf(103 to "3 min", 53 to "6 min", 4 to "9 min").forEach { (x, t) ->
-                Box(Modifier.at(x.dp, 139.dp).height(22.dp).clip(RoundedCornerShape(6.dp)).background(Nd.bg).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                    T(t, nd(11, 800, Nd.inkSoft))
-                }
-            }
-            Blob(NdShapes.puffy, 64.dp, Nd.indigo, Modifier.at(147.dp, 118.dp)) { NdIcon(NdIcons.pin, 26.dp, Nd.white, 2.4f) }
-            drivers.filter { it.id != picked?.id }.forEach { dr ->
-                val p = spot(dr)
-                val ring = if (dr.free) Modifier.border(2.dp, Nd.bg, CircleShape) else Modifier.dashedCircle(Nd.inkMute)
-                Box(
-                    Modifier.at((p.x - 18).dp, (p.y - 18).dp).size(36.dp).clip(CircleShape).background(if (dr.free) Nd.voltSoft else Nd.chip).then(ring),
-                    contentAlignment = Alignment.Center,
-                ) { T(Fmt.initials(dr.name), nd(12, 900, if (dr.free) Nd.voltSoftInk else Nd.inkSoft)) }
-            }
-            if (picked != null && pickedAt != null) Row(
-                Modifier.at((pickedAt.x - 28).dp, (pickedAt.y - 28).dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(56.dp)) {
-                    Box(Modifier.fillMaxSize().ndPulse().clip(CircleShape).background(Nd.volt))
-                    Box(
-                        Modifier.fillMaxSize().drawBehind {
-                            val path = NdShapes.puffy.path(size)
-                            drawPath(path, Nd.volt)
-                            drawPath(path, Nd.voltInk, style = Stroke(4f * size.width / 100f))
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) { T(Fmt.initials(picked.name), nd(17, 1000, Nd.voltInk)) }
-                }
-                Box(Modifier.height(30.dp).clip(CircleShape).background(Nd.dark).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                    T("${Fmt.firstName(picked.name)}${etaMinutes(picked.distanceMeters)?.let { " · $it min" } ?: ""}", nd(12, 900, Nd.chipSoft))
                 }
             }
         }
@@ -1162,39 +1325,43 @@ private fun Modifier.dashedCircle(color: Color): Modifier = drawBehind {
 }
 
 @Composable
-private fun DriverRow(dr: DispatchDriver, index: Int, count: Int, picked: Boolean, onClick: () -> Unit) {
-    val big = 22.dp
-    val small = 8.dp
-    val shape = RoundedCornerShape(
-        topStart = if (index == 0) big else small, topEnd = if (index == 0) big else small,
-        bottomStart = if (index == count - 1) big else small, bottomEnd = if (index == count - 1) big else small,
-    )
+private fun DriverRow(dr: DispatchDriver, picked: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
     val eta = etaMinutes(dr.distanceMeters)
     val ink = if (picked) Nd.voltSoftInk else if (dr.free) Nd.ink else Nd.inkSoft
     Row(
-        Modifier.fillMaxWidth().height(60.dp).clip(shape).background(if (picked) Nd.voltSoft else Nd.card)
+        Modifier.fillMaxWidth().heightIn(min = 66.dp).clip(shape)
+            .background(if (picked) Nd.voltSoft else Nd.card)
+            .border(if (picked) 2.dp else 1.dp, if (picked) Nd.voltInk.copy(alpha = .45f) else Nd.line, shape)
             .clickable(enabled = dr.free, role = Role.RadioButton, onClick = onClick)
-            .padding(start = 10.dp, end = 14.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val badge = Modifier.size(40.dp)
+        val badge = Modifier.size(42.dp)
         when {
             picked -> Box(badge.clip(RoundedCornerShape(14.dp)).background(Nd.volt), contentAlignment = Alignment.Center) { T(Fmt.initials(dr.name), nd(14, 1000, Nd.voltInk)) }
-            dr.free -> Box(badge.clip(CircleShape).background(Nd.voltSoft), contentAlignment = Alignment.Center) { T(Fmt.initials(dr.name), nd(14, 1000, Nd.voltSoftInk)) }
+            dr.free -> Box(badge.clip(CircleShape).background(Nd.greenSoft), contentAlignment = Alignment.Center) { T(Fmt.initials(dr.name), nd(14, 1000, Nd.greenInk)) }
             else -> Box(badge.dashedCircle(Nd.inkMute), contentAlignment = Alignment.Center) { T(Fmt.initials(dr.name), nd(14, 1000, Nd.inkSoft)) }
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             T(dr.name.ifBlank { "Driver" }, nd(15, 900, ink), ellipsis = true)
             val sub = when {
                 dr.onTrip -> "On a trip" + (eta?.let { " · $it min away" } ?: "")
-                dr.deciding -> "Deciding on another trip"
-                else -> listOfNotNull(dr.vehicle, dr.plate).joinToString(" · ").ifBlank { "Free now" } + if (dr.wheelchairAccessible) " · wheelchair" else ""
+                dr.deciding -> "Viewing another offer"
+                else -> listOfNotNull(dr.vehicle, dr.plate).joinToString(" · ").ifBlank { "Available now" } + if (dr.wheelchairAccessible) " · Wheelchair" else ""
             }
             T(sub, nd(12, 600, if (picked || !dr.free) ink else Nd.inkSoft), ellipsis = true)
         }
-        if (dr.free) T(eta?.let { "$it min" } ?: "", nd(18, 1000, ink))
-        else T(if (dr.deciding) "Deciding" else "Busy", nd(14, 800, ink))
+        if (dr.free) {
+            NdTag(
+                eta?.let { "$it min" } ?: "Free",
+                if (picked) Nd.volt else Nd.greenSoft,
+                if (picked) Nd.voltInk else Nd.greenInk,
+            )
+        } else {
+            NdTag(if (dr.deciding) "Deciding" else "On trip", Nd.chip, Nd.inkSoft)
+        }
     }
 }
 
@@ -1223,6 +1390,7 @@ internal fun readBack(driver: String, vehicle: String?, pickup: String, etaMin: 
 fun ConfirmScreen(key: Confirm) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
+    val run = rememberRunner()
     val ride = rememberLoad(key.rideId, pollMs = 4_000) { Api.ride(key.rideId) }
     val r = ride.data
     val phone = r?.callerPhone ?: CallDraft.callerPhone
@@ -1238,10 +1406,10 @@ fun ConfirmScreen(key: Confirm) {
     val failed = r?.status in listOf("no_drivers", "expired")
     val waiting = r != null && r.status == "requested" && Fmt.minutesSince(r.createdAt) >= 2
     val title = when {
-        r == null -> if (ride.error != null) "Couldn't load the trip" else "Booking…"
+        r == null -> if (ride.error != null) "Couldn't load the trip" else "Sending trip…"
         r.scheduledAt != null && r.status == "scheduled" -> "Booked for ${Fmt.dayTime(r.scheduledAt)}"
-        driver != null -> "$driver said yes"
-        failed -> "No driver took it"
+        driver != null -> "$driver accepted"
+        failed -> "No driver responded"
         r.assignedDriverName != null -> "Waiting for ${Fmt.firstName(r.assignedDriverName)}"
         else -> "Finding a driver…"
     }
@@ -1258,7 +1426,7 @@ fun ConfirmScreen(key: Confirm) {
         sub = r?.let { "Trip ${Fmt.shortId(it.id)} · ${it.pickupName} → ${it.dropoffName}" } ?: ride.error?.friendly() ?: "",
         readLabel = if (driver != null) "Booked · read this to $first" else "Say to $first while you wait",
         read = if (driver != null && r != null) readBack(driver, r.vehicle, r.pickupName, null, fare)
-        else AnnotatedString(if (failed) "“I'm sorry, every car near you is busy. Let me find you another one.”" else "“I'm sending it to a driver now. It usually takes under a minute.”"),
+        else AnnotatedString(if (failed) "“All nearby drivers missed that request. Let me re-send it right now.”" else "“I've sent your trip to a driver now. It usually takes under a minute.”"),
         stuck = failed || waiting,
         first = first, driver = driver,
         phoneLine = if (landline) "This is a landline, so no texts" else "To ${Fmt.phone(phone)} · after the call",
@@ -1274,6 +1442,14 @@ fun ConfirmScreen(key: Confirm) {
         onAlert = { alert = !alert },
         onPickDriver = { nav.go(Reassign(key.rideId)) },
         onWhatNow = { nav.go(NoDrivers) },
+        busy = run.busy,
+        onResendAll = {
+            run.run {
+                Api.reassign(key.rideId, null, "Re-sent by dispatcher")
+                ride.refresh()
+                run.say("Trip re-sent to nearby free drivers")
+            }
+        },
     )
 }
 
@@ -1302,6 +1478,8 @@ fun ConfirmContent(
     onAlert: () -> Unit = {},
     onPickDriver: () -> Unit = {},
     onWhatNow: () -> Unit = {},
+    busy: Boolean = false,
+    onResendAll: (() -> Unit)? = null,
 ) {
     NdPage(
         top = 44.dp, gap = 12.dp, bottomSpace = 10.dp,
@@ -1313,25 +1491,33 @@ fun ConfirmContent(
         },
     ) {
         if (live) NdCallBar(name, clock, live, onEnd)
-        else NdBackHeader("Booking sent", name, onEnd)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        else NdBackHeader("Booking status", name, onEnd)
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Nd.card).border(1.dp, Nd.line, RoundedCornerShape(24.dp))
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (ok) BlobIcon(NdShapes.burst, 52.dp, Nd.volt, NdIcons.check, 26.dp, Nd.voltInk)
+            else if (stuck) BlobIcon(NdShapes.burst, 52.dp, Nd.redSoft, NdIcons.repeat, 24.dp, Nd.redInk)
             else Blob(NdShapes.burst, 52.dp, Nd.field, Modifier.ndSpin())
-            Column(Modifier.weight(1f)) {
-                T(title, nd(26, 1000, Nd.ink, 30, -.4))
-                T(sub, nd(14, 600, Nd.inkSoft), ellipsis = true)
-            }
-        }
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Nd.coral)) {
-            BackBlob(NdShapes.puffy, 220.dp, Nd.white, Alignment.BottomEnd, 60.dp, 80.dp, .14f)
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                NdLabel(readLabel, Nd.white, Modifier.alpha(.9f))
-                T(read, nd(21, 800, Nd.white, 28))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                T(title, nd(22, 1000, Nd.ink, 26, -.3))
+                T(sub, nd(13, 600, Nd.inkSoft, 18), maxLines = 2)
             }
         }
         if (stuck) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NdButton("Pick a driver", onPickDriver, Modifier.weight(1f), kind = Btn.Tonal, height = 48.dp, fontSize = 15)
-            NdButton("What now", onWhatNow, Modifier.weight(1f), kind = Btn.Field, height = 48.dp, fontSize = 15)
+            if (onResendAll != null) {
+                NdButton("Re-send to everyone", onResendAll, Modifier.weight(1.2f), kind = Btn.Filled, height = 50.dp, fontSize = 14, icon = NdIcons.send, busy = busy)
+            }
+            NdButton("Pick a driver", onPickDriver, Modifier.weight(1f), kind = Btn.Tonal, height = 50.dp, fontSize = 14)
+        }
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Nd.coral)) {
+            BackBlob(NdShapes.puffy, 220.dp, Nd.white, Alignment.BottomEnd, 60.dp, 80.dp, .14f)
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                NdLabel(readLabel, Nd.white, Modifier.alpha(.9f))
+                T(read, nd(19, 800, Nd.white, 26))
+            }
         }
         NdLabel("How $first hears from us")
         NdGroup {

@@ -33,6 +33,10 @@ object CallDraft {
     var seedDropoff by mutableStateOf("")
     var dropped by mutableStateOf(false)
     var droppedAt by mutableStateOf(0L)
+    /** Dispatcher's current GPS position (kept across drafts to bias place search & auto-fill pickup). */
+    var deviceLocation by mutableStateOf<LatLng?>(null)
+    /** Cached nearest landmarks around [deviceLocation] for instant zero-typing suggestions. */
+    var nearbyPlaces by mutableStateOf<List<PlaceDetails>>(emptyList())
 
     val active: Boolean get() = callerPhone.isNotBlank() || pickup != null || dropoff != null
     val option: FareOption? get() = quote?.options?.firstOrNull { it.productId == productId }

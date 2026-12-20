@@ -145,6 +145,7 @@ fun SplashScreen(nav: Navigator) {
             AuthStore.session == null -> nav.reset(Welcome)
             // Offline right now: Home works and retries when the driver acts.
             route == null -> nav.reset(Home)
+            route == Home && DriverStore.state.offer != null -> { nav.goOnline(); nav.go(Request) }
             route == Home && DriverStore.state.online -> nav.goOnline()
             route == ToPickup || route == Arrived || route == OnTrip -> { nav.reset(Home); nav.go(route) }
             else -> nav.reset(route)

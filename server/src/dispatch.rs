@@ -33,11 +33,13 @@ use crate::{
     AppState,
 };
 
-/// Time a driver has to answer an offer.
-pub const OFFER_TTL_SECS: i64 = 15;
+/// Time a driver has to answer an offer (enough time to tap a background push and open the app).
+pub const OFFER_TTL_SECS: i64 = 25;
+/// Time a driver has to answer an admin-dispatched open/fallback offer.
+pub const DISPATCH_OFFER_TTL_SECS: i64 = 35;
 /// Time the driver an admin picked has to answer a dispatched job. Longer than a normal offer:
 /// the admin may have just phoned them about it.
-pub const ASSIGNED_OFFER_TTL_SECS: i64 = 45;
+pub const ASSIGNED_OFFER_TTL_SECS: i64 = 60;
 /// A request that nobody accepts in this time ends as `no_drivers`.
 pub const DISPATCH_TIMEOUT_SECS: i64 = 120;
 /// Search radius by seconds waited: (from, km).
@@ -202,6 +204,7 @@ struct Job {
     pickup_lng: f64,
     requested_at: DateTime<Utc>,
     wheelchair: bool,
+    dispatched_by: Option<Uuid>,
     /// Admin dispatch: the driver the admin chose, offered the ride before anyone else.
     assigned_driver_id: Option<Uuid>,
     dispatch_fallback: bool,
@@ -212,7 +215,7 @@ struct Job {
 async fn load_job(st: &AppState, ride: Uuid) -> Result<Option<Job>, ApiError> {
     Ok(sqlx::query_as::<_, Job>(
         "SELECT r.rider_id, r.product_id, p.name AS product_name, r.dropoff_name, r.pickup_lat, r.pickup_lng,
-                r.requested_at, r.needs_wheelchair AS wheelchair,
+                r.requested_at, r.needs_wheelchair AS wheelchair, r.dispatched_by,
                 r.assigned_driver_id, r.dispatch_fallback, r.dispatch_fallback_at
          FROM rides r
          JOIN ride_products p ON p.id = r.product_id
@@ -272,11 +275,12 @@ async fn run(st: &AppState, ride: Uuid, notify: &Notify) -> Result<(), ApiError>
             }
             continue;
         };
-        if !lock_driver(st, driver, ride, OFFER_TTL_SECS).await? {
+        let ttl = if job.dispatched_by.is_some() { DISPATCH_OFFER_TTL_SECS } else { OFFER_TTL_SECS };
+        if !lock_driver(st, driver, ride, ttl).await? {
             skip.insert(driver);
             continue;
         }
-        let offered = offer(st, ride, driver, distance_m, eta_secs, OFFER_TTL_SECS, notify).await;
+        let offered = offer(st, ride, driver, distance_m, eta_secs, ttl, notify).await;
         unlock_driver(st, driver).await;
         offered?;
     }
@@ -401,10 +405,21 @@ async fn assigned_available(st: &AppState, ride: Uuid, job: &Job, driver: Uuid) 
         .cmd("GET").arg(drivers::loc_key(driver))
         .query_async(&mut redis)
         .await?;
-    if !alive {
+    // If Android Doze paused background GPS past the 45 s Redis heartbeat TTL, still allow an
+    // admin-chosen driver whose shift is open and recently active to receive the push & offer.
+    let online_enough: bool = if alive {
+        true
+    } else {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM driver_shifts WHERE driver_id = $1 AND ended_at IS NULL AND last_seen_at > now() - interval '10 minutes')",
+        )
+        .bind(driver)
+        .fetch_one(&st.pool)
+        .await?
+    };
+    if !online_enough {
         return Ok(None);
     }
-    let Some((lat, lng)) = raw.as_deref().and_then(drivers::lat_lng_of) else { return Ok(None) };
     let eligible: bool = sqlx::query_scalar(&format!(
         "SELECT EXISTS ({ELIGIBLE} WHERE d.user_id = $1 AND (NOT $3 OR v.wheelchair_accessible) AND d.user_id <> $5 {FREE})"
     ))
@@ -418,7 +433,12 @@ async fn assigned_available(st: &AppState, ride: Uuid, job: &Job, driver: Uuid) 
     if !eligible {
         return Ok(None);
     }
-    Ok(Some(drivers::haversine_m((job.pickup_lat, job.pickup_lng), (lat, lng)).round() as i32))
+    let dist_m = raw
+        .as_deref()
+        .and_then(drivers::lat_lng_of)
+        .map(|(lat, lng)| drivers::haversine_m((job.pickup_lat, job.pickup_lng), (lat, lng)).round() as i32)
+        .unwrap_or(0);
+    Ok(Some(dist_m))
 }
 
 /// Approved drivers with an account in good standing and an active car taking ride type $2.

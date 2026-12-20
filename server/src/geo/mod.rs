@@ -153,12 +153,25 @@ async fn autocomplete(
     rate_limit(&st, "autocomplete", user, 120, 60).await?;
     let key = maps_key(&st)?;
 
-    let near = req.near.map(Point::checked).transpose()?;
-    let region_code = match near {
+    let explicit_near = req.near.map(Point::checked).transpose()?;
+    let ip_geo = if explicit_near.is_none() {
+        resolve_ip_geo(&st, &headers).await
+    } else {
+        None
+    };
+    let near = explicit_near.or_else(|| ip_geo.as_ref().map(|g| LatLng { lat: g.lat, lng: g.lng }));
+    let mut region_code = match near {
         Some(at) => crate::geo_pricing::country_at(&st, at).await.ok().flatten(),
         None => None,
     };
-    let suggestions = google::autocomplete(
+    if region_code.is_none() {
+        region_code = ip_geo
+            .as_ref()
+            .map(|g| g.country_code.trim())
+            .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic()))
+            .map(|c| c.to_ascii_uppercase());
+    }
+    let mut suggestions = google::autocomplete(
         &st.http,
         key,
         google::AutocompleteInput {
@@ -169,6 +182,46 @@ async fn autocomplete(
         },
     )
     .await?;
+
+    // Rural villages and small localities (e.g. "dalla, qadian") are often missed by Places
+    // Autocomplete alone. Supplement with Places Text Search and Forward Geocoding when sparse.
+    if suggestions.len() < 2 && input.len() >= 3 {
+        let mut seen: std::collections::HashSet<String> =
+            suggestions.iter().map(|s| s.place_id.clone()).collect();
+        if let Ok(extra) = google::text_search_suggestions(
+            &st.http,
+            key,
+            input,
+            near,
+            region_code.as_deref(),
+        )
+        .await
+        {
+            for s in extra {
+                if seen.insert(s.place_id.clone()) {
+                    suggestions.push(s);
+                }
+            }
+        }
+        if suggestions.is_empty() {
+            if let Ok(geo_extra) = google::forward_geocode_suggestions(
+                &st.http,
+                key,
+                input,
+                near,
+                region_code.as_deref(),
+            )
+            .await
+            {
+                for s in geo_extra {
+                    if seen.insert(s.place_id.clone()) {
+                        suggestions.push(s);
+                    }
+                }
+            }
+        }
+        suggestions.truncate(8);
+    }
     Ok(Json(AutocompleteRes { suggestions }))
 }
 
@@ -429,7 +482,11 @@ async fn nearby(
     let at = at.checked()?;
     rate_limit(&st, "nearby", user, 10, 60).await?;
     let key = maps_key(&st)?;
-    let places = google::nearby(&st.http, key, at, 300.0, 8).await?;
+    let mut places = google::nearby(&st.http, key, at, 300.0, 8).await?;
+    // Smaller towns and villages often have no tagged landmarks within 300 m; widen to 3 km.
+    if places.is_empty() {
+        places = google::nearby(&st.http, key, at, 3_000.0, 8).await?;
+    }
     Ok(Json(NearbyRes { places }))
 }
 

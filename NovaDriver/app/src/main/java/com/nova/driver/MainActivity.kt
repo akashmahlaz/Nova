@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         com.nova.driver.push.PushChannels.appVisible = true
-        com.nova.driver.data.DriverStore.ensureShiftNotice()
+        com.nova.driver.data.DriverStore.onForeground()
     }
     override fun onPause() { com.nova.driver.push.PushChannels.appVisible = false; super.onPause() }
 }

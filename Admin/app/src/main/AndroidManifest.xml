@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Lets dispatchers search and pick passengers directly from their phone contacts. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Auto-fills pickup with current location and ranks nearby place suggestions. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <application
         android:allowBackup="true"

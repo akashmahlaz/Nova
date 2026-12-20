@@ -239,11 +239,20 @@ object Api {
         val near: LatLng? = null,
     )
 
+    @Serializable
+    private data class NearbyPlacesRes(val places: List<PlaceDetails> = emptyList())
+
     suspend fun searchPlaces(input: String, sessionToken: String, near: LatLng? = null): List<PlaceSuggestion> =
         send("POST", "/v1/geo/autocomplete", AutocompleteReq(input, sessionToken, near), AutocompleteReq.serializer(), PlaceSuggestions.serializer()).suggestions
 
     suspend fun placeDetails(placeId: String, sessionToken: String): PlaceDetails =
         get("/v1/geo/places/${enc(placeId)}?session_token=${enc(sessionToken)}", PlaceDetails.serializer())
+
+    suspend fun reverseGeocode(lat: Double, lng: Double): PlaceDetails =
+        get("/v1/geo/reverse?lat=$lat&lng=$lng", PlaceDetails.serializer())
+
+    suspend fun nearbyPlaces(lat: Double, lng: Double): List<PlaceDetails> =
+        get("/v1/geo/nearby?lat=$lat&lng=$lng", NearbyPlacesRes.serializer()).places
 
     suspend fun quote(pickup: LatLng, dropoff: LatLng): RideQuote =
         send("POST", "/v1/rides/quote", QuoteRequest(pickup, dropoff), QuoteRequest.serializer(), RideQuote.serializer())

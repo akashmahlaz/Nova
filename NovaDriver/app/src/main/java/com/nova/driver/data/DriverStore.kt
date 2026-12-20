@@ -281,6 +281,16 @@ object DriverStore {
         if (::appContext.isInitialized) updateShiftNotice()
     }
 
+    /** Called on Activity.onResume: immediately refresh state so background offers appear at once. */
+    fun onForeground() {
+        if (!::appContext.isInitialized) return
+        updateShiftNotice()
+        if (AuthStore.session == null) return
+        scope.launch {
+            runCatching { refreshState() }
+        }
+    }
+
     /** The ongoing notification says what the shift is doing; it goes when the shift does. */
     private fun updateShiftNotice() {
         val ride = state.ride

@@ -532,7 +532,7 @@ async fn reassign(
     let Some((product, old_driver, wheelchair, status, passenger)) = ride else {
         return Err(ApiError::NotFound("ride_not_found"));
     };
-    if !matches!(status.as_str(), "requested" | "accepted" | "arriving") {
+    if !matches!(status.as_str(), "requested" | "accepted" | "arriving" | "no_drivers" | "expired") {
         return Err(ApiError::Conflict("ride_not_reassignable"));
     }
     let new_name: Option<String> = match req.driver_id {
@@ -564,8 +564,12 @@ async fn reassign(
     let mut tx = st.pool.begin().await?;
     let moved = sqlx::query(
         "UPDATE rides SET status = 'requested', driver_id = NULL, vehicle_id = NULL, accepted_at = NULL, arrived_at = NULL,
-                requested_at = now(), assigned_driver_id = $2, dispatch_fallback_at = NULL, updated_at = now()
-         WHERE id = $1 AND dispatched_by IS NOT NULL AND status IN ('requested', 'accepted', 'arriving')",
+                ended_at = NULL, cancel_reason = NULL,
+                requested_at = now(), assigned_driver_id = $2,
+                dispatch_fallback = CASE WHEN $2::uuid IS NULL THEN true ELSE dispatch_fallback END,
+                dispatch_fallback_at = NULL, updated_at = now()
+         WHERE id = $1 AND dispatched_by IS NOT NULL
+           AND status IN ('requested', 'accepted', 'arriving', 'no_drivers', 'expired')",
     )
     .bind(id)
     .bind(req.driver_id)
@@ -576,11 +580,24 @@ async fn reassign(
     if !moved {
         return Err(ApiError::Conflict("ride_not_reassignable"));
     }
-    // The chosen driver may have been asked about this ride before; ask them afresh.
+    // Clear prior offer history so the chosen driver (or all nearby drivers when resending to
+    // everyone / reviving an unmatched trip) can be asked afresh.
     if let Some(driver) = req.driver_id {
-        sqlx::query("DELETE FROM ride_offers WHERE ride_id = $1 AND driver_id = $2")
+        if matches!(status.as_str(), "no_drivers" | "expired") {
+            sqlx::query("DELETE FROM ride_offers WHERE ride_id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            sqlx::query("DELETE FROM ride_offers WHERE ride_id = $1 AND driver_id = $2")
+                .bind(id)
+                .bind(driver)
+                .execute(&mut *tx)
+                .await?;
+        }
+    } else {
+        sqlx::query("DELETE FROM ride_offers WHERE ride_id = $1")
             .bind(id)
-            .bind(driver)
             .execute(&mut *tx)
             .await?;
     }

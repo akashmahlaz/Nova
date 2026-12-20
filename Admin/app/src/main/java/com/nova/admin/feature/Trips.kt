@@ -602,7 +602,7 @@ private fun tripLiveView(r: AdminRideDetail): TripLiveView {
         fare = "${Fmt.money(r.fareCents, r.currency)} ${payWord(r.paymentMethod)} · ${productName(r.productId)}.",
         note = r.dispatchNote?.takeIf { it.isNotBlank() },
         open = open, canCancel = open && r.isDispatched && r.status != "in_progress",
-        canReassign = open && r.isDispatched && r.status != "in_progress",
+        canReassign = (open || r.status in listOf("no_drivers", "expired")) && r.isDispatched && r.status != "in_progress",
         car = r.status in listOf("accepted", "arriving", "in_progress"),
         pickupLat = r.pickupLat,
         pickupLng = r.pickupLng,
@@ -670,6 +670,10 @@ fun TripLiveContent(v: TripLiveView, a: TripLiveActions) {
         VSpace(30.dp)
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Nd.card).padding(horizontal = 16.dp, vertical = 12.dp)) {
             v.steps.forEach { TimelineRow(it) }
+        }
+        if (!v.open && v.canReassign) {
+            VSpace(12.dp)
+            NdButton("Re-send to a driver", a.reassign, Modifier.fillMaxWidth(), kind = Btn.Filled, height = 56.dp, fontSize = 16, icon = NdIcons.send)
         }
         VSpace(12.dp)
         Row(Modifier.fillMaxWidth().height(64.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1309,7 +1313,9 @@ fun ReassignScreen(key: Reassign) {
     val run = rememberRunner()
     val ride = rememberLoad(key.rideId) { Api.ride(key.rideId) }
     val r = ride.data
-    val drivers = rememberLoad(r?.id, r?.productId, pollMs = 10_000) { r?.let { Api.dispatchDrivers(null, it.productId) } }
+    val drivers = rememberLoad(r?.id, r?.productId, pollMs = 10_000) {
+        r?.let { Api.dispatchDrivers(LatLng(it.pickupLat, it.pickupLng), it.productId) }
+    }
     if (r == null) { LoadingPage(ride.error != null, { nav.back() }) { ride.refresh() }; return }
     val current = r.driverName?.let { Fmt.firstName(it) }
     val free = drivers.data.orEmpty().filter { it.free && it.id != r.driverId }.sortedBy { it.distanceMeters ?: Long.MAX_VALUE }
@@ -1382,6 +1388,19 @@ fun ReassignContent(v: ReassignView, a: ReassignActions) {
                     },
                 )
             }
+        }
+        if (v.canGive && v.drivers.isNotEmpty()) {
+            NdButton(
+                "Offer to every free driver",
+                onClick = a.everyone,
+                modifier = Modifier.fillMaxWidth(),
+                kind = Btn.Tonal,
+                height = 52.dp,
+                fontSize = 15,
+                icon = NdIcons.send,
+                enabled = !v.busy,
+                busy = v.busy,
+            )
         }
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Nd.indigoSoft).padding(horizontal = 12.dp, vertical = 10.dp),

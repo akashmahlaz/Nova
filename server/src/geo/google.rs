@@ -164,6 +164,183 @@ pub async fn autocomplete(
         .collect())
 }
 
+fn haversine_meters(a: LatLng, b: LatLng) -> i64 {
+    const R: f64 = 6_371_000.0;
+    let d_lat = (b.lat - a.lat).to_radians();
+    let d_lng = (b.lng - a.lng).to_radians();
+    let lat1 = a.lat.to_radians();
+    let lat2 = b.lat.to_radians();
+    let h = (d_lat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (d_lng / 2.0).sin().powi(2);
+    (2.0 * R * h.sqrt().min(1.0).asin()).round() as i64
+}
+
+/// Places Text Search (New) fallback for rural villages, small localities, and informal names
+/// (e.g. "dalla, qadian") that Places Autocomplete occasionally misses.
+pub async fn text_search_suggestions(
+    http: &reqwest::Client,
+    key: &str,
+    input: &str,
+    near: Option<LatLng>,
+    region_code: Option<&str>,
+) -> Result<Vec<Suggestion>, ApiError> {
+    let mut body = json!({
+        "textQuery": input,
+        "pageSize": 5,
+    });
+    if let Some(at) = near {
+        body["locationBias"] = json!({ "circle": { "center": at.to_json(), "radius": MAX_BIAS_RADIUS_M } });
+    }
+    if let Some(region) = region_code {
+        body["regionCode"] = json!(region.to_ascii_uppercase());
+    }
+
+    let res = http
+        .post(format!("{PLACES_BASE}/places:searchText"))
+        .timeout(TIMEOUT)
+        .header("X-Goog-Api-Key", key)
+        .header(
+            "X-Goog-FieldMask",
+            "places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location",
+        )
+        .json(&body)
+        .send()
+        .await;
+    let v = read_json(res, "places text search").await?;
+
+    #[derive(Deserialize)]
+    struct Name {
+        #[serde(default)]
+        text: String,
+    }
+    #[derive(Deserialize)]
+    struct Loc {
+        latitude: f64,
+        longitude: f64,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Place {
+        id: String,
+        display_name: Option<Name>,
+        #[serde(default)]
+        formatted_address: String,
+        #[serde(default)]
+        short_formatted_address: String,
+        location: Option<Loc>,
+    }
+    #[derive(Deserialize)]
+    struct Res {
+        #[serde(default)]
+        places: Vec<Place>,
+    }
+
+    let parsed: Res = serde_json::from_value(v).map_err(|e| bad_shape("places text search", e))?;
+    Ok(parsed
+        .places
+        .into_iter()
+        .filter(|p| !p.id.is_empty())
+        .map(|p| {
+            let primary = p
+                .display_name
+                .map(|n| n.text)
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| {
+                    p.formatted_address
+                        .split(',')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string()
+                });
+            let secondary = if !p.short_formatted_address.is_empty() && p.short_formatted_address != primary {
+                p.short_formatted_address
+            } else {
+                p.formatted_address
+            };
+            let distance_meters = near.and_then(|o| {
+                p.location
+                    .map(|l| haversine_meters(o, LatLng { lat: l.latitude, lng: l.longitude }))
+            });
+            Suggestion {
+                place_id: p.id,
+                primary_text: primary,
+                secondary_text: secondary,
+                distance_meters,
+            }
+        })
+        .collect())
+}
+
+/// Forward Geocoding fallback when both Places Autocomplete and Text Search return nothing
+/// (common for small rural villages, tehsils, and postal localities).
+pub async fn forward_geocode_suggestions(
+    http: &reqwest::Client,
+    key: &str,
+    input: &str,
+    near: Option<LatLng>,
+    region_code: Option<&str>,
+) -> Result<Vec<Suggestion>, ApiError> {
+    let mut params: Vec<(&str, String)> = vec![
+        ("address", input.to_string()),
+        ("key", key.to_string()),
+    ];
+    if let Some(region) = region_code {
+        params.push(("region", region.to_ascii_lowercase()));
+    }
+    if let Some(at) = near {
+        let sw_lat = (at.lat - 0.5).clamp(-90.0, 90.0);
+        let sw_lng = (at.lng - 0.5).clamp(-180.0, 180.0);
+        let ne_lat = (at.lat + 0.5).clamp(-90.0, 90.0);
+        let ne_lng = (at.lng + 0.5).clamp(-180.0, 180.0);
+        params.push(("bounds", format!("{sw_lat},{sw_lng}|{ne_lat},{ne_lng}")));
+    }
+
+    let res = http
+        .get(GEOCODE_URL)
+        .timeout(TIMEOUT)
+        .query(&params)
+        .send()
+        .await;
+    let v = read_json(res, "forward geocode").await?;
+    match v["status"].as_str() {
+        Some("OK") => {}
+        Some("ZERO_RESULTS") => return Ok(Vec::new()),
+        other => {
+            tracing::warn!(status = ?other, error = ?v["error_message"], "google forward geocode failed");
+            return Err(ApiError::Unavailable("maps_failed"));
+        }
+    }
+
+    Ok(v["results"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .take(5)
+        .filter_map(|r| {
+            let place_id = r["place_id"].as_str()?.trim().to_string();
+            if place_id.is_empty() {
+                return None;
+            }
+            let formatted = r["formatted_address"].as_str().unwrap_or_default().trim();
+            let mut parts = formatted.splitn(2, ',');
+            let primary = parts.next().unwrap_or_default().trim().to_string();
+            let secondary = parts.next().unwrap_or_default().trim().to_string();
+            let distance_meters = near.and_then(|o| {
+                let lat = r["geometry"]["location"]["lat"].as_f64()?;
+                let lng = r["geometry"]["location"]["lng"].as_f64()?;
+                Some(haversine_meters(o, LatLng { lat, lng }))
+            });
+            Some(Suggestion {
+                place_id,
+                primary_text: if primary.is_empty() { formatted.to_string() } else { primary },
+                secondary_text: secondary,
+                distance_meters,
+            })
+        })
+        .collect())
+}
+
 /// Places Autocomplete (New) restricted to `(cities)` for worldwide driver onboarding.
 pub async fn autocomplete_cities(
     http: &reqwest::Client,
