@@ -28,7 +28,7 @@ export function Overview({
   const thisWeek = days.slice(-7)
   const lastWeek = days.slice(-14, -7)
   const sum = (pts: typeof days, k: 'completed' | 'fare_cents') => pts.reduce((a, p) => a + p[k], 0)
-  const currency = rides[0]?.currency ?? 'NZD'
+  const currency = rides[0]?.currency
   const tripsDelta = change(sum(thisWeek, 'completed'), sum(lastWeek, 'completed'), 'the 7 days before')
   const faresDelta = change(sum(thisWeek, 'fare_cents'), sum(lastWeek, 'fare_cents'), 'the 7 days before')
 

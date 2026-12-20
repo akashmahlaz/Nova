@@ -56,10 +56,10 @@ private const val WAIT_PROBLEM_MIN = 3L
 internal fun AdminRide.waitingAtPickup(): Boolean = status == "arriving" && arrivedAt != null && Fmt.minutesSince(arrivedAt) >= WAIT_PROBLEM_MIN
 internal fun AdminRide.needsYou(): Boolean = failed() || (needsDriver() && Fmt.minutesSince(createdAt) >= 2) || waitingAtPickup()
 
-private val nzLocale = Locale.forLanguageTag("en-NZ")
-private val hm = DateTimeFormatter.ofPattern("h:mm", nzLocale)
-private val longDay = DateTimeFormatter.ofPattern("EEEE d MMM", nzLocale)
-private val shortDay = DateTimeFormatter.ofPattern("EEE d MMM", nzLocale)
+private val deviceLocale = Locale.getDefault()
+private val hm = DateTimeFormatter.ofPattern("h:mm", deviceLocale)
+private val longDay = DateTimeFormatter.ofPattern("EEEE d MMM", deviceLocale)
+private val shortDay = DateTimeFormatter.ofPattern("EEE d MMM", deviceLocale)
 
 /** "10:41": the canvas' list times, with no AM / PM. */
 internal fun shortTime(iso: String?): String = Fmt.instant(iso)?.atZone(ZoneId.systemDefault())?.format(hm) ?: ""
@@ -366,7 +366,7 @@ fun LaterScreen() {
     LaterContent(
         LaterView(
             sub = "$todayCount booked for today",
-            days = days.map { LaterDay(it.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, nzLocale), "${it.dayOfMonth}") },
+            days = days.map { LaterDay(it.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()), "${it.dayOfMonth}") },
             day = day,
             // Nova books each trip on its own for now, so there is no repeat booking to show.
             repeat = null,

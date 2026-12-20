@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { MessageSquare, Package, Send } from 'lucide-react'
 import { novaAdminApi as api, type AdminLostItem, type AdminSupportMessage, type AdminSupportTicket } from '../../lib/api'
+import { subscribeAdminEvents } from '../../lib/ws'
 import { ago } from '../../lib/format'
 import { PageHeader } from './ui'
 
@@ -28,6 +29,9 @@ export function SupportPage({ onOpenTrip }: { onOpenTrip: (id: string) => void }
     }
   }, [])
 
+  const selectedIdRef = useRef<string | null>(null)
+  selectedIdRef.current = selected?.id ?? null
+
   useEffect(() => {
     void refresh()
   }, [refresh])
@@ -39,6 +43,26 @@ export function SupportPage({ onOpenTrip }: { onOpenTrip: (id: string) => void }
     }
     void api.getSupportMessages(selected.id).then(setMessages).catch(() => setMessages([]))
   }, [selected?.id])
+
+  useEffect(() => {
+    return subscribeAdminEvents((ev) => {
+      if (ev.type === 'support_message' && typeof ev.ticket_id === 'string') {
+        if (ev.ticket_id === selectedIdRef.current && typeof ev.id === 'string' && typeof ev.body === 'string') {
+          const incoming: AdminSupportMessage = {
+            id: ev.id,
+            sender_role: ev.sender_role === 'support' ? 'support' : 'user',
+            body: ev.body,
+            media_id: null,
+            created_at: typeof ev.created_at === 'string' ? ev.created_at : new Date().toISOString(),
+          }
+          setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]))
+        }
+        void refresh()
+      } else if (ev.type === 'support_ticket' || ev.type === 'support_status') {
+        void refresh()
+      }
+    })
+  }, [refresh])
 
   const sendReply = async () => {
     if (!selected || !reply.trim() || busy) return

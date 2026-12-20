@@ -94,7 +94,7 @@ function SupportPage() {
 
       <h3>I want to report a safety incident</h3>
       <p>
-        If anyone is in immediate danger, call 111. Then contact us with the subject “Safety”, the
+        If anyone is in immediate danger, call your local emergency number. Then contact us with the subject “Safety”, the
         trip details and what happened. We keep these reports confidential and investigate them.
       </p>
 

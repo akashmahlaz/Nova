@@ -21,8 +21,24 @@ object Phone {
         start(context, Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)).putExtra("sms_body", body))
     }
 
-    /** Emergency services in New Zealand. Opens the dialer with 111 filled in. */
-    fun emergency(context: Context) = dial(context, "111")
+    /** Emergency services for the device's country (SIM -> network -> locale, GSM 112 fallback). */
+    fun emergencyNumber(context: Context): String {
+        val tm = context.getSystemService(android.telephony.TelephonyManager::class.java)
+        val region = listOfNotNull(tm?.simCountryIso, tm?.networkCountryIso, java.util.Locale.getDefault().country)
+            .map { it.uppercase() }
+            .firstOrNull { it.length == 2 }
+        return when (region) {
+            "NZ" -> "111"
+            "AU" -> "000"
+            "GB", "IE" -> "999"
+            "US", "CA" -> "911"
+            "IN" -> "112"
+            else -> "112"
+        }
+    }
+
+    /** Opens the dialer with the local emergency services number filled in. */
+    fun emergency(context: Context) = dial(context, emergencyNumber(context))
 
     private fun start(context: Context, intent: Intent) {
         try {

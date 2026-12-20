@@ -67,6 +67,9 @@ object LiveRide {
     /** The open socket, for the few messages the app sends (call signalling). */
     @Volatile private var open: WebSocket? = null
 
+    /** Optional live listener for incoming support messages while SupportChatScreen is open. */
+    @Volatile var onSupportMessage: ((ticketId: String, msg: NovaApi.SupportMessageRes) -> Unit)? = null
+
     /** Sends one JSON message on the live socket. False when it isn't connected. */
     fun send(message: kotlinx.serialization.json.JsonObject): Boolean = open?.send(message.toString()) ?: false
 
@@ -124,6 +127,17 @@ object LiveRide {
             "call" -> com.nova.rider.data.calls.RideCall.onSignal(event)
             "error" -> com.nova.rider.data.calls.RideCall.onServerError(str("code"))
             "ride_update" -> if (str("ride_id") == current?.id) TripStore.refreshRide()
+            "payment_due" -> com.nova.rider.data.payments.Payments.refreshDue()
+            "support_message" -> {
+                val ticketId = str("ticket_id") ?: return
+                val msg = NovaApi.SupportMessageRes(
+                    id = str("id") ?: return,
+                    senderRole = str("sender_role") ?: "support",
+                    body = str("body").orEmpty(),
+                    createdAt = str("created_at").orEmpty(),
+                )
+                onSupportMessage?.invoke(ticketId, msg)
+            }
             "chat_message" -> {
                 val rideId = str("ride_id") ?: return
                 val message = NovaApi.ChatMessage(

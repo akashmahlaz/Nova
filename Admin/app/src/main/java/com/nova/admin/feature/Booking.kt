@@ -268,7 +268,7 @@ fun PickupScreen(key: Pickup) {
             try { voice.launch(intent) } catch (_: ActivityNotFoundException) { run.say("This phone has no voice typing") }
         },
         onTextLink = {
-            Phone.text(context, phone, "Kia ora, it's Nova Taxis. To show us where you are, open Google Maps, tap the blue dot, then Share, and send it to this number.")
+            Phone.text(context, phone, "Hi, it's Nova Taxis. To show us where you are, open Google Maps, tap the blue dot, then Share, and send it to this number.")
         },
         onUsual = { query = it },
     )
@@ -595,8 +595,8 @@ fun CallSheetContent(v: SheetView, a: SheetActions) {
             VSpace(26.dp)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SheetChip("Add stop", NdIcons.plus, a.onAddStop)
-                SheetChip("Airport", null) { a.onQuick("Wellington Airport") }
-                SheetChip("Wgtn Station", null) { a.onQuick("Wellington Railway Station") }
+                SheetChip("Airport", null) { a.onQuick("Airport") }
+                SheetChip("Train station", null) { a.onQuick("Train station") }
             }
             VSpace(16.dp)
             if (q != null) {
@@ -913,7 +913,7 @@ fun DispatchScreen() {
     DispatchContent(
         initials = Fmt.initials(d.callerName.ifBlank { "Caller" }),
         route = "${pickup.name} → ${d.dropoff?.name ?: ""}",
-        fare = "${option.name} · ${Fmt.money(option.fareCents, d.quote?.currency ?: "NZD")}${if (DeskPrefs.takeCash) " cash" else ""}",
+        fare = "${option.name} · ${Fmt.money(option.fareCents, d.quote?.currency ?: Fmt.localCurrencyCode())}${if (DeskPrefs.takeCash) " cash" else ""}",
         later = d.scheduledAt?.let { Fmt.dayTime(it.toInstant().toString()) },
         product = option.name,
         drivers = list,
@@ -1477,7 +1477,7 @@ fun CallDroppedScreen() {
         ),
         landline = landline,
         onBack = { nav.back() },
-        onText = { Phone.text(context, d.callerPhone, "Kia ora, it's Nova Taxis. Sorry we got cut off. Reply with your pickup and the time you need, or call us back.") },
+        onText = { Phone.text(context, d.callerPhone, "Hi, it's Nova Taxis. Sorry we got cut off. Reply with your pickup and the time you need, or call us back.") },
         onCallBack = { Phone.dial(context, d.callerPhone); d.dropped = false; nav.replaceTop(CallSheet) },
         onFinish = { d.dropped = false; nav.replaceTop(CallSheet) },
         onDiscard = {
@@ -1570,7 +1570,7 @@ fun OfflineScreen() {
     }
     LaunchedEffect(Net.online) { if (Net.online && saved.isNotEmpty()) sendAll() }
     OfflineContent(
-        date = ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.forLanguageTag("en-NZ"))),
+        date = ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.getDefault())),
         online = Net.online,
         lostAgo = Fmt.clock(((now - Net.lostAt).coerceAtLeast(0)) / 1000),
         saved = saved,

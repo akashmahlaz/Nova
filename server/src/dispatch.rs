@@ -267,7 +267,7 @@ async fn run(st: &AppState, ride: Uuid, notify: &Notify) -> Result<(), ApiError>
             }
         }
 
-        let Some((driver, distance_m)) = next_driver(st, ride, &job, radius_km(waited), &skip).await? else {
+        let Some((driver, distance_m, eta_secs)) = next_driver(st, ride, &job, radius_km(waited), &skip).await? else {
             skip.clear();
             tokio::select! {
                 _ = notify.notified() => {}
@@ -279,7 +279,7 @@ async fn run(st: &AppState, ride: Uuid, notify: &Notify) -> Result<(), ApiError>
             skip.insert(driver);
             continue;
         }
-        let offered = offer(st, ride, driver, distance_m, OFFER_TTL_SECS, notify).await;
+        let offered = offer(st, ride, driver, distance_m, eta_secs, OFFER_TTL_SECS, notify).await;
         unlock_driver(st, driver).await;
         offered?;
     }
@@ -334,7 +334,7 @@ async fn assigned_step(st: &AppState, ride: Uuid, job: &Job, driver: Uuid, notif
     if !lock_driver(st, driver, ride, ASSIGNED_OFFER_TTL_SECS).await? {
         return Ok(if job.dispatch_fallback { Assigned::Search } else { Assigned::Wait });
     }
-    let offered = offer(st, ride, driver, distance_m, ASSIGNED_OFFER_TTL_SECS, notify).await;
+    let offered = offer(st, ride, driver, distance_m, None, ASSIGNED_OFFER_TTL_SECS, notify).await;
     unlock_driver(st, driver).await;
     offered?;
 
@@ -436,8 +436,16 @@ const FREE: &str = "AND d.status = 'approved'
            AND NOT EXISTS (SELECT 1 FROM ride_offers o WHERE o.ride_id = $4 AND o.driver_id = d.user_id)
            AND NOT EXISTS (SELECT 1 FROM ride_offers o WHERE o.driver_id = d.user_id AND o.response IS NULL AND o.expires_at > now())";
 
-/// Nearest eligible online driver within `km`, with their distance in metres.
-async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashSet<Uuid>) -> Result<Option<(Uuid, i32)>, ApiError> {
+/// Fastest-to-pickup eligible online driver within `km`: H3 + Redis filter -> Postgres top-5 ->
+/// parallel road-ETA ranking (falling back to straight-line distance when Routes is unavailable).
+/// Returns `(driver_id, straight_line_meters, optional_road_eta_seconds)`.
+async fn next_driver(
+    st: &AppState,
+    ride: Uuid,
+    job: &Job,
+    km: f64,
+    skip: &HashSet<Uuid>,
+) -> Result<Option<(Uuid, i32, Option<i32>)>, ApiError> {
     let mut redis = st.redis.clone();
     // H3 grid_disk around the pickup, then one SUNION: the candidate set costs a fixed number of
     // cell lookups instead of a geohash range scan over every online driver in the city.
@@ -472,7 +480,7 @@ async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashS
         check.cmd("GET").arg(drivers::loc_key(*id));
     }
     let replies: Vec<redis::Value> = check.query_async(&mut redis).await?;
-    let mut nearby: Vec<(Uuid, f64)> = Vec::new();
+    let mut nearby: Vec<(Uuid, f64, f64, f64)> = Vec::new();
     let mut stale = Vec::new();
     for (i, id) in candidates.iter().enumerate() {
         let alive: bool = redis::from_redis_value(replies[i * 2].clone()).unwrap_or(false);
@@ -484,7 +492,7 @@ async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashS
         let Some((lat, lng)) = raw.as_deref().and_then(drivers::lat_lng_of) else { continue };
         let metres = drivers::haversine_m((job.pickup_lat, job.pickup_lng), (lat, lng));
         if metres <= km * 1000.0 {
-            nearby.push((*id, metres));
+            nearby.push((*id, metres, lat, lng));
         }
     }
     if !stale.is_empty() {
@@ -496,10 +504,10 @@ async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashS
     // Nearest first, and only the closest few are worth a database eligibility check.
     nearby.sort_by(|a, b| a.1.total_cmp(&b.1));
     nearby.truncate(MAX_CANDIDATES);
-    let ids: Vec<Uuid> = nearby.iter().map(|(id, _)| *id).collect();
+    let ids: Vec<Uuid> = nearby.iter().map(|(id, _, _, _)| *id).collect();
 
-    // Eligibility, keeping the distance order from Redis.
-    let chosen: Option<Uuid> = sqlx::query_scalar(
+    // Eligibility: pull top 5 nearest candidates so we can rank by real road ETA in parallel.
+    let eligible: Vec<Uuid> = sqlx::query_scalar(
         "SELECT d.user_id
          FROM unnest($1::uuid[]) WITH ORDINALITY AS c(id, ord)
          JOIN drivers d ON d.user_id = c.id AND d.status = 'approved'
@@ -516,16 +524,58 @@ async fn next_driver(st: &AppState, ride: Uuid, job: &Job, km: f64, skip: &HashS
                 SELECT 1 FROM rides t WHERE t.id = $4
                   AND ST_Distance(ST_SetSRID(ST_MakePoint(t.dropoff_lng, t.dropoff_lat), 4326)::geography, d.destination)
                       < ST_Distance(t.pickup, d.destination)))
-         ORDER BY c.ord LIMIT 1"
+         ORDER BY c.ord LIMIT 5"
     )
     .bind(&ids)
     .bind(&job.product_id)
     .bind(job.wheelchair)
     .bind(ride)
     .bind(job.rider_id)
-    .fetch_optional(&st.pool)
+    .fetch_all(&st.pool)
     .await?;
-    Ok(chosen.and_then(|id| nearby.iter().find(|(n, _)| *n == id).map(|(_, metres)| (id, metres.round() as i32))))
+    if eligible.is_empty() {
+        return Ok(None);
+    }
+
+    let shortlist: Vec<(Uuid, i32, f64, f64)> = eligible
+        .into_iter()
+        .filter_map(|id| nearby.iter().find(|(n, _, _, _)| *n == id).map(|(_, m, lat, lng)| (id, m.round() as i32, *lat, *lng)))
+        .collect();
+    let Some(first) = shortlist.first().copied() else {
+        return Ok(None);
+    };
+    let Some(maps_key) = st.cfg.google_maps_api_key.as_deref() else {
+        return Ok(Some((first.0, first.1, None)));
+    };
+
+    // Compute real road ETAs for up to 5 candidates concurrently, capped at 1.8 s so dispatch stays snappy.
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, (driver_id, dist_m, lat, lng)) in shortlist.iter().copied().enumerate() {
+        let http = st.http.clone();
+        let key = maps_key.to_string();
+        let origin = crate::geo::google::LatLng { lat, lng };
+        let dest = crate::geo::google::LatLng { lat: job.pickup_lat, lng: job.pickup_lng };
+        set.spawn(async move {
+            let route = crate::geo::google::compute_route(&http, &key, origin, &[], dest);
+            let eta = match tokio::time::timeout(Duration::from_millis(1800), route).await {
+                Ok(Ok(r)) => i32::try_from(r.duration_seconds).ok(),
+                _ => None,
+            };
+            (idx, driver_id, dist_m, eta)
+        });
+    }
+    let mut ranked: Vec<(usize, Uuid, i32, Option<i32>)> = Vec::with_capacity(shortlist.len());
+    while let Some(res) = set.join_next().await {
+        if let Ok(item) = res {
+            ranked.push(item);
+        }
+    }
+    ranked.sort_by_key(|(idx, _, _, eta)| (eta.unwrap_or(i32::MAX), *idx));
+    if let Some((_, driver_id, dist_m, eta)) = ranked.into_iter().next() {
+        Ok(Some((driver_id, dist_m, eta)))
+    } else {
+        Ok(Some((first.0, first.1, None)))
+    }
 }
 
 fn lock_key(driver: Uuid) -> String {
@@ -575,9 +625,12 @@ async fn pickup_eta(st: &AppState, ride: Uuid, driver: Uuid) -> Option<i32> {
 }
 
 /// Offers the ride to one driver and waits for their answer or the deadline.
-async fn offer(st: &AppState, ride: Uuid, driver: Uuid, distance_m: i32, ttl_secs: i64, notify: &Notify) -> Result<(), ApiError> {
+async fn offer(st: &AppState, ride: Uuid, driver: Uuid, distance_m: i32, precomputed_eta: Option<i32>, ttl_secs: i64, notify: &Notify) -> Result<(), ApiError> {
     let id = Uuid::now_v7();
-    let eta = pickup_eta(st, ride, driver).await;
+    let eta = match precomputed_eta {
+        Some(e) => Some(e),
+        None => pickup_eta(st, ride, driver).await,
+    };
     let created = sqlx::query(
         "INSERT INTO ride_offers (id, ride_id, driver_id, distance_meters, pickup_eta_seconds, expires_at)
          VALUES ($1, $2, $3, $4, $6, now() + make_interval(secs => $5))
@@ -656,6 +709,10 @@ async fn no_drivers(st: &AppState, ride: Uuid, job: &Job) -> Result<(), ApiError
     .execute(&st.pool)
     .await?;
     if ended.rows_affected() == 1 {
+        let _ = sqlx::query("UPDATE promo_redemptions SET used_ride_id = NULL, used_at = NULL WHERE used_ride_id = $1")
+            .bind(ride)
+            .execute(&st.pool)
+            .await;
         tracing::info!(%ride, "no driver found");
         crate::push::notify_admins(
             st, crate::push::DESK, "No driver found".into(),

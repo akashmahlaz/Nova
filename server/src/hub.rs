@@ -64,6 +64,7 @@ pub struct Hub(Arc<Inner>);
 #[derive(Default)]
 struct Inner {
     conns: DashMap<Uuid, Vec<(u64, Sender)>>,
+    admins: DashMap<Uuid, usize>,
     next_id: AtomicU64,
 }
 
@@ -84,7 +85,15 @@ impl Hub {
         delivered
     }
 
-    fn add(&self, user: Uuid) -> (u64, mpsc::UnboundedReceiver<String>) {
+    /// Pushes an event to every connected admin socket (Nova Desk / web admin).
+    pub fn broadcast_admins(&self, event: Value) {
+        let admin_ids: Vec<Uuid> = self.0.admins.iter().map(|e| *e.key()).collect();
+        for admin in admin_ids {
+            self.send(admin, event.clone());
+        }
+    }
+
+    fn add(&self, user: Uuid, is_admin: bool) -> (u64, mpsc::UnboundedReceiver<String>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = self.0.next_id.fetch_add(1, Ordering::Relaxed);
         let mut senders = self.0.conns.entry(user).or_default();
@@ -92,14 +101,23 @@ impl Hub {
             senders.remove(0); // the oldest socket is the stale one
         }
         senders.push((id, tx));
+        if is_admin {
+            *self.0.admins.entry(user).or_insert(0) += 1;
+        }
         (id, rx)
     }
 
-    fn remove(&self, user: Uuid, id: u64) {
+    fn remove(&self, user: Uuid, id: u64, is_admin: bool) {
         if let Some(mut senders) = self.0.conns.get_mut(&user) {
             senders.retain(|(sid, _)| *sid != id);
         }
         self.0.conns.remove_if(&user, |_, senders| senders.is_empty());
+        if is_admin {
+            if let Some(mut count) = self.0.admins.get_mut(&user) {
+                *count = count.saturating_sub(1);
+            }
+            self.0.admins.remove_if(&user, |_, count| *count == 0);
+        }
     }
 }
 
@@ -108,16 +126,37 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn connect(State(st): State<AppState>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Result<Response, ApiError> {
-    let user = require_user_id(&st, &headers)?;
-    Ok(upgrade.on_upgrade(move |socket| serve(st, user, socket)))
+    if let Ok(user) = require_user_id(&st, &headers) {
+        return Ok(upgrade.on_upgrade(move |socket| serve(st, user, socket)));
+    }
+    // Browser WebSockets cannot send an Authorization header; accept `Sec-WebSocket-Protocol: nova.auth.<jwt>`
+    // so tokens stay out of URL query strings and server access logs.
+    let proto = headers
+        .get(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|list| list.split(',').map(str::trim).find(|p| p.starts_with("nova.auth.")))
+        .map(str::to_string);
+    let Some(proto) = proto else {
+        return Err(ApiError::Unauthorized);
+    };
+    let token = proto.trim_start_matches("nova.auth.");
+    let claims = crate::auth::jwt::decode_typed(&st.cfg.jwt_secret, token, crate::auth::jwt::TYP_ACCESS)?;
+    let user = Uuid::parse_str(&claims.sub).map_err(|_| ApiError::Unauthorized)?;
+    Ok(upgrade.protocols([proto]).on_upgrade(move |socket| serve(st, user, socket)))
 }
 
 async fn serve(st: AppState, user: Uuid, mut socket: WebSocket) {
-    let (id, mut outbox) = st.hub.add(user);
-    tracing::debug!(%user, "live socket open");
+    let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
+        .bind(user)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten();
+    let is_admin = role.as_deref() == Some("admin");
+    let (id, mut outbox) = st.hub.add(user, is_admin);
+    tracing::debug!(%user, is_admin, "live socket open");
     let mut ping = tokio::time::interval(PING_EVERY);
-    // Checked on the first location ping, so rider sockets never pay for the lookup.
-    let mut is_driver: Option<bool> = None;
+    let mut is_driver: Option<bool> = Some(role.as_deref() == Some("driver"));
     ping.tick().await;
     if socket.send(Message::Text(json!({ "type": "hello" }).to_string().into())).await.is_ok() {
         loop {
@@ -139,7 +178,7 @@ async fn serve(st: AppState, user: Uuid, mut socket: WebSocket) {
             }
         }
     }
-    st.hub.remove(user, id);
+    st.hub.remove(user, id, is_admin);
     tracing::debug!(%user, "live socket closed");
 }
 

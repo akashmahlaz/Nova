@@ -219,7 +219,7 @@ fun HomeScreen(nav: Navigator) {
         Column(Modifier.align(Alignment.BottomCenter).contentWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(c.surfaceContainer)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(me?.user?.firstName?.let { "Kia ora, $it" } ?: "Kia ora", fontSize = 15.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(me?.user?.firstName?.let { "Hi, $it" } ?: "Welcome", fontSize = 15.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text("Ready when you are.", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 32.sp, lineHeight = 36.sp))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -347,7 +347,7 @@ fun OnlineScreen(nav: Navigator) {
 private fun DestinationSheet(onDismiss: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val me = DriverStore.me
     val current = me?.destination
     val left = me?.destinationUsesLeft ?: 2
@@ -760,7 +760,7 @@ fun ChatScreen(nav: Navigator) {
 @Composable
 fun CancelTripScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     val reasons = listOf("Rider asked me to cancel", "Too many passengers", "Pickup spot feels unsafe", "Vehicle problem", "Something else")
     var reason by rememberSaveable { mutableIntStateOf(-1) }
@@ -1001,7 +1001,7 @@ private val endEarlyReasons = listOf(
 @Composable
 private fun EndEarlySheet(dropoff: String, rider: String, busy: Boolean, onDismiss: () -> Unit, onEnd: (String) -> Unit) {
     val c = MaterialTheme.colorScheme
-    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     var pick by rememberSaveable { mutableIntStateOf(-1) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = c.surface) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {

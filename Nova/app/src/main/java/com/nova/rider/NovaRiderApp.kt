@@ -47,8 +47,8 @@ private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NE
  * traffic until the user grants ACCESS_LOCAL_NETWORK, so ask once at launch. Release builds skip this.
  */
 @Composable
-private fun EnsureLocalNetworkAccess() {
-    if (!BuildConfig.DEBUG) return
+private fun ensureLocalNetworkAccess(): Boolean {
+    if (!BuildConfig.DEBUG) return true
     val context = LocalContext.current
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, LOCAL_NETWORK_PERMISSION) == PackageManager.PERMISSION_GRANTED)
@@ -57,6 +57,7 @@ private fun EnsureLocalNetworkAccess() {
     LaunchedEffect(Unit) {
         if (!granted) launcher.launch(LOCAL_NETWORK_PERMISSION)
     }
+    return granted
 }
 
 private const val NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS"
@@ -91,18 +92,23 @@ fun NovaRiderApp(
         // After AuthStore: the saved-places cache is only read for a signed-in rider.
         com.nova.rider.data.profile.ProfileStore.init(context)
     }
-    EnsureLocalNetworkAccess()
+    val localNetReady = ensureLocalNetworkAccess()
     EnsureNotificationPermission(signedIn = AuthStore.session != null)
     // Public settings (support line, legal pages) once per launch; ops changes don't ship a release.
-    LaunchedEffect(Unit) { com.nova.rider.data.AppConfigStore.loadIfNeeded() }
-    // Register the FCM token with the server once a session is available (login or stored session).
-    LaunchedEffect(AuthStore.session) {
-        PushRegistrar.registerCurrentToken()
+    LaunchedEffect(localNetReady) { if (localNetReady) com.nova.rider.data.AppConfigStore.loadIfNeeded() }
+    // Register the FCM token once both a session and local network permission are ready.
+    LaunchedEffect(AuthStore.session, localNetReady) {
+        if (localNetReady) PushRegistrar.registerCurrentToken()
     }
-    // Live channel while a ride is active and the rider is signed in: driver position, status.
+    // Keep the live WebSocket open whenever signed in so ride updates, support replies, and
+    // payment/fare alerts arrive in real time.
+    val signedInSocket = AuthStore.session != null && localNetReady
+    LaunchedEffect(signedInSocket) {
+        if (signedInSocket) com.nova.rider.data.trip.LiveRide.follow()
+    }
     val liveRide = AuthStore.session != null && com.nova.rider.data.trip.TripStore.ride?.isActive == true
     LaunchedEffect(liveRide) {
-        if (liveRide) try { com.nova.rider.data.trip.LiveRide.follow() } finally { com.nova.rider.data.safety.TripAudio.stop() }
+        if (!liveRide) com.nova.rider.data.safety.TripAudio.stop()
     }
     val backStack = rememberNavBackStack(Splash)
     val nav = remember(backStack) { Navigator(backStack) }
@@ -129,9 +135,13 @@ fun NovaRiderApp(
     // (settlement runs in the background), then show Payment failed once per unpaid trip.
     val payments = com.nova.rider.data.payments.Payments
     LaunchedEffect(signedIn) { if (signedIn) { payments.refreshIfNeeded(); payments.refreshDue() } }
-    val rideStatus = com.nova.rider.data.trip.TripStore.ride?.status
-    LaunchedEffect(rideStatus) {
-        if (signedIn && (rideStatus == "completed" || rideStatus == "cancelled")) { kotlinx.coroutines.delay(8_000); payments.refreshDue() }
+    val currentRide = com.nova.rider.data.trip.TripStore.ride
+    var lastEndedRideId by remember { mutableStateOf<String?>(null) }
+    if (currentRide != null && (currentRide.status == "completed" || currentRide.status == "cancelled")) {
+        lastEndedRideId = currentRide.id
+    }
+    LaunchedEffect(signedIn, lastEndedRideId) {
+        if (signedIn && lastEndedRideId != null) { kotlinx.coroutines.delay(8_000); payments.refreshDue() }
     }
     LaunchedEffect(payments.due.firstOrNull()?.rideId) {
         if (payments.due.isNotEmpty() && inApp() && backStack.lastOrNull() != com.nova.rider.navigation.PaymentFailed) nav.go(com.nova.rider.navigation.PaymentFailed)
@@ -164,6 +174,7 @@ fun NovaRiderApp(
             "incoming_call", "missed_call" -> {
                 if (com.nova.rider.data.trip.TripStore.ride?.isActive == true && backStack.lastOrNull() != Chat) nav.go(Chat)
             }
+            "support_reply" -> if (backStack.lastOrNull() != SupportChat) nav.go(SupportChat)
             else -> if (backStack.lastOrNull() != Notifications) nav.go(Notifications)
         }
         onPushEventHandled()
@@ -231,9 +242,13 @@ fun NovaRiderApp(
             entry<Notifications> { NotificationsScreen(nav) }
             entry<Offers> { OffersScreen(nav) }
             entry<Settings> { SettingsScreen(nav) }
+            entry<PrivacyPolicy> { PrivacyPolicyScreen(nav) }
+            entry<TermsOfService> { TermsOfServiceScreen(nav) }
             entry<Safety> { SafetyScreen(nav) }
             entry<Help> { HelpScreen(nav) }
+            entry<HelpTopic> { key -> HelpTopicScreen(nav, key.topic) }
             entry<SupportChat> { SupportChatScreen(nav) }
+            entry<SupportTopicChat> { key -> SupportChatScreen(nav, initialTopic = key.topic) }
             entry<LostItem> { LostItemScreen(nav) }
             entry<NoDrivers> { NoDriversScreen(nav) }
             entry<Surge> { SurgeScreen(nav) }

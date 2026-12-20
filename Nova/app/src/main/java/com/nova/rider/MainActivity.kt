@@ -39,6 +39,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             NovaTheme(darkTheme = dark) {
+                val activeRide = com.nova.rider.data.trip.TripStore.ride
+                androidx.compose.runtime.LaunchedEffect(
+                    activeRide?.id,
+                    activeRide?.status,
+                    activeRide?.driver?.firstName,
+                    activeRide?.tripPin,
+                ) {
+                    com.nova.rider.push.TripLiveNotifier.sync(applicationContext, activeRide)
+                }
                 NovaRiderApp(
                     trackToken = trackToken,
                     onTrackTokenHandled = { trackToken = null },

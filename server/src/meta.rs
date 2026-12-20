@@ -42,6 +42,8 @@ pub struct Services {
     payments_mode: Option<&'static str>,
     /// Stripe webhook secret set (card results and driver payout status arrive by webhook).
     payments_webhook: bool,
+    /// Accepted card currencies (`["*"]` means all active service-area currencies).
+    payments_currencies: Vec<String>,
     /// Push notifications: an FCM service account is set.
     push: bool,
 }
@@ -63,6 +65,7 @@ pub(crate) fn services(st: &AppState) -> Services {
         payments: st.cfg.stripe.is_some(),
         payments_mode: stripe_mode(st),
         payments_webhook: st.cfg.stripe.as_ref().is_some_and(|c| c.webhook_secret.is_some()),
+        payments_currencies: st.cfg.stripe.as_ref().map(|c| c.currencies.clone()).unwrap_or_default(),
         push: crate::push::is_configured(st),
     }
 }

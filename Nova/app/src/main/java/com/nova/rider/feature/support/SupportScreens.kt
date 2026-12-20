@@ -212,7 +212,7 @@ fun SafetyScreen(nav: Navigator) {
                         else -> askMic.launch(android.Manifest.permission.RECORD_AUDIO)
                     }
                 }
-                SafetyRow(NovaIcons.Flag, "Report a safety issue", RoundedCornerShape(4.dp)) { nav.go(SupportChat) }
+                SafetyRow(NovaIcons.Flag, "Report a safety issue", RoundedCornerShape(4.dp)) { nav.go(com.nova.rider.navigation.SupportTopicChat("Safety")) }
                 SafetyRow(NovaIcons.People, "Trusted contacts", RoundedCornerShape(4.dp, 4.dp, 20.dp, 20.dp), trailing = contacts.size.toString()) {
                     showContactsSheet = true
                 }
@@ -237,7 +237,7 @@ private fun TrustedContactsSheet(onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -332,11 +332,121 @@ private fun tripWhen(r: com.nova.rider.data.auth.Ride): String {
 
 private fun tripTotal(r: com.nova.rider.data.auth.Ride) = com.nova.rider.data.trip.TripFormat.money(com.nova.rider.data.trip.FareSummary.total(r), r.currency)
 
+private data class HelpArticle(
+    val topic: String,
+    val title: String,
+    val body: String,
+    val actionLabel: String? = null,
+)
+
+private val AllHelpArticles = listOf(
+    HelpArticle(
+        "Payments & fares",
+        "How upfront fares and card charges work",
+        "You see the estimated fare before booking. When your trip ends, Nova calculates the final fare and charges your saved card automatically via Stripe. You can also pay by cash if offered in your area.",
+        actionLabel = "Open Wallet",
+    ),
+    HelpArticle(
+        "Payments & fares",
+        "Why a card payment failed or shows as due",
+        "If your bank declines the charge after a trip (for example insufficient funds or an expired card), Nova flags the unpaid balance so you can update your card in Wallet and settle it before booking your next ride.",
+        actionLabel = "Open Wallet",
+    ),
+    HelpArticle(
+        "Payments & fares",
+        "Cancellation fees & receipts",
+        "Cancelling within the grace window is free. If a driver has already travelled to your pickup, a small cancellation fee may apply. Every finished trip has a full receipt under Activity.",
+    ),
+    HelpArticle(
+        "Safety",
+        "Using the 2-second SOS hold",
+        "Open Safety during or before any trip and hold the red SOS button for 2 seconds. Nova immediately alerts Nova Desk with your live coordinates, notifies your trusted contacts, and lets you call emergency services directly.",
+        actionLabel = "Open Safety",
+    ),
+    HelpArticle(
+        "Safety",
+        "Live trip sharing & on-device audio recording",
+        "Share your live trip link with trusted contacts so they can watch your route in real time. Trip audio recording stays encrypted on your phone and stops automatically when the trip ends.",
+        actionLabel = "Open Safety",
+    ),
+    HelpArticle(
+        "Safety",
+        "Reporting a driver or vehicle concern",
+        "If anything felt unsafe, the vehicle didn't match the plate shown in-app, or you need urgent follow-up, message Nova Desk right away and our safety team will review the trip.",
+    ),
+    HelpArticle(
+        "Lost items",
+        "Left something in the car?",
+        "Use Report a lost item to message your driver and Nova Desk with the item details and your last trip. If you lost your phone, make sure an email address is saved on your account so we can reach you.",
+        actionLabel = "Report a lost item",
+    ),
+    HelpArticle(
+        "Account",
+        "Sign-in, Passkeys & changing your details",
+        "You can update your name, email, and phone in Edit profile. Passkeys let you sign in with your fingerprint or face via Android Credential Manager.",
+        actionLabel = "Open Settings",
+    ),
+    HelpArticle(
+        "Account",
+        "Exporting your data or deleting your account",
+        "Under Settings → Privacy & Data you can download a JSON copy of your profile, trips, receipts, and support history, or request permanent account deletion with a 30-day grace period.",
+        actionLabel = "Open Settings",
+    ),
+    HelpArticle(
+        "Accessibility",
+        "Wheelchair-accessible rides & quiet mode",
+        "Turn on Wheelchair-accessible vehicle or Quiet ride in Settings → Ride preferences. Your preferences are shared with your driver automatically on every booking.",
+        actionLabel = "Open Settings",
+    ),
+    HelpArticle(
+        "Accessibility",
+        "App language & display",
+        "Nova supports Android per-app language selection in Settings → Language, as well as dark theme and system font scaling.",
+        actionLabel = "Open Settings",
+    ),
+    HelpArticle(
+        "Offers",
+        "Redeeming promo codes & inviting friends",
+        "Enter promo codes or share your personal NOVA referral code from Account → Offers. Redeemed promos and friend referrals are tracked in your Offers screen.",
+        actionLabel = "Open Offers",
+    ),
+)
+
+private fun quickRepliesForTopic(topic: String?): List<String> = when (topic) {
+    "Payments & fares" -> listOf("Fare looks wrong", "Card payment failed", "Need a receipt")
+    "Safety" -> listOf("Report a safety concern", "Driver behaviour", "Wrong vehicle / plate")
+    "Lost items" -> listOf("Left my phone", "Left a bag or wallet", "Driver hasn't replied")
+    "Account" -> listOf("Update my details", "Passkey / sign-in issue", "Data or deletion request")
+    "Accessibility" -> listOf("Wheelchair vehicle help", "Quiet ride request", "App accessibility issue")
+    "Offers" -> listOf("Promo code didn't work", "Referral reward question", "Other offer question")
+    else -> listOf("Fare issue", "Lost item", "Something else")
+}
+
+private fun navigateTopicShortcut(nav: Navigator, actionLabel: String) {
+    when (actionLabel) {
+        "Open Wallet" -> nav.go(com.nova.rider.navigation.Wallet)
+        "Open Safety" -> nav.go(com.nova.rider.navigation.Safety)
+        "Report a lost item" -> nav.go(LostItem)
+        "Open Settings" -> nav.go(com.nova.rider.navigation.Settings)
+        "Open Offers" -> nav.go(com.nova.rider.navigation.Offers)
+    }
+}
+
 @Composable
 fun HelpScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
     var query by rememberSaveable { mutableStateOf("") }
     val last = rememberLastTrip()
+    val trimmed = query.trim()
+    val matchingArticles = remember(trimmed) {
+        if (trimmed.isEmpty()) emptyList()
+        else AllHelpArticles.filter {
+            it.title.contains(trimmed, ignoreCase = true) ||
+                it.body.contains(trimmed, ignoreCase = true) ||
+                it.topic.contains(trimmed, ignoreCase = true)
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         SubPage("Help", onBack = { nav.back() }) {
             Row(
@@ -348,42 +458,76 @@ fun HelpScreen(nav: Navigator) {
                     if (query.isEmpty()) Text("Search help articles", fontSize = 16.sp, color = c.onSurfaceVariant)
                     BasicTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.onSurface), cursorBrush = SolidColor(c.primary))
                 }
-            }
-            if (last != null) Surface(onClick = { nav.go(com.nova.rider.navigation.Receipt(last.id)) }, shape = RoundedCornerShape(28.dp), color = c.primaryContainer, contentColor = c.onPrimaryContainer) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ShapeBadge(NovaShape.Cookie, 52.dp, c.primary) { Icon(NovaIcons.Car, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
-                    Column(Modifier.weight(1f)) {
-                        Text("Your last trip · ${tripWhen(last)}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text("${last.dropoff.name} · ${tripTotal(last)}", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                        Text("Get help with this trip", fontSize = 14.sp)
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }, modifier = Modifier.size(32.dp)) {
+                        Icon(NovaIcons.Close, "Clear search", modifier = Modifier.size(18.dp), tint = c.onSurfaceVariant)
                     }
-                    Icon(NovaIcons.Chev, null)
                 }
             }
-            Text("Browse topics", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
-            val topics = listOf(
-                Triple("Payments & fares", NovaIcons.Card, c.surfaceContainer to c.onSurface),
-                Triple("Safety", NovaIcons.Shield, c.errorContainer to c.onErrorContainer),
-                Triple("Lost items", NovaIcons.Search, c.tertiaryContainer to c.onTertiaryContainer),
-                Triple("Account", NovaIcons.User, c.surfaceContainer to c.onSurface),
-                Triple("Accessibility", NovaIcons.Access, NovaPalette.Mint to NovaPalette.OnMint),
-                Triple("Offers", NovaIcons.Tag, c.surfaceContainer to c.onSurface),
-            ).filter { query.isBlank() || it.first.contains(query, ignoreCase = true) }
-            topics.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { (label, icon, colors) ->
-                        Surface(
-                            onClick = { if (label == "Lost items") nav.go(LostItem) else nav.go(SupportChat) },
-                            shape = RoundedCornerShape(24.dp), color = colors.first, contentColor = colors.second,
-                            modifier = Modifier.weight(1f).height(96.dp),
-                        ) {
-                            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                                Icon(icon, null)
-                                Text(label, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-                            }
+            if (trimmed.isNotEmpty()) {
+                Text(
+                    if (matchingArticles.isEmpty()) "No matching articles" else "${matchingArticles.size} article${if (matchingArticles.size == 1) "" else "s"} found",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                )
+                if (matchingArticles.isEmpty()) {
+                    Surface(
+                        onClick = { nav.go(com.nova.rider.navigation.SupportTopicChat(trimmed)) },
+                        shape = RoundedCornerShape(24.dp),
+                        color = c.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Can't find what you need?", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("Tap to start a live chat with Nova Desk about \"$trimmed\".", fontSize = 14.sp, color = c.onSurfaceVariant)
                         }
                     }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                } else {
+                    matchingArticles.forEach { article ->
+                        HelpArticleCard(article, nav)
+                    }
+                }
+            } else {
+                if (last != null) Surface(onClick = { nav.go(com.nova.rider.navigation.Receipt(last.id)) }, shape = RoundedCornerShape(28.dp), color = c.primaryContainer, contentColor = c.onPrimaryContainer) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        ShapeBadge(NovaShape.Cookie, 52.dp, c.primary) { Icon(NovaIcons.Car, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
+                        Column(Modifier.weight(1f)) {
+                            Text("Your last trip · ${tripWhen(last)}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("${last.dropoff.name} · ${tripTotal(last)}", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                            Text("Get help with this trip", fontSize = 14.sp)
+                        }
+                        Icon(NovaIcons.Chev, null)
+                    }
+                }
+                Text("Browse topics", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+                val topics = listOf(
+                    Triple("Payments & fares", NovaIcons.Card, c.surfaceContainer to c.onSurface),
+                    Triple("Safety", NovaIcons.Shield, c.errorContainer to c.onErrorContainer),
+                    Triple("Lost items", NovaIcons.Search, c.tertiaryContainer to c.onTertiaryContainer),
+                    Triple("Account", NovaIcons.User, c.surfaceContainer to c.onSurface),
+                    Triple("Accessibility", NovaIcons.Access, NovaPalette.Mint to NovaPalette.OnMint),
+                    Triple("Offers", NovaIcons.Tag, c.surfaceContainer to c.onSurface),
+                )
+                topics.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { (label, icon, colors) ->
+                            Surface(
+                                onClick = {
+                                    if (label == "Lost items") nav.go(LostItem)
+                                    else nav.go(com.nova.rider.navigation.HelpTopic(label))
+                                },
+                                shape = RoundedCornerShape(24.dp), color = colors.first, contentColor = colors.second,
+                                modifier = Modifier.weight(1f).height(96.dp),
+                            ) {
+                                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                                    Icon(icon, null)
+                                    Text(label, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
                 }
             }
             Spacer(Modifier.heightIn(min = 80.dp))
@@ -400,21 +544,94 @@ fun HelpScreen(nav: Navigator) {
     }
 }
 
-private data class SupportMessage(val me: Boolean, val text: String, val hasPhoto: Boolean = false)
+@Composable
+private fun HelpArticleCard(article: HelpArticle, nav: Navigator) {
+    val c = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = c.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(article.topic.uppercase(), style = MaterialTheme.typography.labelSmall, color = c.primary, fontWeight = FontWeight.Bold)
+            Text(article.title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = c.onSurface)
+            Text(article.body, fontSize = 14.sp, lineHeight = 20.sp, color = c.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                article.actionLabel?.let { label ->
+                    Surface(
+                        onClick = { navigateTopicShortcut(nav, label) },
+                        shape = CircleShape,
+                        color = c.primaryContainer,
+                        contentColor = c.onPrimaryContainer,
+                    ) {
+                        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
+                }
+                Surface(
+                    onClick = { nav.go(com.nova.rider.navigation.SupportTopicChat(article.topic)) },
+                    shape = CircleShape,
+                    color = c.surfaceContainerHighest,
+                    contentColor = c.onSurface,
+                ) {
+                    Text("Ask support", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
+            }
+        }
+    }
+}
 
 @Composable
-fun SupportChatScreen(nav: Navigator) {
+fun HelpTopicScreen(nav: Navigator, topic: String) {
+    val articles = remember(topic) { AllHelpArticles.filter { it.topic.equals(topic, ignoreCase = true) } }
+    SubPage(
+        topic,
+        onBack = { nav.back() },
+        bottom = {
+            NovaButton("Chat with us about $topic", onClick = { nav.go(com.nova.rider.navigation.SupportTopicChat(topic)) })
+        },
+    ) {
+        if (articles.isEmpty()) {
+            Text(
+                "Start a live chat with Nova Desk and we'll help you right away.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            articles.forEach { article ->
+                HelpArticleCard(article, nav)
+            }
+        }
+    }
+}
+
+private data class SupportMessage(val id: String? = null, val me: Boolean, val text: String, val hasPhoto: Boolean = false)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SupportChatScreen(nav: Navigator, initialTopic: String? = null) {
     val c = MaterialTheme.colorScheme
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val last = rememberLastTrip()
     val messages = remember { mutableStateListOf<SupportMessage>() }
     var ticketId by rememberSaveable { mutableStateOf<String?>(null) }
-    var options by remember { mutableStateOf(listOf("Fare issue", "Lost item", "Something else")) }
+    var options by remember(initialTopic) { mutableStateOf(quickRepliesForTopic(initialTopic)) }
     var draft by rememberSaveable { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
+
+    val ticketCategory = remember(initialTopic) {
+        when (initialTopic) {
+            "Payments & fares" -> "payments"
+            "Safety" -> "safety"
+            "Lost items" -> "lost_item"
+            "Account" -> "account"
+            "Accessibility" -> "accessibility"
+            "Offers" -> "offers"
+            else -> "support"
+        }
+    }
 
     LaunchedEffect(Unit) {
         val tickets = runCatching { com.nova.rider.data.auth.NovaApi.supportTickets() }.getOrNull()
@@ -424,9 +641,32 @@ fun SupportChatScreen(nav: Navigator) {
             val history = runCatching { com.nova.rider.data.auth.NovaApi.supportMessages(open.id) }.getOrNull().orEmpty()
             if (history.isNotEmpty()) {
                 messages.clear()
-                messages.addAll(history.map { SupportMessage(it.senderRole == "user", it.body, it.mediaId != null) })
+                messages.addAll(history.map { SupportMessage(it.id, it.senderRole == "user", it.body, it.mediaId != null) })
                 options = emptyList()
             }
+        }
+    }
+
+    // Live WebSocket listener: Nova Desk replies appear instantly without polling.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val prev = com.nova.rider.data.trip.LiveRide.onSupportMessage
+        com.nova.rider.data.trip.LiveRide.onSupportMessage = { tid, msg ->
+            prev?.invoke(tid, msg)
+            scope.launch {
+                if (ticketId == null) ticketId = tid
+                if (tid == ticketId && messages.none { it.id == msg.id }) {
+                    val isMe = msg.senderRole == "user"
+                    // Avoid duplicating a message we just added optimistically before its ID arrived.
+                    val duplicateOptimistic = isMe && messages.lastOrNull()?.let { it.id == null && it.me && it.text == msg.body } == true
+                    if (!duplicateOptimistic) {
+                        messages.add(SupportMessage(msg.id, isMe, msg.body, msg.mediaId != null))
+                        options = emptyList()
+                    }
+                }
+            }
+        }
+        onDispose {
+            com.nova.rider.data.trip.LiveRide.onSupportMessage = prev
         }
     }
 
@@ -438,13 +678,17 @@ fun SupportChatScreen(nav: Navigator) {
             runCatching {
                 val tid = ticketId
                 if (tid == null) {
-                    val created = com.nova.rider.data.auth.NovaApi.createSupportTicket(last?.id, "support", s.take(80), s.ifEmpty { "Photo attached" }, mediaId)
+                    val subject = initialTopic?.let { "$it · ${s.take(60)}" } ?: s.take(80)
+                    val created = com.nova.rider.data.auth.NovaApi.createSupportTicket(last?.id, ticketCategory, subject, s.ifEmpty { "Photo attached" }, mediaId)
                     ticketId = created.id
+                    null
                 } else {
-                    com.nova.rider.data.auth.NovaApi.sendSupportMessage(tid, s.ifEmpty { "Photo attached" }, mediaId)
+                    com.nova.rider.data.auth.NovaApi.sendSupportMessage(tid, s.ifEmpty { "Photo attached" }, mediaId).id
                 }
-            }.onSuccess {
-                messages.add(SupportMessage(true, s.ifEmpty { "Photo attached" }, mediaId != null))
+            }.onSuccess { sentId ->
+                if (sentId == null || messages.none { it.id == sentId }) {
+                    messages.add(SupportMessage(sentId, true, s.ifEmpty { "Photo attached" }, mediaId != null))
+                }
                 draft = ""
                 options = emptyList()
             }.onFailure {
@@ -481,8 +725,8 @@ fun SupportChatScreen(nav: Navigator) {
             IconButton(onClick = { nav.back() }) { Icon(NovaIcons.Back, "Back") }
             CookieAvatar("N", c.primary, Color.White, size = 44.dp, shape = NovaShape.Burst)
             Column {
-                Text("Nova Support", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                Text("We usually reply within a day", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.onSurfaceVariant)
+                Text(initialTopic?.let { "Nova Support · $it" } ?: "Nova Support", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Live chat · connected to Nova Desk", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.primary)
             }
         }
         LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -509,8 +753,8 @@ fun SupportChatScreen(nav: Navigator) {
                     )
                 }
             }
-            item {
-                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (options.isNotEmpty()) item {
+                FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     options.forEach { o ->
                         Surface(onClick = { send(o) }, shape = CircleShape, color = c.primaryContainer, contentColor = c.onPrimaryContainer, modifier = Modifier.heightIn(min = 44.dp)) {
                             Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(o, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold) }

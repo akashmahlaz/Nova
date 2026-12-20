@@ -52,9 +52,13 @@ import kotlinx.serialization.Serializable
 @Serializable data object Notifications : Route
 @Serializable data object Offers : Route
 @Serializable data object Settings : Route
+@Serializable data object PrivacyPolicy : Route
+@Serializable data object TermsOfService : Route
 @Serializable data object Safety : Route
 @Serializable data object Help : Route
+@Serializable data class HelpTopic(val topic: String) : Route
 @Serializable data object SupportChat : Route
+@Serializable data class SupportTopicChat(val topic: String) : Route
 @Serializable data object LostItem : Route
 
 // Edge cases

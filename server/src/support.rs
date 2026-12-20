@@ -18,7 +18,8 @@ pub fn router() -> Router<AppState> {
         .route("/v1/support/tickets/{id}/messages", get(list_messages).post(send_message))
         .route("/v1/rides/{id}/lost-item", post(report_lost_item))
         .route("/v1/promos/redeem", post(redeem_promo))
-        .route("/v1/me/referral", post(apply_referral))
+        .route("/v1/promos/mine", get(list_my_promos))
+        .route("/v1/me/referral", get(get_my_referral).post(apply_referral))
 }
 
 #[derive(Serialize, FromRow)]
@@ -98,6 +99,14 @@ async fn create_ticket(
             .await?;
     }
     tx.commit().await?;
+    st.hub.broadcast_admins(serde_json::json!({
+        "type": "support_ticket",
+        "ticket_id": ticket.id,
+        "user_id": user,
+        "category": ticket.category,
+        "subject": ticket.subject,
+        "body": req.message.as_deref().unwrap_or(""),
+    }));
     crate::push::notify_admins(
         &st, crate::push::DESK, "New support request".into(),
         if subject.is_empty() { "A rider or driver needs help.".into() } else { subject.clone() },
@@ -160,10 +169,25 @@ async fn send_message(
     .bind(req.media_id)
     .fetch_one(&st.pool)
     .await?;
-    sqlx::query("UPDATE support_tickets SET updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE support_tickets SET updated_at = now(), status = CASE WHEN status = 'resolved' THEN 'open' ELSE status END WHERE id = $1")
         .bind(id)
         .execute(&st.pool)
         .await?;
+    st.hub.broadcast_admins(serde_json::json!({
+        "type": "support_message",
+        "ticket_id": id,
+        "id": msg.id,
+        "sender_role": "user",
+        "body": msg.body,
+        "created_at": msg.created_at,
+    }));
+    crate::push::notify_admins(
+        &st,
+        crate::push::DESK,
+        "New support message".into(),
+        if body.is_empty() { "New attachment from rider".into() } else { body.clone() },
+        vec![("event".into(), "support_message".into()), ("ticket_id".into(), id.to_string())],
+    );
     Ok(Json(msg))
 }
 
@@ -231,6 +255,18 @@ async fn report_lost_item(
     if let Some(driver) = driver_id {
         crate::account::notify(&st, driver, "driver", "trip", "lost_item", "Rider reported a lost item", &desc, Some(ride_id)).await;
     }
+    crate::push::notify_admins(
+        &st,
+        crate::push::DESK,
+        subject,
+        desc,
+        vec![
+            ("event".into(), "lost_item".into()),
+            ("lost_item_id".into(), id.to_string()),
+            ("ride_id".into(), ride_id.to_string()),
+            ("ticket_id".into(), ticket_id.to_string()),
+        ],
+    );
     Ok(Json(LostItemRes { id, ticket_id }))
 }
 
@@ -290,6 +326,40 @@ async fn redeem_promo(
     Ok(Json(RedeemPromoRes { code: canonical, title, discount_cents, currency }))
 }
 
+#[derive(Serialize, FromRow)]
+pub struct MyPromo {
+    code: String,
+    title: String,
+    description: String,
+    discount_cents: i32,
+    currency: String,
+    redeemed_at: String,
+    active: bool,
+    expired: bool,
+}
+
+async fn list_my_promos(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<MyPromo>>, ApiError> {
+    let user = require_user_id(&st, &headers)?;
+    let rows = sqlx::query_as::<_, MyPromo>(
+        "SELECT p.code, p.title, p.description, p.discount_cents, p.currency,
+                r.redeemed_at::text,
+                p.active,
+                (p.expires_at IS NOT NULL AND p.expires_at < now()) AS expired
+         FROM promo_redemptions r
+         JOIN promo_codes p ON p.id = r.promo_id
+         WHERE r.user_id = $1
+         ORDER BY r.redeemed_at DESC
+         LIMIT 50",
+    )
+    .bind(user)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
 #[derive(Deserialize)]
 pub struct ReferralReq {
     code: String,
@@ -298,6 +368,35 @@ pub struct ReferralReq {
 #[derive(Serialize)]
 pub struct ReferralRes {
     code: String,
+}
+
+#[derive(Serialize)]
+pub struct MyReferralRes {
+    my_code: String,
+    applied_code: Option<String>,
+    referred_count: i64,
+}
+
+fn referral_code_for(user: Uuid) -> String {
+    let hex = user.simple().to_string();
+    format!("NOVA-{}", hex[hex.len().saturating_sub(6)..].to_ascii_uppercase())
+}
+
+async fn get_my_referral(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<MyReferralRes>, ApiError> {
+    let user = require_user_id(&st, &headers)?;
+    let my_code = referral_code_for(user);
+    let applied_code: Option<String> = sqlx::query_scalar("SELECT code FROM referrals WHERE referred_id = $1")
+        .bind(user)
+        .fetch_optional(&st.pool)
+        .await?;
+    let referred_count: i64 = sqlx::query_scalar("SELECT count(*) FROM referrals WHERE upper(code) = $1")
+        .bind(&my_code)
+        .fetch_one(&st.pool)
+        .await?;
+    Ok(Json(MyReferralRes { my_code, applied_code, referred_count }))
 }
 
 async fn apply_referral(
@@ -309,6 +408,9 @@ async fn apply_referral(
     let code = req.code.trim().to_ascii_uppercase();
     if code.len() < 3 || code.len() > 24 || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(ApiError::BadRequest("invalid_referral_code"));
+    }
+    if code == referral_code_for(user) {
+        return Err(ApiError::BadRequest("cannot_refer_self"));
     }
     let inserted = sqlx::query("INSERT INTO referrals (referred_id, code) VALUES ($1, $2) ON CONFLICT (referred_id) DO NOTHING")
         .bind(user)

@@ -50,6 +50,8 @@ import com.nova.admin.ui.nd.*
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
@@ -229,7 +231,13 @@ private fun liveStatus(d: AdminDriver, live: DispatchDriver?): Pair<String, Bool
 fun DriversScreen() {
     val nav = LocalNavigator.current
     val context = LocalContext.current
-    val board = rememberLoad(pollMs = 15_000) { DriverBoard(Api.drivers(), Api.dispatchDrivers(null, null).associateBy { it.id }) }
+    val board = rememberLoad(pollMs = 15_000) {
+        coroutineScope {
+            val d = async { Api.drivers() }
+            val l = async { Api.dispatchDrivers(null, null).associateBy { it.id } }
+            DriverBoard(d.await(), l.await())
+        }
+    }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val b = board.data
     val approved = b?.drivers.orEmpty().filter { it.status == "approved" }
@@ -429,7 +437,7 @@ fun DriverProfileScreen(key: DriverProfile) {
                 when (line.action) {
                     "Remind" -> Phone.text(
                         context, d.driver.phone,
-                        "Kia ora $first, Nova needs a new photo of your ${line.title.lowercase()}. You can send it in the Nova Driver app. Thanks!",
+                        "Hi $first, Nova needs a new photo of your ${line.title.lowercase()}. You can send it in the Nova Driver app. Thanks!",
                     )
                     "Check" -> nav.go(Approvals)
                     "Settle" -> nav.go(Money)

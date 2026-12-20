@@ -27,7 +27,11 @@ class NovaMessagingService : FirebaseMessagingService() {
             "incoming_call" -> Triple(PushChannels.CALLS, NotificationCompat.CATEGORY_CALL, 2)
             "missed_call" -> Triple(PushChannels.CALLS, NotificationCompat.CATEGORY_MISSED_CALL, 2)
             "chat_message" -> Triple(PushChannels.MESSAGES, NotificationCompat.CATEGORY_MESSAGE, 3)
-            else -> Triple(PushChannels.RIDER, NotificationCompat.CATEGORY_STATUS, 0)
+            else -> {
+                val entity = message.data["ride_id"] ?: event.orEmpty()
+                val dynamicSlot = 1000 + ("$event:$entity".hashCode() and 0x3ff)
+                Triple(PushChannels.RIDER, NotificationCompat.CATEGORY_STATUS, dynamicSlot)
+            }
         }
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

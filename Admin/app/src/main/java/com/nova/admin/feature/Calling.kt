@@ -83,15 +83,7 @@ internal fun CallerInfo.usualTrips(): List<UsualTrip> =
         }
         .sortedWith(compareByDescending<UsualTrip> { it.times }.thenByDescending { it.lastAt })
 
-private fun landlineRegion(e164: String): String? = when {
-    !Fmt.isLandline(e164) -> null
-    e164.startsWith("+644") -> "Wellington"
-    e164.startsWith("+649") -> "Auckland"
-    e164.startsWith("+643") -> "South Island"
-    e164.startsWith("+647") -> "Waikato and Bay of Plenty"
-    e164.startsWith("+646") -> "Lower North Island"
-    else -> null
-}
+private fun landlineRegion(@Suppress("UNUSED_PARAMETER") e164: String): String? = null
 
 // 12 Incoming call · 13 New caller -----------------------------------------------------------
 
@@ -300,8 +292,8 @@ private fun callBottom(gap: Dp): Dp {
 
 // 50 Lock-screen call -------------------------------------------------------------------------
 
-private val lockTime = DateTimeFormatter.ofPattern("h:mm", Locale("en", "NZ"))
-private val lockDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale("en", "NZ"))
+private val lockTime = DateTimeFormatter.ofPattern("h:mm", Locale.getDefault())
+private val lockDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())
 
 /** True when a Bluetooth or wired headset is connected, so the call also rings there. */
 internal fun headsetConnected(context: Context): Boolean {

@@ -397,7 +397,7 @@ private fun VerifyContactSheet(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -652,7 +652,7 @@ private fun AddPlaceSheet(
         if (draft.kind == "custom" && label.isBlank()) label = place.name
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -886,21 +886,34 @@ fun NotificationsScreen(nav: Navigator) {
 @Composable
 fun OffersScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var loading by remember { mutableStateOf(SettingsStore.notifications.isEmpty()) }
-    LaunchedEffect(Unit) { SettingsStore.loadNotifications(); loading = false }
+    var loading by remember { mutableStateOf(true) }
+    var myPromos by remember { mutableStateOf<List<NovaApi.MyPromo>>(emptyList()) }
+    var myReferral by remember { mutableStateOf<NovaApi.MyReferral?>(null) }
+    LaunchedEffect(Unit) {
+        SettingsStore.loadNotifications()
+        myPromos = runCatching { NovaApi.myPromos() }.getOrDefault(emptyList())
+        myReferral = runCatching { NovaApi.myReferral() }.getOrNull()
+        loading = false
+    }
     val offers = SettingsStore.notifications.filter { it.kind == "offer" }
     var code by rememberSaveable { mutableStateOf("") }
     var applying by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var refCode by rememberSaveable { mutableStateOf("") }
+    var refBusy by remember { mutableStateOf(false) }
+    var refStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
     SubPage("Offers", onBack = { nav.back() }) {
+        Group("Promo code")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp)).background(c.surface)
                     .border(1.dp, c.outline, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (code.isEmpty()) Text("Promo code", fontSize = 17.sp, color = c.onSurfaceVariant)
+                if (code.isEmpty()) Text("Enter promo code", fontSize = 17.sp, color = c.onSurfaceVariant)
                 BasicTextField(
                     code, { code = it.uppercase().take(24); status = null }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, color = c.onSurface),
@@ -919,6 +932,7 @@ fun OffersScreen(nav: Navigator) {
                             .onSuccess { res ->
                                 code = ""
                                 status = true to "Applied: ${res.title}"
+                                myPromos = runCatching { NovaApi.myPromos() }.getOrDefault(myPromos)
                                 SettingsStore.loadNotifications()
                             }
                             .onFailure { e ->
@@ -941,19 +955,125 @@ fun OffersScreen(nav: Navigator) {
         status?.let { (ok, msg) ->
             Text(msg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (ok) c.primary else c.error, modifier = Modifier.padding(horizontal = 4.dp))
         }
+
+        myReferral?.let { ref ->
+            Group("Invite friends")
+            Surface(shape = RoundedCornerShape(24.dp), color = c.primaryContainer, contentColor = c.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(NovaIcons.Gift, null)
+                        Column(Modifier.weight(1f)) {
+                            Text("Your referral code", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(ref.myCode, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                        }
+                        if (ref.referredCount > 0) {
+                            Box(Modifier.clip(CircleShape).background(c.primary).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                Text("${ref.referredCount} joined", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = c.onPrimary)
+                            }
+                        }
+                    }
+                    NovaButton(
+                        "Share invite code",
+                        onClick = {
+                            val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_TEXT, "Ride with Nova! Use my referral code ${ref.myCode} in the Offers tab.")
+                            }
+                            runCatching { context.startActivity(android.content.Intent.createChooser(share, "Share referral code")) }
+                        },
+                        height = 48.dp,
+                    )
+                }
+            }
+            if (ref.appliedCode != null) {
+                Text("Friend referral applied: ${ref.appliedCode}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(c.surface)
+                            .border(1.dp, c.outline, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (refCode.isEmpty()) Text("Friend's referral code", fontSize = 15.sp, color = c.onSurfaceVariant)
+                        BasicTextField(
+                            refCode, { refCode = it.uppercase().take(24); refStatus = null }, singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.onSurface),
+                            cursorBrush = SolidColor(c.primary),
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        )
+                    }
+                    NovaButton(
+                        if (refBusy) "…" else "Redeem",
+                        onClick = {
+                            val trimmed = refCode.trim()
+                            if (trimmed.isEmpty() || refBusy) return@NovaButton
+                            scope.launch {
+                                refBusy = true; refStatus = null
+                                runCatching { NovaApi.applyReferral(trimmed) }
+                                    .onSuccess {
+                                        refCode = ""
+                                        refStatus = true to "Referral code applied!"
+                                        myReferral = runCatching { NovaApi.myReferral() }.getOrNull()
+                                    }
+                                    .onFailure { e ->
+                                        val msg = when ((e as? com.nova.rider.data.auth.ApiException)?.code) {
+                                            "cannot_refer_self" -> "You can't use your own referral code."
+                                            "referral_already_applied" -> "You've already applied a referral code."
+                                            "invalid_referral_code" -> "Enter a valid referral code."
+                                            else -> "Couldn't apply referral code."
+                                        }
+                                        refStatus = false to msg
+                                    }
+                                refBusy = false
+                            }
+                        },
+                        modifier = Modifier.weight(0.55f),
+                        height = 52.dp,
+                        enabled = refCode.isNotBlank() && !refBusy,
+                    )
+                }
+                refStatus?.let { (ok, msg) ->
+                    Text(msg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (ok) c.primary else c.error, modifier = Modifier.padding(horizontal = 4.dp))
+                }
+            }
+        }
+
+        if (myPromos.isNotEmpty()) {
+            Group("Your redeemed promos")
+            myPromos.forEachIndexed { _, p ->
+                val active = p.active && !p.expired
+                val bg = if (active) NovaPalette.Mint else c.surfaceContainerHigh
+                val fg = if (active) NovaPalette.OnMint else c.onSurfaceVariant
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(bg).padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(p.code, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, color = fg)
+                        Text(if (active) "Active" else "Expired", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
+                    }
+                    Text(p.title, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = fg)
+                    if (p.discountCents > 0) {
+                        Text("Value: ${com.nova.rider.data.trip.TripFormat.money(p.discountCents.toLong(), p.currency)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = fg)
+                    }
+                    if (p.description.isNotBlank()) Text(p.description, fontSize = 13.sp, color = fg)
+                }
+            }
+        }
+
         when {
             loading -> Box(Modifier.fillMaxWidth().padding(top = 32.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.LoadingIndicator() }
-            offers.isEmpty() -> Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ShapeBadge(NovaShape.Sunny, 120.dp, c.tertiaryContainer) { Icon(NovaIcons.Tag, null, tint = c.onTertiaryContainer, modifier = Modifier.size(44.dp)) }
+            offers.isEmpty() && myPromos.isEmpty() -> Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShapeBadge(NovaShape.Sunny, 108.dp, c.tertiaryContainer) { Icon(NovaIcons.Tag, null, tint = c.onTertiaryContainer, modifier = Modifier.size(40.dp)) }
                 Text("No offers right now", style = MaterialTheme.typography.headlineSmall)
                 Text("When Nova has a deal for you, it shows up here and in your notifications.", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
-            else -> offers.forEachIndexed { i, o ->
-                val (bg, fg) = listOf(c.tertiaryContainer to c.onTertiaryContainer, c.primaryContainer to c.onPrimaryContainer, NovaPalette.Mint to NovaPalette.OnMint)[i % 3]
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(bg).padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(NovaIcons.Tag, null, tint = fg)
-                    Text(o.title, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold, color = fg)
-                    if (o.body.isNotBlank()) Text(o.body, fontSize = 14.sp, color = fg)
+            offers.isNotEmpty() -> {
+                Group("Promotions & deals")
+                offers.forEachIndexed { i, o ->
+                    val (bg, fg) = listOf(c.tertiaryContainer to c.onTertiaryContainer, c.primaryContainer to c.onPrimaryContainer, NovaPalette.Mint to NovaPalette.OnMint)[i % 3]
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(bg).padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(NovaIcons.Tag, null, tint = fg)
+                        Text(o.title, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold, color = fg)
+                        if (o.body.isNotBlank()) Text(o.body, fontSize = 14.sp, color = fg)
+                    }
                 }
             }
         }
@@ -969,6 +1089,38 @@ private fun androidx.compose.foundation.layout.RowScope.OfferTile(title: String,
     }
 }
 
+private data class AppLanguageOption(val tag: String, val label: String, val nativeLabel: String)
+
+private val AppLanguages = listOf(
+    AppLanguageOption("", "System default", "Follow Android device language"),
+    AppLanguageOption("en", "English", "English"),
+    AppLanguageOption("en-NZ", "English (New Zealand)", "English (NZ)"),
+    AppLanguageOption("mi", "Māori", "Te Reo Māori"),
+    AppLanguageOption("hi", "Hindi", "हिन्दी"),
+    AppLanguageOption("pa", "Punjabi", "ਪੰਜਾਬੀ"),
+    AppLanguageOption("zh-Hans", "Chinese (Simplified)", "简体中文"),
+    AppLanguageOption("es", "Spanish", "Español"),
+    AppLanguageOption("fr", "French", "Français"),
+)
+
+private fun currentAppLanguageTag(context: android.content.Context): String {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        val lm = context.getSystemService(android.app.LocaleManager::class.java)
+        val locales = lm?.applicationLocales
+        if (locales != null && !locales.isEmpty) return locales[0].toLanguageTag()
+    }
+    return ""
+}
+
+private fun applyAppLanguage(context: android.content.Context, tag: String) {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        val lm = context.getSystemService(android.app.LocaleManager::class.java)
+        lm?.applicationLocales = if (tag.isBlank()) android.os.LocaleList.getEmptyLocaleList()
+        else android.os.LocaleList.forLanguageTags(tag)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
@@ -979,6 +1131,10 @@ fun SettingsScreen(nav: Navigator) {
     var deleting by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
+    var showLanguagePicker by remember { mutableStateOf(false) }
+    var selectedLangTag by remember { mutableStateOf(currentAppLanguageTag(context)) }
+    val selectedLangLabel = AppLanguages.firstOrNull { it.tag.equals(selectedLangTag, ignoreCase = true) }?.label
+        ?: if (selectedLangTag.isBlank()) "System default" else java.util.Locale.forLanguageTag(selectedLangTag).displayName
     val ride = SettingsStore.ride
     LaunchedEffect(Unit) { SettingsStore.loadRide() }
 
@@ -1010,8 +1166,13 @@ fun SettingsScreen(nav: Navigator) {
         Group("Preferences")
         SegmentedColumn {
             SwitchRow(0, 2, NovaIcons.Moon, "Dark theme", "Use dark colours across the app", dark) { SettingsStore.setDarkTheme(context, it) }
-            // English is the only language shipped; the row says so instead of opening an empty picker.
-            NovaListItem(1, 2, "Language", supporting = "English", leading = { Icon(NovaIcons.Globe, null, tint = c.onSurfaceVariant) })
+            NovaListItem(
+                1, 2, "Language",
+                supporting = selectedLangLabel,
+                leading = { Icon(NovaIcons.Globe, null, tint = c.onSurfaceVariant) },
+                trailing = { Icon(NovaIcons.Chev, null) },
+                onClick = { showLanguagePicker = true },
+            )
         }
         Group("Ride needs")
         SegmentedColumn {
@@ -1022,49 +1183,34 @@ fun SettingsScreen(nav: Navigator) {
                 saveRide(ride.copy(quietRide = it))
             }
         }
-        Group("Privacy")
-        val linkContext = LocalContext.current
+        Group("Privacy & legal")
         SegmentedColumn {
             SwitchRow(0, 4, NovaIcons.Pin, "Location only during trips", "Stops background location after drop-off", ride.tripLocationOnly) {
                 saveRide(ride.copy(tripLocationOnly = it))
             }
             NovaListItem(
                 1, 4, "Privacy policy",
-                supporting = if (com.nova.rider.data.AppConfigStore.privacyUrl != null) "How Nova collects and uses data" else null,
+                supporting = "How Nova collects, protects, and deletes your data",
                 leading = { Icon(NovaIcons.Shield, null, tint = c.onSurfaceVariant) },
                 trailing = { Icon(NovaIcons.Chev, null) },
-                onClick = { com.nova.rider.data.AppConfigStore.privacyUrl?.let { url -> runCatching { linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } } },
+                onClick = { nav.go(com.nova.rider.navigation.PrivacyPolicy) },
             )
             NovaListItem(
                 2, 4, "Terms of service",
-                supporting = if (com.nova.rider.data.AppConfigStore.termsUrl != null) "The agreement to ride with Nova" else null,
+                supporting = "Fares, safety, cancellations, and rider rights",
                 leading = { Icon(NovaIcons.Doc, null, tint = c.onSurfaceVariant) },
                 trailing = { Icon(NovaIcons.Chev, null) },
-                onClick = { com.nova.rider.data.AppConfigStore.termsUrl?.let { url -> runCatching { linkContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } } },
+                onClick = { nav.go(com.nova.rider.navigation.TermsOfService) },
             )
             NovaListItem(
                 3, 4, "Download my data",
-                supporting = if (exporting) "Preparing your file…" else "A copy of everything Nova holds about you",
+                supporting = if (exporting) "Preparing your file…" else "Export everything Nova holds about you as JSON",
                 leading = { Icon(NovaIcons.Download, null, tint = c.onSurfaceVariant) },
                 trailing = { if (exporting) androidx.compose.material3.LoadingIndicator(Modifier.size(24.dp)) else Icon(NovaIcons.Chev, null) },
                 onClick = { if (!exporting) saveExport.launch("nova-my-data-${java.time.LocalDate.now()}.json") },
             )
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.primary, modifier = Modifier.padding(horizontal = 4.dp)) }
-        // Design-preview shortcuts to edge-case screens: debug builds only, never shipped to riders.
-        if (com.nova.rider.BuildConfig.DEBUG) {
-            Group("Design preview · edge cases")
-            val edges: List<Pair<String, Route>> = listOf(
-                "No drivers nearby" to NoDrivers, "Surge pricing" to Surge, "Driver cancelled" to DriverCancelled,
-                "Payment failed" to PaymentFailed, "No connection" to Offline, "Location off" to LocationDenied,
-                "Outside service area" to NoService, "No trips yet" to EmptyActivity, "SOS active" to SosActive,
-            )
-            SegmentedColumn {
-                edges.forEachIndexed { i, (label, route) ->
-                    NovaListItem(i, edges.size, label, leading = { Icon(NovaIcons.Warning, null, tint = c.onSurfaceVariant) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { nav.go(route) })
-                }
-            }
-        }
         Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             com.nova.designsystem.components.NovaOutlinedButton(
                 "Log out", onClick = { scope.launch { signOut(); nav.reset(Welcome) } },
@@ -1076,6 +1222,43 @@ fun SettingsScreen(nav: Navigator) {
             )
         }
     }
+    if (showLanguagePicker) {
+        ModalBottomSheet(
+            onDismissRequest = { showLanguagePicker = false },
+            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("App language", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
+                        "Uses Android per-app language preferences. Also synced with Android Settings → App languages."
+                    else "Per-app language switching requires Android 13 or newer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.onSurfaceVariant,
+                )
+                SegmentedColumn {
+                    AppLanguages.forEachIndexed { i, opt ->
+                        val isSelected = opt.tag.equals(selectedLangTag, ignoreCase = true)
+                        NovaListItem(
+                            i, AppLanguages.size, opt.label,
+                            supporting = opt.nativeLabel,
+                            trailing = if (isSelected) { { Icon(NovaIcons.Check, "Selected", tint = c.primary) } } else null,
+                            onClick = {
+                                selectedLangTag = opt.tag
+                                applyAppLanguage(context, opt.tag)
+                                showLanguagePicker = false
+                                message = "App language set to ${opt.label}."
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
     if (confirmDelete) {
         BasicAlertDialog(onDismissRequest = { if (!deleting) confirmDelete = false }) {
             Surface(shape = RoundedCornerShape(28.dp), color = c.surfaceContainerHigh) {
@@ -1083,7 +1266,7 @@ fun SettingsScreen(nav: Navigator) {
                     ShapeBadge(NovaShape.Cookie, 56.dp, c.errorContainer) { Icon(NovaIcons.Trash, null, tint = c.onErrorContainer) }
                     Text("Delete your account?", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "You'll be signed out on every device and scheduled rides will be cancelled. Your profile, saved places and contacts are erased after 30 days. Contact support before then if you change your mind.",
+                        "You'll be signed out on every device immediately, push notifications will stop, and scheduled rides will be cancelled. Your profile, saved places, contacts, passkeys, and support chats are permanently erased after 30 days (sign back in before then to cancel). De-identified payment totals are kept for 7 years for tax law.",
                         style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant,
                     )
                     Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

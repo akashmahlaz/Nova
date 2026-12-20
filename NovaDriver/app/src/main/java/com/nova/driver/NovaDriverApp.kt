@@ -42,15 +42,17 @@ private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NE
 
 /** Debug builds reach the dev API on the Mac's LAN address; targetSdk 37 needs this runtime grant. */
 @Composable
-private fun EnsureLocalNetworkAccess() {
-    if (!BuildConfig.DEBUG) return
+private fun ensureLocalNetworkAccess(): Boolean {
+    if (!BuildConfig.DEBUG) return true
     val context = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    LaunchedEffect(Unit) {
-        if (ContextCompat.checkSelfPermission(context, LOCAL_NETWORK_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-            launcher.launch(LOCAL_NETWORK_PERMISSION)
-        }
+    var granted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, LOCAL_NETWORK_PERMISSION) == PackageManager.PERMISSION_GRANTED)
     }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    LaunchedEffect(Unit) {
+        if (!granted) launcher.launch(LOCAL_NETWORK_PERMISSION)
+    }
+    return granted
 }
 
 private const val NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS"
@@ -79,13 +81,13 @@ fun NovaDriverApp(
         AuthStore.init(context)
         DriverStore.init(context)
     }
-    EnsureLocalNetworkAccess()
+    val localNetReady = ensureLocalNetworkAccess()
     EnsureNotificationPermission(signedIn = AuthStore.session != null)
     // Public settings (support line, legal pages) once per launch; ops changes don't ship a release.
-    LaunchedEffect(Unit) { com.nova.driver.data.AppConfigStore.loadIfNeeded() }
-    // Register the FCM token with the server once a session is available (login or stored session).
-    LaunchedEffect(AuthStore.session) {
-        com.nova.driver.data.push.PushRegistrar.registerCurrentToken()
+    LaunchedEffect(localNetReady) { if (localNetReady) com.nova.driver.data.AppConfigStore.loadIfNeeded() }
+    // Register the FCM token once both a session and local network permission are ready.
+    LaunchedEffect(AuthStore.session, localNetReady) {
+        if (localNetReady) com.nova.driver.data.push.PushRegistrar.registerCurrentToken()
     }
     val backStack = rememberNavBackStack(Splash)
     val nav = remember(backStack) { Navigator(backStack) }
@@ -173,6 +175,7 @@ fun NovaDriverApp(
             entry<Scan> { ScanScreen(nav, it) }
             entry<Bank> { BankScreen(nav) }
             entry<Pending> { PendingScreen(nav) }
+            entry<SafetyTraining> { SafetyTrainingScreen(nav) }
             entry<Home> { HomeScreen(nav) }
             entry<Online> { OnlineScreen(nav) }
             entry<Request> { RequestScreen(nav) }

@@ -1,7 +1,39 @@
 package com.nova.rider.data.auth
 
-/** Maps server error codes to the short messages shown under the auth fields. */
+import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.exceptions.CreateCredentialException
+import androidx.credentials.exceptions.CreateCredentialNoCreateOptionException
+import androidx.credentials.exceptions.CreateCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
+
+/** Maps server and Credential Manager error codes to clear messages shown in auth & account UI. */
 fun authErrorMessage(error: Throwable): String {
+    if (error is CreateCredentialCancellationException || error is GetCredentialCancellationException) {
+        return "Passkey setup was cancelled."
+    }
+    if (error is CreatePublicKeyCredentialDomException) {
+        android.util.Log.e("AuthErrors", "Passkey DOM error: ${error.domError.type} — ${error.errorMessage}", error)
+        val detail = error.errorMessage?.toString().orEmpty()
+        return if (detail.contains("asset", ignoreCase = true) || detail.contains("validat", ignoreCase = true) || detail.contains("origin", ignoreCase = true) || detail.contains("rp", ignoreCase = true)) {
+            "This build's signing key isn't verified on novataxis.co.nz/.well-known/assetlinks.json yet."
+        } else {
+            "Passkey couldn't be created (${error.domError.type}). Check your screen lock and try again."
+        }
+    }
+    if (error is CreateCredentialProviderConfigurationException || error is CreateCredentialNoCreateOptionException) {
+        android.util.Log.e("AuthErrors", "Passkey provider error: ${error.type} — ${error.errorMessage}", error)
+        return "No passkey manager is enabled on this device. Enable Google Password Manager and a screen lock in Android Settings."
+    }
+    if (error is NoCredentialException) {
+        return "No saved Nova passkey was found on this device."
+    }
+    if (error is CreateCredentialException || error is GetCredentialException) {
+        android.util.Log.e("AuthErrors", "CredentialManager error: ${error.javaClass.simpleName} — ${error.message}", error)
+        return error.message?.takeIf { it.isNotBlank() } ?: "Couldn't complete passkey verification. Try again."
+    }
     val apiEx = error as? ApiException
     if (apiEx == null) {
         android.util.Log.e("AuthErrors", "Unexpected non-API error during auth", error)

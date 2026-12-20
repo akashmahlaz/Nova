@@ -21,7 +21,7 @@ const PAD = { top: 16, right: 16, bottom: 28, left: 48 }
  * and a measure to pick, a Volt area, and a readout that follows the pointer or keyboard focus.
  * The same number of days before the range sits behind it as a dashed line.
  */
-export function TripsChart({ data, currency = 'NZD' }: { data: DailyRidePoint[]; currency?: string }) {
+export function TripsChart({ data, currency }: { data: DailyRidePoint[]; currency?: string }) {
   const [metric, setMetric] = useState<Metric>('trips')
   const [range, setRange] = useState<Range>('7')
   const [active, setActive] = useState<number | null>(null)
@@ -168,14 +168,23 @@ function niceCeil(v: number) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * mag
 }
 
-const compactCache = new Map<string, Intl.NumberFormat>()
-function compactMoney(cents: number, currency: string) {
-  let f = compactCache.get(currency)
-  if (!f) {
-    f = new Intl.NumberFormat('en-NZ', { style: 'currency', currency, currencyDisplay: 'narrowSymbol', notation: 'compact', maximumFractionDigits: 1 })
-    compactCache.set(currency, f)
+const compactCache = new Map<string, { fmt: Intl.NumberFormat; divisor: number }>()
+const compactPlain = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+function compactMoney(cents: number, currency?: string) {
+  const code = currency?.trim().toUpperCase()
+  if (!code) return compactPlain.format(cents / 100)
+  let entry = compactCache.get(code)
+  if (!entry) {
+    try {
+      const digits = new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).resolvedOptions().maximumFractionDigits ?? 2
+      const fmt = new Intl.NumberFormat(undefined, { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol', notation: 'compact', maximumFractionDigits: 1 })
+      entry = { fmt, divisor: 10 ** digits }
+      compactCache.set(code, entry)
+    } catch {
+      return `${code} ${compactPlain.format(cents / 100)}`
+    }
   }
-  return f.format(cents / 100)
+  return entry.fmt.format(cents / entry.divisor)
 }
 
 /** Monotone-ish smoothing: gentle curves that never overshoot below zero. */
@@ -191,9 +200,9 @@ function smooth(points: [number, number][]) {
   return d
 }
 
-const wdLong = new Intl.DateTimeFormat('en-NZ', { weekday: 'long', day: 'numeric', month: 'short' })
-const wdShort = new Intl.DateTimeFormat('en-NZ', { weekday: 'short' })
-const dm = new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'short' })
+const wdLong = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'short' })
+const wdShort = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
+const dm = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
 const asDate = (iso: string) => new Date(`${iso}T12:00:00`)
 const weekday = (iso: string) => wdLong.format(asDate(iso))
 const weekdayShort = (iso: string) => wdShort.format(asDate(iso))

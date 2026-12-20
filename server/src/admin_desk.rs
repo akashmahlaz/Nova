@@ -47,10 +47,36 @@ fn clean(text: &str, max: usize) -> String {
     text.trim().chars().take(max).collect()
 }
 
-/// A caller's number as E.164. Numbers typed without a country code are New Zealand numbers.
-pub(crate) fn desk_phone(raw: &str) -> Option<String> {
+/// Extracts the ISO country ID from an E.164 phone number.
+pub(crate) fn phone_country_id(e164: &str) -> Option<phonenumber::country::Id> {
+    phonenumber::parse(None, e164.trim()).ok()?.country().id()
+}
+
+/// Resolves the default phone region for local numbers without a `+` prefix:
+/// uses the calling admin's own verified phone country, else optional `DEFAULT_PHONE_COUNTRY`.
+pub(crate) async fn admin_phone_region(st: &AppState, admin_id: Uuid) -> Option<phonenumber::country::Id> {
+    let phone: Option<String> = sqlx::query_scalar("SELECT phone_e164 FROM users WHERE id = $1")
+        .bind(admin_id)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten();
+    phone
+        .as_deref()
+        .and_then(phone_country_id)
+        .or_else(|| {
+            std::env::var("DEFAULT_PHONE_COUNTRY")
+                .ok()
+                .and_then(|s| s.trim().to_ascii_uppercase().parse::<phonenumber::country::Id>().ok())
+        })
+}
+
+/// A caller's number as E.164. International numbers parse directly; local numbers without a `+`
+/// prefix use `default_region` when available.
+pub(crate) fn desk_phone(raw: &str, default_region: Option<phonenumber::country::Id>) -> Option<String> {
     canonical_phone(raw).or_else(|| {
-        let number = phonenumber::parse(Some(phonenumber::country::Id::NZ), raw.trim()).ok()?;
+        let region = default_region?;
+        let number = phonenumber::parse(Some(region), raw.trim()).ok()?;
         number
             .is_valid()
             .then(|| number.format().mode(phonenumber::Mode::E164).to_string())
@@ -102,9 +128,10 @@ pub struct CallsQuery {
 }
 
 async fn list_calls(State(st): State<AppState>, headers: HeaderMap, Query(q): Query<CallsQuery>) -> Result<Json<Vec<DeskCall>>, ApiError> {
-    require_admin(&st, &headers).await?;
+    let admin = require_admin(&st, &headers).await?;
     let limit = q.limit.unwrap_or(100).clamp(1, 300);
-    let phone = q.phone.as_deref().and_then(desk_phone);
+    let region = if q.phone.is_some() { admin_phone_region(&st, admin.id).await } else { None };
+    let phone = q.phone.as_deref().and_then(|p| desk_phone(p, region));
     let rows = sqlx::query_as::<_, DeskCall>(&format!(
         "{CALL_SELECT} WHERE ($1::text IS NULL OR c.phone_e164 = $1) ORDER BY c.started_at DESC LIMIT $2"
     ))
@@ -130,7 +157,8 @@ pub struct LogCallReq {
 async fn log_call(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<LogCallReq>) -> Result<Json<DeskCall>, ApiError> {
     let admin = require_admin(&st, &headers).await?;
     rate_limit(&st, "desk_call_log", admin.id, 120, 3600).await?;
-    let phone = desk_phone(&req.phone).ok_or(ApiError::BadRequest("invalid_phone"))?;
+    let region = admin_phone_region(&st, admin.id).await;
+    let phone = desk_phone(&req.phone, region).ok_or(ApiError::BadRequest("invalid_phone"))?;
     if !valid_direction(&req.direction) {
         return Err(ApiError::BadRequest("invalid_direction"));
     }
@@ -214,8 +242,9 @@ pub struct CallerInfo {
 }
 
 async fn lookup_caller(State(st): State<AppState>, headers: HeaderMap, Query(q): Query<CallerQuery>) -> Result<Json<CallerInfo>, ApiError> {
-    require_admin(&st, &headers).await?;
-    let phone = desk_phone(&q.phone).ok_or(ApiError::BadRequest("invalid_phone"))?;
+    let admin = require_admin(&st, &headers).await?;
+    let region = admin_phone_region(&st, admin.id).await;
+    let phone = desk_phone(&q.phone, region).ok_or(ApiError::BadRequest("invalid_phone"))?;
     let account = sqlx::query_as::<_, CallerAccount>(
         "SELECT id AS user_id, trim(concat(first_name, ' ', last_name)) AS name, role, deactivated_at IS NOT NULL AS deactivated
          FROM users WHERE phone_e164 = $1 AND deletion_requested_at IS NULL LIMIT 1",
@@ -577,11 +606,13 @@ mod tests {
 
     #[test]
     fn reads_desk_numbers() {
-        assert_eq!(desk_phone("021 123 4567").as_deref(), Some("+64211234567"));
-        assert_eq!(desk_phone("+64 21 123 4567").as_deref(), Some("+64211234567"));
-        assert_eq!(desk_phone("(09) 379 4567").as_deref(), Some("+6493794567"));
-        assert_eq!(desk_phone("12").as_deref(), None);
-        assert_eq!(desk_phone("").as_deref(), None);
+        assert_eq!(desk_phone("+91 98765 43210", None).as_deref(), Some("+919876543210"));
+        assert_eq!(desk_phone("+64 21 123 4567", None).as_deref(), Some("+64211234567"));
+        assert_eq!(desk_phone("98765 43210", Some(phonenumber::country::Id::IN)).as_deref(), Some("+919876543210"));
+        assert_eq!(desk_phone("021 123 4567", Some(phonenumber::country::Id::NZ)).as_deref(), Some("+64211234567"));
+        assert_eq!(desk_phone("021 123 4567", None).as_deref(), None);
+        assert_eq!(desk_phone("12", None).as_deref(), None);
+        assert_eq!(desk_phone("", None).as_deref(), None);
     }
 
     #[test]

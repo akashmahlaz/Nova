@@ -17,8 +17,8 @@ object FareSummary {
 
     val Ride.isNoShow: Boolean get() = cancelReason == "rider_no_show"
 
-    /** What the rider was charged in the end. */
-    fun total(ride: Ride): Long = if (ride.status == "cancelled") ride.cancelFeeCents else ride.fareCents
+    /** What the rider was charged in the end (fare plus any tip). */
+    fun total(ride: Ride): Long = if (ride.status == "cancelled") ride.cancelFeeCents else ride.fareCents + ride.tipCents
 
     fun lines(ride: Ride): List<FareLine> = with(ride) {
         if (status == "cancelled") {
@@ -34,6 +34,7 @@ object FareSummary {
                 add(FareLine("Trip fare", money(trip)))
             }
             if (waitFeeCents > 0) add(FareLine("Wait time", money(waitFeeCents)))
+            if (tipCents > 0) add(FareLine("Driver tip", money(tipCents)))
         }
     }
 

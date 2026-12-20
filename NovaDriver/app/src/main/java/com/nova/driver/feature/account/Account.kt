@@ -135,6 +135,8 @@ import com.nova.designsystem.theme.NovaTheme
 import com.nova.driver.data.*
 import com.nova.driver.feature.common.*
 import com.nova.driver.navigation.*
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -242,9 +244,12 @@ fun TripsScreen(nav: Navigator) {
     var earn by remember(day) { mutableStateOf<Earnings?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(day) {
-        runCatching { DriverApi.trips(from.toInstant().toString(), to.toInstant().toString(), 200) }
-            .onSuccess { trips = it; error = null }.onFailure { error = errorMessage(it) }
-        runCatching { DriverApi.earnings(from.toInstant().toString(), to.toInstant().toString()) }.onSuccess { earn = it }
+        coroutineScope {
+            val tripsJob = async { runCatching { DriverApi.trips(from.toInstant().toString(), to.toInstant().toString(), 200) } }
+            val earnJob = async { runCatching { DriverApi.earnings(from.toInstant().toString(), to.toInstant().toString()) } }
+            tripsJob.await().onSuccess { trips = it; error = null }.onFailure { error = errorMessage(it) }
+            earnJob.await().onSuccess { earn = it }
+        }
     }
     SubPage("Trips", onBack = { nav.back() }) {
         Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -441,7 +446,17 @@ fun PayoutCard(modifier: Modifier = Modifier) {
                 scope.launch {
                     busy = true; error = null
                     runCatching { DriverApi.payoutOnboardUrl() }
-                        .onSuccess { url -> runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }
+                        .onSuccess { url ->
+                            if (!url.startsWith("http")) {
+                                error = "Stripe didn't return a valid onboarding link. Try again."
+                            } else {
+                                runCatching {
+                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                }.onFailure {
+                                    error = "No browser found to open Stripe payout setup."
+                                }
+                            }
+                        }
                         .onFailure { error = errorMessage(it) }
                     busy = false
                 }
@@ -518,8 +533,12 @@ fun InboxScreen(nav: Navigator) {
     var items by remember { mutableStateOf<List<AppNotification>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        runCatching { DriverApi.notifications() }.onSuccess { items = it.first; error = null }.onFailure { error = errorMessage(it) }
-        runCatching { DriverApi.markAllRead() }.onSuccess { DriverStore.markRead() }
+        coroutineScope {
+            val listJob = async { runCatching { DriverApi.notifications() } }
+            val readJob = async { runCatching { DriverApi.markAllRead() } }
+            listJob.await().onSuccess { items = it.first; error = null }.onFailure { error = errorMessage(it) }
+            readJob.await().onSuccess { DriverStore.markRead() }
+        }
     }
     val today = ZonedDateTime.now(zone).toLocalDate()
     SubPage("Inbox", onBack = { nav.back() }) {
@@ -563,7 +582,12 @@ fun InboxScreen(nav: Navigator) {
 @Composable
 fun ProfileScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    LaunchedEffect(Unit) { runCatching { DriverStore.refreshMe() }; DriverStore.refreshEarnings() }
+    LaunchedEffect(Unit) {
+        coroutineScope {
+            launch { runCatching { DriverStore.refreshMe() } }
+            launch { DriverStore.refreshEarnings() }
+        }
+    }
     val me = DriverStore.me
     val week = DriverStore.week
     val since = local(me?.driver?.createdAt)?.year
@@ -810,6 +834,7 @@ fun HelpScreen(nav: Navigator) {
         }
         Text("Topics", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
         val topics = listOf(
+            Triple("Rider safety training", NovaIcons.ShieldCheck, NovaTheme.colors.cta to NovaTheme.colors.onCta) to { nav.go(SafetyTraining) },
             Triple("Earnings & payouts", NovaIcons.Wallet, c.primaryContainer to c.onPrimaryContainer) to { nav.tab(DriverTab.Earnings) },
             Triple("Account & documents", NovaIcons.Doc, c.secondaryContainer to c.onSecondaryContainer) to { nav.go(DocExpired) },
             Triple("Vehicle & insurance", NovaIcons.Car, c.tertiaryContainer to c.onTertiaryContainer) to { nav.go(Vehicle) },

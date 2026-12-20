@@ -221,6 +221,8 @@ data class Ride(
     @SerialName("wait_fee_cents") val waitFeeCents: Long = 0,
     /** Charged when the rider cancelled late or didn't show up. */
     @SerialName("cancel_fee_cents") val cancelFeeCents: Long = 0,
+    /** Tip added by the rider after the trip (100% goes to the driver). */
+    @SerialName("tip_cents") val tipCents: Long = 0,
     /** Free cancellation ends at this instant (ISO-8601); null when no driver is assigned yet. */
     @SerialName("cancel_free_until") val cancelFreeUntil: String? = null,
     /** What cancelling would cost once the free window has passed. */
@@ -738,7 +740,8 @@ object NovaApi {
     data class PaymentsConfig(
         val enabled: Boolean = false,
         @SerialName("publishable_key") val publishableKey: String? = null,
-        /** Lowercase ISO 4217 codes cards can be charged in. */
+        @SerialName("all_currencies") val allCurrencies: Boolean = false,
+        /** Lowercase ISO 4217 codes cards can be charged in, or ["*"] for all active currencies. */
         val currencies: List<String> = emptyList(),
     )
 
@@ -926,9 +929,36 @@ object NovaApi {
         }).getValue("ticket_id").jsonPrimitive.content
     }
 
+    @Serializable
+    data class MyPromo(
+        val code: String,
+        val title: String,
+        val description: String = "",
+        @SerialName("discount_cents") val discountCents: Int,
+        val currency: String,
+        @SerialName("redeemed_at") val redeemedAt: String = "",
+        val active: Boolean = true,
+        val expired: Boolean = false,
+    )
+
+    @Serializable
+    data class MyReferral(
+        @SerialName("my_code") val myCode: String,
+        @SerialName("applied_code") val appliedCode: String? = null,
+        @SerialName("referred_count") val referredCount: Long = 0,
+    )
+
     suspend fun redeemPromo(code: String): PromoRedeemRes = withContext(Dispatchers.IO) {
         val res = requestAuth("POST", "/v1/promos/redeem", buildJsonObject { put("code", code) })
         json.decodeFromJsonElement(PromoRedeemRes.serializer(), res)
+    }
+
+    suspend fun myPromos(): List<MyPromo> = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(ListSerializer(MyPromo.serializer()), requestAuthElement("GET", "/v1/promos/mine", null))
+    }
+
+    suspend fun myReferral(): MyReferral = withContext(Dispatchers.IO) {
+        json.decodeFromJsonElement(MyReferral.serializer(), requestAuth("GET", "/v1/me/referral", null))
     }
 
     suspend fun applyReferral(code: String) = withContext(Dispatchers.IO) {

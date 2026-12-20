@@ -69,8 +69,14 @@ object Payments {
 
     suspend fun refreshIfNeeded() { if (!loaded) refresh() }
 
-    fun takesCardsIn(currency: String?): Boolean =
-        cardsEnabled && currency != null && currency.lowercase() in config?.currencies.orEmpty().map { it.lowercase() }
+    fun takesCardsIn(currency: String?): Boolean {
+        val cfg = config ?: return false
+        if (!cfg.enabled || currency.isNullOrBlank()) return false
+        if (cfg.allCurrencies || cfg.currencies.any { it == "*" || it.equals("all", ignoreCase = true) }) {
+            return true
+        }
+        return cfg.currencies.any { it.equals(currency, ignoreCase = true) }
+    }
 
     /** Card can be picked for a trip in [currency]. */
     fun cardAvailable(currency: String?): Boolean = takesCardsIn(currency) && cards.isNotEmpty()

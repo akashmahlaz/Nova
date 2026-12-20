@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Navigation,
   Search,
+  Tag,
   Users,
   Wallet,
 } from 'lucide-react'
@@ -32,7 +33,8 @@ import {
 } from '../lib/api'
 import { formatError } from '../lib/errors'
 import { ago, fullName, initials, longDay } from '../lib/format'
-import { Button, Field, Kbd, PageHeader, Segmented, TextInput, ThemeSwitch, Toasts } from '../components/admin/ui'
+import { Button, Field, Kbd, PageHeader, Segmented, TextInput, ThemeSwitch, Toasts, toast } from '../components/admin/ui'
+import { subscribeAdminEvents } from '../lib/ws'
 import { Overview } from '../components/admin/Overview'
 import { DriverReview, DriversPage } from '../components/admin/DriversPage'
 import { TripDetail, TripsPage } from '../components/admin/TripsPage'
@@ -42,14 +44,15 @@ import { FilesPage } from '../components/admin/FilesPage'
 import { SupportPage } from '../components/admin/SupportPage'
 import { PaymentsPage } from '../components/admin/PaymentsPage'
 import { SafetyPage } from '../components/admin/SafetyPage'
+import { PromosPage } from '../components/admin/PromosPage'
 import { ActivityPage } from '../components/admin/AreasActivity'
 import SetFairPriceZoneWiseFlow from '../components/admin/Set-fair-price-zone-wise-flow'
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/react/dialog'
 
 export const Route = createFileRoute('/')({ component: AdminConsole })
 
-type Page = 'overview' | 'dispatch' | 'trips' | 'payments' | 'drivers' | 'accounts' | 'support' | 'safety' | 'set-prices' | 'files' | 'activity'
-const PAGES: Page[] = ['overview', 'dispatch', 'trips', 'payments', 'drivers', 'accounts', 'support', 'safety', 'set-prices', 'files', 'activity']
+type Page = 'overview' | 'dispatch' | 'trips' | 'payments' | 'drivers' | 'accounts' | 'support' | 'safety' | 'set-prices' | 'promos' | 'files' | 'activity'
+const PAGES: Page[] = ['overview', 'dispatch', 'trips', 'payments', 'drivers', 'accounts', 'support', 'safety', 'set-prices', 'promos', 'files', 'activity']
 
 function AdminConsole() {
   const [session, setSession] = useState<Session | null>(null)
@@ -312,10 +315,22 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
       }
     }
     window.addEventListener('keydown', onKey)
+    const unsubWs = subscribeAdminEvents((ev) => {
+      if (ev.type === 'sos') {
+        toast(`SOS alert from ${ev.user_name ?? 'a user'}`, 'bad')
+        void load()
+      } else if (ev.type === 'sos_safe') {
+        void load()
+      } else if (ev.type === 'support_ticket') {
+        toast(`New support ticket: ${ev.subject ?? 'Support'}`, 'info')
+        void load()
+      }
+    })
     return () => {
       window.clearInterval(poll)
       window.clearInterval(clock)
       window.removeEventListener('keydown', onKey)
+      unsubWs()
     }
   }, [load])
 
@@ -343,6 +358,7 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
       label: 'Network',
       items: [
         { id: 'set-prices', title: 'Set prices', icon: Coins },
+        { id: 'promos', title: 'Promos', icon: Tag },
         { id: 'files', title: 'Files', icon: FolderLock, badge: overview?.media_pending_review },
       ],
     },
@@ -422,6 +438,7 @@ function Console({ session, onLogout, onSignedOut }: { session: Session; onLogou
             />
           )}
           {page === 'set-prices' && <SetFairPriceZoneWiseFlow />}
+          {page === 'promos' && <PromosPage />}
           {page === 'files' && <FilesPage media={media} overview={overview} onChanged={load} onOpenDriver={setOpenDriver} />}
           {page === 'support' && <SupportPage onOpenTrip={setOpenTrip} />}
           {page === 'payments' && <PaymentsPage onOpenTrip={setOpenTrip} />}

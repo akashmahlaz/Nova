@@ -224,7 +224,18 @@ async fn export(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<s
                        r.scheduled_at, r.requested_at, r.ended_at, r.cancel_reason, r.created_at
                 FROM rides r WHERE r.rider_id = $1) r), '[]'),
             'notifications', COALESCE((SELECT json_agg(n ORDER BY n.created_at) FROM (
-                SELECT kind, event, title, body, read_at, created_at FROM notifications WHERE user_id = $1) n), '[]')
+                SELECT kind, event, title, body, read_at, created_at FROM notifications WHERE user_id = $1) n), '[]'),
+            'support_tickets', COALESCE((SELECT json_agg(t ORDER BY t.created_at) FROM (
+                SELECT t.id, t.category, t.subject, t.status, t.created_at,
+                       COALESCE((SELECT json_agg(m ORDER BY m.created_at) FROM (
+                           SELECT sender_role, body, created_at FROM support_messages WHERE ticket_id = t.id
+                       ) m), '[]') AS messages
+                FROM support_tickets t WHERE t.user_id = $1) t), '[]'),
+            'promo_redemptions', COALESCE((SELECT json_agg(pr ORDER BY pr.redeemed_at) FROM (
+                SELECT p.code, p.title, p.discount_cents, p.currency, r.redeemed_at
+                FROM promo_redemptions r JOIN promo_codes p ON p.id = r.promo_id WHERE r.user_id = $1) pr), '[]'),
+            'referrals', COALESCE((SELECT json_agg(ref ORDER BY ref.created_at) FROM (
+                SELECT code, created_at FROM referrals WHERE referred_id = $1) ref), '[]')
         )",
     )
     .bind(user)
@@ -256,17 +267,11 @@ async fn request_deletion(State(st): State<AppState>, headers: HeaderMap) -> Res
         return Err(ApiError::Conflict("ride_in_progress"));
     }
 
-    // The same account can drive. Don't delete a driver mid-trip, and leave dispatch cleanly:
-    // open offers are declined and the current shift is closed before the grace period starts.
-    let driving: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM rides WHERE driver_id = $1 AND status IN ('accepted', 'arriving', 'in_progress'))",
-    )
-    .bind(user)
-    .fetch_one(&mut *tx)
-    .await?;
-    if driving {
-        return Err(ApiError::Conflict("ride_in_progress"));
-    }
+    // Stop all push notifications immediately when deletion is requested.
+    sqlx::query("DELETE FROM push_tokens WHERE user_id = $1")
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "UPDATE ride_offers SET response = 'declined', responded_at = now()
          WHERE driver_id = $1 AND response IS NULL",
@@ -373,11 +378,13 @@ async fn purge_account(pool: &sqlx::PgPool, user: Uuid) -> Result<(), sqlx::Erro
     .await?;
     for sql in [
         "DELETE FROM refresh_tokens WHERE user_id = $1",
+        "DELETE FROM push_tokens WHERE user_id = $1",
         "DELETE FROM passkey_credentials WHERE user_id = $1",
         "DELETE FROM saved_places WHERE user_id = $1",
         "DELETE FROM emergency_contacts WHERE user_id = $1",
         "DELETE FROM rider_settings WHERE user_id = $1",
         "DELETE FROM notifications WHERE user_id = $1",
+        "DELETE FROM support_tickets WHERE user_id = $1",
         "DELETE FROM media_objects WHERE owner_user_id = $1",
         "DELETE FROM driver_payout_accounts WHERE user_id = $1",
         "DELETE FROM driver_destination_uses WHERE driver_id = $1",

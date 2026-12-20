@@ -81,6 +81,7 @@ export function PaymentsPage({
 	const [error, setError] = useState<string | null>(null);
 	const [loadedAt, setLoadedAt] = useState<string | null>(null);
 	const [retrying, setRetrying] = useState<string | null>(null);
+	const [runningPayouts, setRunningPayouts] = useState(false);
 	const [cash, setCash] = useState<AdminCash | null>(null);
 	const [settling, setSettling] = useState<AdminCashDriver | null>(null);
 
@@ -115,6 +116,23 @@ export function PaymentsPage({
 			notify.failed("Retry failed", formatError(e));
 		} finally {
 			setRetrying(null);
+		}
+	};
+
+	const runPayoutsNow = async () => {
+		setRunningPayouts(true);
+		try {
+			const res = await api.runPayouts();
+			notify.done(
+				res.attempted === 0
+					? "No pending payouts right now"
+					: `Settled ${res.succeeded} of ${res.attempted} pending payout${res.attempted === 1 ? "" : "s"}`,
+			);
+			await load();
+		} catch (e) {
+			notify.failed("Payout run failed", formatError(e));
+		} finally {
+			setRunningPayouts(false);
 		}
 	};
 
@@ -366,9 +384,21 @@ export function PaymentsPage({
 				title="Payments"
 				meta={`Card trips in the last 30 days${loadedAt ? ` · Updated ${ago(loadedAt)}` : ""}`}
 				actions={
-					<Button size="sm" onClick={() => void load()}>
-						Refresh
-					</Button>
+					<div className="flex items-center gap-2">
+						{data?.stripe_enabled && (
+							<Button
+								size="sm"
+								variant="primary"
+								disabled={runningPayouts}
+								onClick={() => void runPayoutsNow()}
+							>
+								{runningPayouts ? "Sending payouts…" : "Send pending payouts"}
+							</Button>
+						)}
+						<Button size="sm" onClick={() => void load()}>
+							Refresh
+						</Button>
+					</div>
 				}
 			/>
 
@@ -391,7 +421,7 @@ export function PaymentsPage({
 			)}
 
 			{(data?.totals.length ? data.totals : [null]).map((t, i) => {
-				const cur = t?.currency ?? "NZD";
+				const cur = t?.currency;
 				const m = (c: number | undefined) => money(c ?? 0, cur);
 				return (
 					<Panel
@@ -605,7 +635,7 @@ function SettleCashDialog({
 				]}
 			/>
 			<Field
-				label={`Amount (${driver?.currency ?? "NZD"})`}
+				label={driver?.currency ? `Amount (${driver.currency})` : "Amount"}
 				htmlFor="settle-amount"
 			>
 				<TextInput

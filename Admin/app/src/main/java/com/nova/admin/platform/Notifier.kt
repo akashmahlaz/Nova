@@ -288,6 +288,8 @@ object Notifier {
             .setSmallIcon(R.drawable.ic_stat_desk)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(openApp(context, route, id = id, request = nid))
             .build()

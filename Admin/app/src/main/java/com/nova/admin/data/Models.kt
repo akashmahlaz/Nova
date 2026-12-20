@@ -103,7 +103,7 @@ data class AdminRide(
     @SerialName("driver_name") val driverName: String? = null,
     @SerialName("pickup_name") val pickupName: String = "",
     @SerialName("dropoff_name") val dropoffName: String = "",
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("fare_cents") val fareCents: Long = 0,
     @SerialName("distance_meters") val distanceMeters: Long = 0,
     @SerialName("duration_seconds") val durationSeconds: Long = 0,
@@ -135,7 +135,7 @@ data class AdminRideDetail(
     @SerialName("pickup_address") val pickupAddress: String = "",
     @SerialName("dropoff_name") val dropoffName: String = "",
     @SerialName("dropoff_address") val dropoffAddress: String = "",
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("fare_cents") val fareCents: Long = 0,
     @SerialName("surge_multiplier") val surgeMultiplier: Double = 1.0,
     @SerialName("distance_meters") val distanceMeters: Long = 0,
@@ -270,7 +270,7 @@ data class FareOption(
 data class RideQuote(
     @SerialName("quote_id") val quoteId: String,
     @SerialName("expires_in") val expiresIn: Long = 300,
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("distance_meters") val distanceMeters: Long = 0,
     @SerialName("duration_seconds") val durationSeconds: Long = 0,
     val polyline: String = "",
@@ -320,7 +320,7 @@ data class DispatchResult(@SerialName("ride_id") val rideId: String, val status:
 
 @Serializable
 data class AdminPaymentTotals(
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("charged_cents") val chargedCents: Long = 0,
     @SerialName("tips_cents") val tipsCents: Long = 0,
     @SerialName("service_fee_cents") val serviceFeeCents: Long = 0,
@@ -336,7 +336,7 @@ data class AdminTripMoney(
     @SerialName("ride_id") val rideId: String,
     @SerialName("ended_at") val endedAt: String? = null,
     val status: String = "",
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("rider_name") val riderName: String = "",
     @SerialName("driver_name") val driverName: String? = null,
     @SerialName("dropoff_name") val dropoffName: String = "",
@@ -356,14 +356,14 @@ data class AdminDriverOwed(
     val name: String = "",
     @SerialName("payouts_enabled") val payoutsEnabled: Boolean = false,
     @SerialName("setup_started") val setupStarted: Boolean = false,
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("waiting_cents") val waitingCents: Long = 0,
     @SerialName("sent_cents") val sentCents: Long = 0,
 )
 
 @Serializable
 data class BalanceLine(
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("available_cents") val availableCents: Long = 0,
     @SerialName("pending_cents") val pendingCents: Long = 0,
 )
@@ -457,7 +457,7 @@ data class CallerTrip(
     @SerialName("pickup_name") val pickupName: String = "",
     @SerialName("dropoff_name") val dropoffName: String = "",
     @SerialName("fare_cents") val fareCents: Long = 0,
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("created_at") val createdAt: String = "",
 )
 
@@ -515,7 +515,7 @@ data class CashDriver(
     @SerialName("driver_id") val driverId: String,
     val name: String = "",
     val phone: String? = null,
-    val currency: String = "NZD",
+    val currency: String = "",
     val trips: Int = 0,
     @SerialName("owed_cents") val owedCents: Long = 0,
     @SerialName("settled_cents") val settledCents: Long = 0,
@@ -531,7 +531,7 @@ data class CashSettlement(
     @SerialName("driver_name") val driverName: String = "",
     /** payout, paid, waived or clawback. */
     val kind: String,
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("amount_cents") val amountCents: Long = 0,
     @SerialName("ride_id") val rideId: String? = null,
     val note: String? = null,
@@ -541,13 +541,13 @@ data class CashSettlement(
 
 @Serializable
 data class SettleOutcome(
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("balance_cents") val balanceCents: Long = 0,
 )
 
 @Serializable
 data class RefundOutcome(
-    val currency: String = "NZD",
+    val currency: String = "",
     @SerialName("refunded_cents") val refundedCents: Long = 0,
     @SerialName("pending_cents") val pendingCents: Long = 0,
     @SerialName("failed_cents") val failedCents: Long = 0,

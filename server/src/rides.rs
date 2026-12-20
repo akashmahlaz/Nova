@@ -116,6 +116,7 @@ pub struct Ride {
     fare_change_reason: Option<String>,
     wait_fee_cents: i64,
     cancel_fee_cents: i64,
+    tip_cents: i64,
     /// While a driver is on the way: cancelling is free until this moment.
     cancel_free_until: Option<DateTime<Utc>>,
     /// The fee a cancellation after `cancel_free_until` costs (0 when none applies).
@@ -192,6 +193,7 @@ struct RideRow {
     fare_change_reason: Option<String>,
     wait_fee_cents: i64,
     cancel_fee_cents: i64,
+    tip_cents: i64,
     cancel_free_until: Option<DateTime<Utc>>,
     cancel_fee_preview_cents: Option<i64>,
 }
@@ -247,6 +249,7 @@ impl RideRow {
             fare_change_reason: self.fare_change_reason,
             wait_fee_cents: self.wait_fee_cents,
             cancel_fee_cents: self.cancel_fee_cents,
+            tip_cents: self.tip_cents,
             cancel_free_until: self.cancel_free_until,
             cancel_fee_preview_cents: self.cancel_fee_preview_cents.unwrap_or(0),
         }
@@ -300,7 +303,7 @@ const RIDE_SELECT: &str = "SELECT r.id, r.share_token, r.status, r.product_id, p
         v.make AS vehicle_make, v.model AS vehicle_model, v.color AS vehicle_color, v.plate AS vehicle_plate,
         r.scheduled_at, r.requested_at, r.accepted_at, r.arrived_at, r.started_at,
         r.ended_at, r.cancel_reason, r.created_at,
-        r.upfront_fare_cents, r.fare_basis, r.fare_change_reason, r.wait_fee_cents, r.cancel_fee_cents,
+        r.upfront_fare_cents, r.fare_basis, r.fare_change_reason, r.wait_fee_cents, r.cancel_fee_cents, r.tip_cents::bigint AS tip_cents,
         CASE WHEN r.status IN ('accepted', 'arriving') AND c.ride_id IS NOT NULL
              THEN r.accepted_at + make_interval(secs => c.cancel_grace_secs) END AS cancel_free_until,
         -- Same rule as fare::cancellation: the card fee, capped at the area's share of the fare.
@@ -339,6 +342,10 @@ async fn expire_unmatched(st: &AppState, rider: Uuid) -> Result<(), ApiError> {
     .fetch_all(&st.pool)
     .await?;
     for (id, product, dropoff) in expired {
+        let _ = sqlx::query("UPDATE promo_redemptions SET used_ride_id = NULL, used_at = NULL WHERE used_ride_id = $1")
+            .bind(id)
+            .execute(&st.pool)
+            .await;
         crate::payments::spawn_settle(st, id);
         notify(st, rider, "rider", "trip", "no_drivers", &format!("No {product} driver found"),
             &format!("Your ride to {dropoff} wasn't matched. You haven't been charged."), Some(id)).await;
@@ -467,12 +474,14 @@ async fn book(
             pickup_name, pickup_address, pickup_lat, pickup_lng, pickup,
             dropoff_name, dropoff_address, dropoff_lat, dropoff_lng,
             currency, fare_cents, upfront_fare_cents, surge_multiplier, distance_meters, duration_seconds, polyline,
-            payment_method, passenger_name, passenger_phone, scheduled_at, requested_at, trip_pin)
+            payment_method, passenger_name, passenger_phone, scheduled_at, requested_at, trip_pin,
+            promo_code, discount_cents)
          VALUES ($1, $2, $3, $4, $5, $6,
             $7, $8, $9, $10, ST_SetSRID(ST_MakePoint($10, $9), 4326)::geography,
             $11, $12, $13, $14,
             $15, $16, $16, $17, $18, $19, $20,
-            $21, $22, $23, $24, CASE WHEN $6 = 'requested' THEN now() END, $25)",
+            $21, $22, $23, $24, CASE WHEN $6 = 'requested' THEN now() END, $25,
+            $26, $27)",
     )
     .bind(id)
     .bind(&share_token)
@@ -499,6 +508,8 @@ async fn book(
     .bind(passenger.as_ref().map(|p| p.1.as_str()))
     .bind(req.scheduled_at)
     .bind(format!("{:04}", rand::rng().random_range(0..10_000u32)))
+    .bind(&quote.promo_code)
+    .bind(quote.discount_cents)
     .execute(&mut *tx)
     .await;
 
@@ -516,6 +527,21 @@ async fn book(
             }));
         }
         return Err(err.into());
+    }
+    // Atomically consume the promo redemption so it can't be applied to two concurrent rides.
+    if let Some(promo_id) = quote.promo_id {
+        let consumed = sqlx::query(
+            "UPDATE promo_redemptions SET used_ride_id = $1, used_at = now()
+             WHERE promo_id = $2 AND user_id = $3 AND used_ride_id IS NULL",
+        )
+        .bind(id)
+        .bind(promo_id)
+        .bind(rider)
+        .execute(&mut *tx)
+        .await?;
+        if consumed.rows_affected() == 0 {
+            return Err(ApiError::Conflict("promo_already_used"));
+        }
     }
     // The rate card this ride is settled on, fixed at booking.
     if let Some((_, rule)) = quote.geo_rules.iter().find(|(p, _)| *p == option.product_id) {
@@ -695,6 +721,12 @@ async fn cancel(
     .bind(&cur_status)
     .fetch_optional(&mut *tx)
     .await?;
+    if updated.is_some() && fee == 0 {
+        sqlx::query("UPDATE promo_redemptions SET used_ride_id = NULL, used_at = NULL WHERE used_ride_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
 
     let ride = fetch_ride(&st, rider, id).await?.ok_or(ApiError::NotFound("ride_not_found"))?;

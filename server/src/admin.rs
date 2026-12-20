@@ -39,6 +39,8 @@ pub fn router() -> Router<AppState> {
         .route("/v1/admin/support/{id}", get(support_ticket_messages).patch(update_support_status))
         .route("/v1/admin/support/{id}/reply", post(reply_support_ticket))
         .route("/v1/admin/lost-items", get(list_lost_items))
+        .route("/v1/admin/promos", get(list_promos).post(create_promo))
+        .route("/v1/admin/promos/{id}", patch(update_promo))
 }
 
 pub(crate) async fn require_admin(st: &AppState, headers: &HeaderMap) -> Result<User, ApiError> {
@@ -855,12 +857,58 @@ async fn update_driver(
         .execute(&st.pool)
         .await?;
     }
+    let (driver_first_name, driver_email): (String, Option<String>) = sqlx::query_as(
+        "SELECT first_name, email FROM users WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&st.pool)
+    .await?
+    .unwrap_or_else(|| (String::new(), None));
+    let greeting_name = if driver_first_name.trim().is_empty() { "Partner" } else { driver_first_name.trim() };
+    let vehicle_summary: Option<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', year, color, make, model) || ' · ' || plate FROM vehicles WHERE driver_id = $1 AND active",
+    )
+    .bind(id)
+    .fetch_optional(&st.pool)
+    .await?
+    .flatten();
+
     let (title, body) = match req.status.as_str() {
-        "approved" => ("You're approved to drive".to_string(), "Welcome to Nova. Go online whenever you're ready.".to_string()),
-        "suspended" => ("Your driver account is paused".to_string(), note.clone().unwrap_or_else(|| "Contact driver support for details.".into())),
-        _ => ("Your application needs changes".to_string(), note.clone().unwrap_or_else(|| "Check your documents in the Nova Driver app.".into())),
+        "approved" => (
+            format!("Welcome to Nova, {greeting_name}!"),
+            "You're officially approved to drive. Open Nova Driver and go online whenever you're ready.".to_string(),
+        ),
+        "suspended" => (
+            format!("Hi {greeting_name}, your driver account is paused"),
+            note.clone().unwrap_or_else(|| "Contact driver support for details.".into()),
+        ),
+        _ => (
+            format!("Hi {greeting_name}, your application needs an update"),
+            note.clone().unwrap_or_else(|| "Check your documents in the Nova Driver app.".into()),
+        ),
     };
     crate::account::notify(&st, id, "driver", "account", &format!("driver_{}", req.status), &title, &body, None).await;
+    match req.status.as_str() {
+        "approved" => crate::email::spawn_driver_approved_welcome(
+            &st,
+            driver_email,
+            greeting_name,
+            vehicle_summary.as_deref(),
+        ),
+        "suspended" => crate::email::spawn_driver_suspended(
+            &st,
+            driver_email,
+            greeting_name,
+            &body,
+        ),
+        _ => crate::email::spawn_driver_changes_needed(
+            &st,
+            driver_email,
+            greeting_name,
+            &body,
+            None,
+        ),
+    }
     st.hub.send(id, serde_json::json!({ "type": "driver_status", "status": req.status }));
     if req.status != "approved" {
         // A suspended driver drops out of dispatch at once.
@@ -1152,8 +1200,33 @@ async fn review_media(
         .fetch_optional(&st.pool)
         .await?;
         if let Some((owner, name)) = doc {
+            let (driver_first_name, driver_email): (String, Option<String>) = sqlx::query_as(
+                "SELECT first_name, email FROM users WHERE id = $1",
+            )
+            .bind(owner)
+            .fetch_optional(&st.pool)
+            .await?
+            .unwrap_or_else(|| (String::new(), None));
+            let greeting_name = if driver_first_name.trim().is_empty() { "there" } else { driver_first_name.trim() };
             let reason = reason.clone().unwrap_or_else(|| "Please upload a clearer photo.".into());
-            crate::account::notify(&st, owner, "driver", "account", "document_rejected", &format!("{name} needs a new photo"), &reason, None).await;
+            crate::account::notify(
+                &st,
+                owner,
+                "driver",
+                "account",
+                "document_rejected",
+                &format!("Hi {greeting_name}, {name} needs a new photo"),
+                &reason,
+                None,
+            )
+            .await;
+            crate::email::spawn_driver_changes_needed(
+                &st,
+                driver_email,
+                greeting_name,
+                &reason,
+                Some(&name),
+            );
             st.hub.send(owner, serde_json::json!({ "type": "driver_status", "status": "document_rejected" }));
         }
     }
@@ -1313,6 +1386,16 @@ async fn reply_support_ticket(
         .bind(id)
         .execute(&st.pool)
         .await?;
+    let ws_payload = serde_json::json!({
+        "type": "support_message",
+        "ticket_id": id,
+        "id": msg.id,
+        "sender_role": "support",
+        "body": msg.body,
+        "created_at": msg.created_at,
+    });
+    st.hub.send(user_id, ws_payload.clone());
+    st.hub.broadcast_admins(ws_payload);
     crate::account::notify(&st, user_id, support_audience(&st, user_id).await, "account", "support_reply", "Nova Support replied", &body, None).await;
     audit(&st, admin.id, "support.reply", "support_ticket", id, &body.chars().take(80).collect::<String>(), None).await;
     Ok(Json(msg))
@@ -1333,14 +1416,23 @@ async fn update_support_status(
     if !matches!(req.status.as_str(), "open" | "resolved" | "closed") {
         return Err(ApiError::BadRequest("invalid_status"));
     }
-    let res = sqlx::query("UPDATE support_tickets SET status = $2, updated_at = now() WHERE id = $1")
-        .bind(id)
-        .bind(&req.status)
-        .execute(&st.pool)
-        .await?;
-    if res.rows_affected() == 0 {
+    let user_id: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE support_tickets SET status = $2, updated_at = now() WHERE id = $1 RETURNING user_id",
+    )
+    .bind(id)
+    .bind(&req.status)
+    .fetch_optional(&st.pool)
+    .await?;
+    let Some(user_id) = user_id else {
         return Err(ApiError::NotFound("ticket_not_found"));
-    }
+    };
+    let ws_payload = serde_json::json!({
+        "type": "support_status",
+        "ticket_id": id,
+        "status": req.status,
+    });
+    st.hub.send(user_id, ws_payload.clone());
+    st.hub.broadcast_admins(ws_payload);
     audit(&st, admin.id, "support.status", "support_ticket", id, &req.status, None).await;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
@@ -1361,4 +1453,162 @@ async fn list_lost_items(State(st): State<AppState>, headers: HeaderMap) -> Resu
     .fetch_all(&st.pool)
     .await?;
     Ok(Json(rows))
+}
+
+// ---------- promo codes ----------
+
+#[derive(Serialize, FromRow)]
+pub struct AdminPromo {
+    id: Uuid,
+    code: String,
+    title: String,
+    description: String,
+    discount_cents: i32,
+    currency: String,
+    max_uses: Option<i32>,
+    uses_count: i32,
+    rides_used: i64,
+    active: bool,
+    expires_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+struct CreatePromoReq {
+    code: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    discount_cents: i32,
+    #[serde(default = "default_nzd")]
+    currency: String,
+    max_uses: Option<i32>,
+    expires_at: Option<DateTime<Utc>>,
+}
+
+fn default_nzd() -> String {
+    "NZD".into()
+}
+
+#[derive(Deserialize)]
+struct UpdatePromoReq {
+    title: Option<String>,
+    description: Option<String>,
+    discount_cents: Option<i32>,
+    max_uses: Option<i32>,
+    active: Option<bool>,
+    expires_at: Option<DateTime<Utc>>,
+}
+
+async fn list_promos(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<AdminPromo>>, ApiError> {
+    require_admin(&st, &headers).await?;
+    let rows = sqlx::query_as::<_, AdminPromo>(
+        "SELECT p.id, p.code, p.title, p.description, p.discount_cents, p.currency,
+                p.max_uses, p.uses_count,
+                (SELECT count(*) FROM promo_redemptions r WHERE r.promo_id = p.id AND r.used_ride_id IS NOT NULL) AS rides_used,
+                p.active, p.expires_at, p.created_at
+         FROM promo_codes p
+         ORDER BY p.active DESC, p.created_at DESC
+         LIMIT 200",
+    )
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+async fn create_promo(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreatePromoReq>,
+) -> Result<Json<AdminPromo>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    let code: String = req.code.trim().to_ascii_uppercase().chars().take(32).collect();
+    let title: String = req.title.trim().chars().take(120).collect();
+    let description: String = req.description.trim().chars().take(300).collect();
+    let currency: String = req.currency.trim().to_ascii_uppercase();
+    if code.len() < 3 || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(ApiError::BadRequest("invalid_promo_code"));
+    }
+    if title.is_empty() {
+        return Err(ApiError::BadRequest("invalid_title"));
+    }
+    if req.discount_cents <= 0 || req.discount_cents > 50_000 {
+        return Err(ApiError::BadRequest("invalid_discount"));
+    }
+    if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Err(ApiError::BadRequest("invalid_currency"));
+    }
+    if let Some(m) = req.max_uses {
+        if m <= 0 {
+            return Err(ApiError::BadRequest("invalid_max_uses"));
+        }
+    }
+    let id = Uuid::now_v7();
+    let inserted = sqlx::query_as::<_, AdminPromo>(
+        "INSERT INTO promo_codes (id, code, title, description, discount_cents, currency, max_uses, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id, code, title, description, discount_cents, currency, max_uses, uses_count,
+                   0::bigint AS rides_used, active, expires_at, created_at",
+    )
+    .bind(id)
+    .bind(&code)
+    .bind(&title)
+    .bind(&description)
+    .bind(req.discount_cents)
+    .bind(&currency)
+    .bind(req.max_uses)
+    .bind(req.expires_at)
+    .fetch_one(&st.pool)
+    .await;
+    let promo = match inserted {
+        Ok(p) => p,
+        Err(err) if crate::error::is_unique_violation(&err) => return Err(ApiError::Conflict("promo_code_exists")),
+        Err(err) => return Err(err.into()),
+    };
+    audit(&st, admin.id, "promo.created", "promo_code", id, &format!("Created promo {code} ({currency} {:.2})", req.discount_cents as f64 / 100.0), None).await;
+    Ok(Json(promo))
+}
+
+async fn update_promo(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(req): Json<UpdatePromoReq>,
+) -> Result<Json<AdminPromo>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    if let Some(d) = req.discount_cents {
+        if d <= 0 || d > 50_000 {
+            return Err(ApiError::BadRequest("invalid_discount"));
+        }
+    }
+    let updated = sqlx::query_as::<_, AdminPromo>(
+        "UPDATE promo_codes SET
+            title = COALESCE(NULLIF($2, ''), title),
+            description = COALESCE($3, description),
+            discount_cents = COALESCE($4, discount_cents),
+            max_uses = COALESCE($5, max_uses),
+            active = COALESCE($6, active),
+            expires_at = COALESCE($7, expires_at)
+         WHERE id = $1
+         RETURNING id, code, title, description, discount_cents, currency, max_uses, uses_count,
+                   (SELECT count(*) FROM promo_redemptions r WHERE r.promo_id = promo_codes.id AND r.used_ride_id IS NOT NULL) AS rides_used,
+                   active, expires_at, created_at",
+    )
+    .bind(id)
+    .bind(req.title.as_deref().map(str::trim))
+    .bind(req.description.as_deref().map(str::trim))
+    .bind(req.discount_cents)
+    .bind(req.max_uses)
+    .bind(req.active)
+    .bind(req.expires_at)
+    .fetch_optional(&st.pool)
+    .await?
+    .ok_or(ApiError::NotFound("promo_not_found"))?;
+    let action = match req.active {
+        Some(false) => "promo.paused",
+        Some(true) => "promo.activated",
+        None => "promo.updated",
+    };
+    audit(&st, admin.id, action, "promo_code", id, &format!("Updated promo {}", updated.code), None).await;
+    Ok(Json(updated))
 }

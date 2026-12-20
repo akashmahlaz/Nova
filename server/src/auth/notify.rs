@@ -1,7 +1,5 @@
 //! Delivers one-time codes: Phone verification through Twilio Verify v2, Email OTP through Resend.
 
-use serde_json::json;
-
 use crate::{error::ApiError, AppState};
 
 pub async fn send_phone_verification(st: &AppState, to: &str) -> Result<(), ApiError> {
@@ -80,36 +78,6 @@ pub async fn check_phone_verification(st: &AppState, to: &str, code: &str) -> Re
 }
 
 pub async fn send_email_otp(st: &AppState, to: &str, code: &str) -> Result<(), ApiError> {
-    if st.cfg.otp_dev_log {
-        tracing::warn!(to, code, "DEV OTP (email not sent, OTP_DEV_LOG=true)");
-        return Ok(());
-    }
-    let resend = st.cfg.resend.as_ref().ok_or(ApiError::Unavailable("email_not_configured"))?;
-    let payload = json!({
-        "from": resend.from,
-        "to": [to],
-        "subject": "Your Nova code",
-        "text": format!(
-            "Your Nova code is {code}.\n\nIt expires in 5 minutes. If you did not request it, you can ignore this email."
-        ),
-    });
-    let resp = st
-        .http
-        .post("https://api.resend.com/emails")
-        .bearer_auth(&resend.api_key)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|err| {
-            tracing::error!(error = ?err, "resend request failed");
-            ApiError::Unavailable("email_failed")
-        })?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        tracing::error!(%status, body = %text, "resend rejected email");
-        return Err(ApiError::Unavailable("email_failed"));
-    }
-    Ok(())
+    crate::email::send_otp(st, to, code).await
 }
 

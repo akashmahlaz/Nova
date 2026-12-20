@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import com.nova.admin.data.*
 import com.nova.admin.navigation.*
 import com.nova.admin.ui.nd.*
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 // ---------------------------------------------------------------------------------------------
 // 41 Search
@@ -100,7 +102,14 @@ fun SearchScreen() {
     val nav = LocalNavigator.current
     var q by rememberSaveable { mutableStateOf("") }
     var chip by rememberSaveable { mutableIntStateOf(0) }
-    val data = rememberLoad { Triple(Api.users().filter { it.role == "rider" }, Api.drivers(), Api.rides()) }
+    val data = rememberLoad {
+        coroutineScope {
+            val u = async { Api.users().filter { it.role == "rider" } }
+            val d = async { Api.drivers() }
+            val r = async { Api.rides() }
+            Triple(u.await(), d.await(), r.await())
+        }
+    }
     val needle = q.trim().lowercase()
     val digits = needle.filter { it.isDigit() }
     val (users, drivers, rides) = data.data ?: Triple(emptyList(), emptyList(), emptyList())

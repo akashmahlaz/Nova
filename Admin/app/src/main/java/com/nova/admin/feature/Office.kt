@@ -52,6 +52,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
@@ -143,17 +145,24 @@ fun MoreScreen() {
     val nav = LocalNavigator.current
     val me = SessionStore.session?.user
     val load = rememberLoad(pollMs = 30_000) {
-        val rides = Api.rides()
-        val calls = runCatching { Api.calls(limit = 300) }.getOrDefault(emptyList())
-        MoreCounts(
-            rides.count { isToday(it.createdAt) },
-            rides.filter { inThisWeek(it.createdAt) && it.status == "completed" && it.paymentMethod != "card" }.sumOf { it.fareCents },
-            Api.users().count { it.role == "admin" && it.active },
-            rides.count { it.status == "scheduled" && isToday(it.scheduledAt) },
-            Api.sos().size,
-            Api.tickets().count { it.status == "open" },
-            calls.count { isToday(it.startedAt) && it.adminId == me?.id },
-        )
+        coroutineScope {
+            val ridesD = async { Api.rides() }
+            val callsD = async { runCatching { Api.calls(limit = 300) }.getOrDefault(emptyList()) }
+            val usersD = async { Api.users() }
+            val sosD = async { Api.sos() }
+            val ticketsD = async { Api.tickets() }
+            val rides = ridesD.await()
+            val calls = callsD.await()
+            MoreCounts(
+                rides.count { isToday(it.createdAt) },
+                rides.filter { inThisWeek(it.createdAt) && it.status == "completed" && it.paymentMethod != "card" }.sumOf { it.fareCents },
+                usersD.await().count { it.role == "admin" && it.active },
+                rides.count { it.status == "scheduled" && isToday(it.scheduledAt) },
+                sosD.await().size,
+                ticketsD.await().count { it.status == "open" },
+                calls.count { isToday(it.startedAt) && it.adminId == me?.id },
+            )
+        }
     }
     var ending by remember { mutableStateOf(false) }
     val c = load.data
@@ -201,7 +210,7 @@ internal fun moreTiles(today: String, money: String, team: String, later: String
 )
 
 private val smallTiles = listOf(
-    Triple("Accounts", NdIcons.building, Accounts as Route),
+    Triple("Approvals", NdIcons.check, Approvals as Route),
     Triple("Activity", NdIcons.history, Activity),
     Triple("Lost items", NdIcons.box, LostProperty),
     Triple("Feedback", NdIcons.star, Feedback),
@@ -261,19 +270,6 @@ fun MoreContent(v: MoreView, a: MoreActions) {
                 }
             }
         }
-        Row(
-            Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(24.dp)).background(Nd.dark)
-                .clickable(role = Role.Button) { a.go(Voice) }.padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Badge(NdShapes.flower, 40.dp, Nd.volt, NdIcons.sparkle, Nd.voltInk)
-            Column(Modifier.weight(1f)) {
-                T("Nova Voice", nd(15, 900, Nd.chipSoft))
-                T("AI that answers calls with you · later", nd(12, 700, Nd.chipSoft.copy(alpha = .8f)), ellipsis = true)
-            }
-            NdIcon(NdIcons.chevronRight, 20.dp, Nd.chipSoft)
-        }
     }
 }
 
@@ -300,7 +296,14 @@ data class ReportsView(
 fun ReportsScreen() {
     val nav = LocalNavigator.current
     val zone = ZoneId.systemDefault()
-    val data = rememberLoad(pollMs = 60_000) { val all = Api.rides(); Triple(all.filter { isToday(it.createdAt) }, Api.calls(limit = 300).filter { isToday(it.startedAt) }, all) }
+    val data = rememberLoad(pollMs = 60_000) {
+        coroutineScope {
+            val allD = async { Api.rides() }
+            val callsD = async { Api.calls(limit = 300) }
+            val all = allD.await()
+            Triple(all.filter { isToday(it.createdAt) }, callsD.await().filter { isToday(it.startedAt) }, all)
+        }
+    }
     val now = java.time.ZonedDateTime.now(zone)
     val d = data.data
     val view = if (d == null) ReportsView(
@@ -425,7 +428,13 @@ class MoneyActions(
 fun MoneyScreen() {
     val nav = LocalNavigator.current
     val run = rememberRunner()
-    val load = rememberLoad { Api.payments() to Api.rides() }
+    val load = rememberLoad {
+        coroutineScope {
+            val payD = async { Api.payments() }
+            val ridesD = async { Api.rides() }
+            payD.await() to ridesD.await()
+        }
+    }
     val owedLoad = rememberLoad { Api.cash() }
     var settling by remember { mutableStateOf<CashDriver?>(null) }
     settling?.let { who ->
@@ -449,7 +458,7 @@ fun MoneyScreen() {
         MoneyView(
             cash = Fmt.money(cash.sumOf { it.fareCents }),
             cashNote = "From ${cash.size} cash trip${if (cash.size == 1) "" else "s"}",
-            card = Fmt.money(t?.chargedCents ?: 0L, t?.currency ?: "NZD"),
+            card = Fmt.money(t?.chargedCents ?: 0L, t?.currency ?: Fmt.localCurrencyCode()),
             payout = "Friday payout",
             payoutNote = "${Fmt.money(waiting.sumOf { it.waitingCents })} to ${waiting.size} driver${if (waiting.size == 1) "" else "s"}, less their cash",
             lines = owed.map { o ->
@@ -561,7 +570,7 @@ internal val teamCan = listOf(
     "Call riders and drivers" to true,
     "Change fares and approve drivers" to true,
     "Refund card trips and lower fares" to true,
-    "Payouts to drivers (Bhavya, in Stripe)" to false,
+    "Payouts to drivers (Owner, in Stripe)" to false,
 )
 
 @Composable
@@ -679,7 +688,14 @@ fun SosScreen(key: Sos) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val run = rememberRunner()
-    val list = rememberLoad(pollMs = 5_000) { Api.sos() }
+    val list = rememberLoad(pollMs = 10_000) { Api.sos() }
+    LaunchedEffect(Unit) {
+        com.nova.admin.platform.AdminLive.events.collect { ev ->
+            if (ev is com.nova.admin.platform.AdminWsEvent.Sos || ev is com.nova.admin.platform.AdminWsEvent.SosSafe) {
+                list.refresh()
+            }
+        }
+    }
     var index by rememberSaveable { mutableIntStateOf(0) }
     var closing by remember { mutableStateOf<SosIncident?>(null) }
     val all = list.data.orEmpty().sortedByDescending { it.id == key.incidentId }
@@ -773,9 +789,10 @@ fun SosContent(v: SosView, a: SosActions) {
             Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = ndBottomInset()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val emergencyNumber = Phone.emergencyNumber(LocalContext.current)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NdPill("Call ${v.first}", Nd.dark, Nd.chipSoft, a.call, Modifier.weight(1f).alpha(if (v.canCall) 1f else .5f), height = 60.dp, hPad = 20.dp, fontSize = 16, icon = NdIcons.phone, iconStroke = 2.4f)
-                NdPill("Call 111", Nd.red, Nd.white, a.emergency, Modifier.weight(1f), height = 60.dp, hPad = 20.dp, fontSize = 17, icon = NdIcons.info, iconStroke = 2.4f)
+                NdPill("Call $emergencyNumber", Nd.red, Nd.white, a.emergency, Modifier.weight(1f), height = 60.dp, hPad = 20.dp, fontSize = 17, icon = NdIcons.info, iconStroke = 2.4f)
             }
             Box(
                 Modifier.fillMaxWidth().height(52.dp).clip(CircleShape).ndRing(Nd.redInk).clickable(role = Role.Button, onClick = a.close),
@@ -818,20 +835,20 @@ fun VoiceContent(back: () -> Unit = {}, soon: () -> Unit = {}) {
             Box(Modifier.fillMaxWidth().height(236.dp).clip(RoundedCornerShape(32.dp)).background(Nd.dark).semantics { contentDescription = "Example of a call that Nova Voice answers" }) {
                 Blob(NdShapes.flower, 120.dp, Nd.volt, Modifier.align(Alignment.TopCenter).padding(top = 22.dp).ndSpin())
                 Box(Modifier.align(Alignment.TopCenter).padding(top = 52.dp).size(60.dp), contentAlignment = Alignment.Center) { NdIcon(NdIcons.ear, 30.dp, Nd.dark) }
-                T("Talking with +64 22 318 0907 · 0:41", nd(13, 800, Nd.chipSoft.copy(alpha = .75f), align = TextAlign.Center), Modifier.fillMaxWidth().padding(top = 152.dp))
-                T("“Can I get a cab from the train station to Karori, about five?”", nd(17, 900, Nd.chipSoft, 22, align = TextAlign.Center), Modifier.fillMaxWidth().padding(top = 176.dp, start = 20.dp, end = 20.dp))
+                T("Talking with caller · 0:41", nd(13, 800, Nd.chipSoft.copy(alpha = .75f), align = TextAlign.Center), Modifier.fillMaxWidth().padding(top = 152.dp))
+                T("“Can I get a cab from Central Station to the Airport, about five?”", nd(17, 900, Nd.chipSoft, 22, align = TextAlign.Center), Modifier.fillMaxWidth().padding(top = 176.dp, start = 20.dp, end = 20.dp))
             }
             VSpace(12.dp)
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Nd.card).padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     NdIcon(NdIcons.sparkle, 18.dp, Nd.coral); T("Trip so far", nd(14, 900, Nd.coral))
                 }
-                listOf(NdIcons.pin to "Wellington Station, Bunny Street", NdIcons.flag to "Karori, street not given yet", NdIcons.clock to "Today at 5:00 PM · Go · about $24").forEach { (icon, text) ->
+                listOf(NdIcons.pin to "Central Station", NdIcons.flag to "Airport, terminal not given yet", NdIcons.clock to "Today at 5:00 PM · Go · about ${Fmt.money(2400)}").forEach { (icon, text) ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         NdIcon(icon, 18.dp, Nd.ink); T(text, nd(15, 800, Nd.ink), ellipsis = true)
                     }
                 }
-                T("Still asking: street in Karori, and a name for the booking.", nd(12, 700, Nd.inkSoft, 16))
+                T("Still asking: terminal number, and a name for the booking.", nd(12, 700, Nd.inkSoft, 16))
             }
             VSpace(30.dp)
             NdPill("Take over the call", Nd.coral, Nd.white, soon, Modifier.fillMaxWidth(), height = 64.dp, radius = 22.dp, fontSize = 17, weight = 1000, icon = NdIcons.headset, iconSize = 22.dp, gap = 10.dp)
@@ -847,7 +864,7 @@ fun VoiceContent(back: () -> Unit = {}, soon: () -> Unit = {}) {
                 ) { NdIcon(NdIcons.check, 18.dp, Nd.ink); T("Approve trip", nd(14, 900, Nd.ink)) }
             }
             VSpace(8.dp)
-            T("Nova Voice books nothing by itself. Every trip waits for your Approve. This is an example: it needs a phone line Nova controls and Bhavya's OK on recording calls.", nd(12, 700, Nd.inkSoft, 16), Modifier.padding(horizontal = 4.dp))
+            T("Nova Voice books nothing by itself. Every trip waits for your Approve.", nd(12, 700, Nd.inkSoft, 16), Modifier.padding(horizontal = 4.dp))
         }
     }
 }

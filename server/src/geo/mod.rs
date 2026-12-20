@@ -458,6 +458,9 @@ pub struct QuoteRes {
     polyline: String,
     surge_multiplier: f64,
     options: Vec<FareOption>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    promo_code: Option<String>,
+    discount_cents: i64,
 }
 
 /// What we lock in Redis. A ride request (phase 3) loads this by id, checks `user_id`, and books
@@ -478,6 +481,12 @@ pub(crate) struct StoredQuote {
     /// Product -> the place rule it was priced on, so booking copies that exact card.
     #[serde(default)]
     pub geo_rules: Vec<(String, Uuid)>,
+    #[serde(default)]
+    pub promo_id: Option<Uuid>,
+    #[serde(default)]
+    pub promo_code: Option<String>,
+    #[serde(default)]
+    pub discount_cents: i64,
 }
 
 /// Loads a locked quote. Returns `quote_expired` when it timed out (or never existed), and the same
@@ -512,15 +521,20 @@ impl StoredQuote {
             polyline: self.polyline,
             surge_multiplier: self.surge_multiplier,
             options: self.options,
+            promo_code: self.promo_code,
+            discount_cents: self.discount_cents,
         }
     }
 }
 
 /// Stable key for "this rider, this trip". Coordinates are rounded to 4 decimals (~11 m) so GPS
 /// jitter between two screens still counts as the same trip.
-fn trip_fingerprint(user: Uuid, pickup: Point, dropoff: Point, stops: &[Point]) -> String {
+fn trip_fingerprint(user: Uuid, pickup: Point, dropoff: Point, stops: &[Point], promo_id: Option<Uuid>) -> String {
     let mut h = Sha256::new();
     h.update(user.as_bytes());
+    if let Some(pid) = promo_id {
+        h.update(pid.as_bytes());
+    }
     for p in std::iter::once(&pickup).chain(stops).chain(std::iter::once(&dropoff)) {
         h.update(format!("{:.4},{:.4};", p.lat, p.lng));
     }
@@ -545,11 +559,38 @@ async fn quote(
     rate_limit(&st, "quote", user, 20, 60).await?;
     let key = maps_key(&st)?;
 
-    // 0. Same rider, same trip, quote still fresh: return it instead of re-routing.
+    // 1. The pickup must be covered by an active pricing rule. Drop-offs may leave the area
+    // (airport runs). A matched rule with no active products is a different problem.
+    let pricing = crate::geo_pricing::rates_at(&st, pickup)
+        .await?
+        .ok_or(ApiError::BadRequest("outside_service_area"))?;
+    let currency = pricing.currency;
+
+    // Check the rider's best unused promo in this currency (fast indexed lookup).
+    let active_promo: Option<(Uuid, String, i64)> = sqlx::query_as(
+        "SELECT p.id, p.code, p.discount_cents::bigint
+         FROM promo_redemptions r
+         JOIN promo_codes p ON p.id = r.promo_id
+         WHERE r.user_id = $1 AND r.used_ride_id IS NULL
+           AND p.active AND p.currency = $2
+           AND (p.expires_at IS NULL OR p.expires_at > now())
+         ORDER BY p.discount_cents DESC, r.redeemed_at ASC
+         LIMIT 1",
+    )
+    .bind(user)
+    .bind(&currency)
+    .fetch_optional(&st.pool)
+    .await?;
+    let (promo_id, promo_code, promo_discount) = match active_promo {
+        Some((id, code, cents)) => (Some(id), Some(code), cents.max(0)),
+        None => (None, None, 0),
+    };
+
+    // 0. Same rider, same trip + promo, quote still fresh: return it instead of re-routing.
     let mut redis = st.redis.clone();
     let dedupe_key = format!(
         "nova:quote:trip:{}",
-        trip_fingerprint(user, req.pickup, req.dropoff, &req.stops)
+        trip_fingerprint(user, req.pickup, req.dropoff, &req.stops, promo_id)
     );
     if let Some(existing) = redis.get::<_, Option<String>>(&dedupe_key).await? {
         let quote_key = format!("nova:quote:{existing}");
@@ -563,12 +604,6 @@ async fn quote(
             }
         }
     }
-
-    // 1. The pickup must be covered by an active pricing rule. Drop-offs may leave the area
-    // (airport runs). A matched rule with no active products is a different problem.
-    let pricing = crate::geo_pricing::rates_at(&st, pickup)
-        .await?
-        .ok_or(ApiError::BadRequest("outside_service_area"))?;
 
     // 2. Prices from the place rules (zone -> city -> state -> country, most specific wins per
     // product). The surge cap is the lowest cap among all matched rules.
@@ -593,7 +628,6 @@ async fn quote(
     if rates.is_empty() {
         return Err(ApiError::BadRequest("no_products"));
     }
-    let currency = pricing.currency;
 
     // 3. Traffic-aware route: the distance and duration we price on.
     let route = google::compute_route(&st.http, key, pickup, &stops, dropoff).await?;
@@ -605,12 +639,21 @@ async fn quote(
 
     let options: Vec<FareOption> = rates
         .iter()
-        .map(|r| FareOption {
-            product_id: r.product_id.clone(),
-            name: r.name.clone(),
-            seats: r.seats,
-            description: r.description.clone(),
-            fare_cents: pricing::fare_cents(r, route.distance_meters, route.duration_seconds, surge),
+        .map(|r| {
+            let raw = pricing::fare_cents(r, route.distance_meters, route.duration_seconds, surge);
+            // Keep a minimum payable floor of 100 minor units (e.g. $1.00) when discounting so Stripe holds succeed.
+            let fare_cents = if promo_discount > 0 {
+                (raw - promo_discount).max(100.min(raw))
+            } else {
+                raw
+            };
+            FareOption {
+                product_id: r.product_id.clone(),
+                name: r.name.clone(),
+                seats: r.seats,
+                description: r.description.clone(),
+                fare_cents,
+            }
         })
         .collect();
 
@@ -629,6 +672,9 @@ async fn quote(
         polyline: route.encoded_polyline,
         options,
         geo_rules,
+        promo_id,
+        promo_code,
+        discount_cents: promo_discount,
     };
     let payload = serde_json::to_string(&stored).map_err(|_| ApiError::Internal)?;
     let _: () = redis::pipe()

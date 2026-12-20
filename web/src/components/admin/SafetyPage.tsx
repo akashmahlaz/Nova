@@ -211,7 +211,7 @@ export function SafetyPage({
 					{open.length === 1
 						? "Someone pressed SOS."
 						: `${open.length} people pressed SOS.`}{" "}
-					Call them first, then call 111 if they're in danger or don't answer.
+					Call them first, then call local emergency services if they're in danger or don't answer.
 				</div>
 			)}
 

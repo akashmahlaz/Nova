@@ -1,17 +1,26 @@
-/** One number format across the console: NZ$1,284.50, 12,480, 3.2 km, 14 min. */
+/** Locale-aware formatting across the console (uses the browser locale and server currency). */
 
 const moneyCache = new Map<string, Intl.NumberFormat>()
+const plainMoneyFmt = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-export function money(cents: number, currency = 'NZD'): string {
-  let f = moneyCache.get(currency)
+export function money(cents: number, currency?: string): string {
+  const code = currency?.trim().toUpperCase()
+  if (!code) return plainMoneyFmt.format(cents / 100)
+  let f = moneyCache.get(code)
   if (!f) {
-    f = new Intl.NumberFormat('en-NZ', { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2 })
-    moneyCache.set(currency, f)
+    try {
+      f = new Intl.NumberFormat(undefined, { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol' })
+    } catch {
+      return `${code} ${(cents / 100).toFixed(2)}`
+    }
+    moneyCache.set(code, f)
   }
-  return f.format(cents / 100)
+  const digits = f.resolvedOptions().maximumFractionDigits ?? 2
+  const divisor = 10 ** digits
+  return f.format(cents / divisor)
 }
 
-const intFmt = new Intl.NumberFormat('en-NZ')
+const intFmt = new Intl.NumberFormat(undefined)
 export const count = (n: number) => intFmt.format(n)
 
 export function km(meters: number): string {
@@ -29,10 +38,10 @@ export function bytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const dateFmt = new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' })
-const dateTimeFmt = new Intl.DateTimeFormat('en-NZ', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
-const timeFmt = new Intl.DateTimeFormat('en-NZ', { hour: 'numeric', minute: '2-digit' })
-const longDayFmt = new Intl.DateTimeFormat('en-NZ', { weekday: 'long', day: 'numeric', month: 'long' })
+const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+const dateTimeFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const longDayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
 
 export const date = (iso: string) => dateFmt.format(new Date(iso))
 export const dateTime = (iso: string) => dateTimeFmt.format(new Date(iso))

@@ -8,6 +8,7 @@ mod chat;
 mod config;
 mod dispatch;
 mod drivers;
+mod email;
 mod error;
 mod fare;
 mod geo;
@@ -22,6 +23,7 @@ mod calls;
 mod safety;
 mod admin_payments;
 mod support;
+mod queues;
 mod ratings;
 mod rides;
 mod s3;
@@ -85,8 +87,26 @@ async fn main() {
         tracing::warn!("OTP_DEV_LOG=true: OTP codes are logged, not sent. Development only.");
     }
 
+    let max_conns: u32 = std::env::var("PG_MAX_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(32)
+        .clamp(8, 200);
+    let min_conns: u32 = std::env::var("PG_MIN_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4)
+        .clamp(1, max_conns);
+    let acquire_timeout_secs: u64 = std::env::var("PG_ACQUIRE_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5)
+        .clamp(1, 120);
     let pool = PgPoolOptions::new()
-        .max_connections(10)
+        .max_connections(max_conns)
+        .min_connections(min_conns)
+        .acquire_timeout(Duration::from_secs(acquire_timeout_secs))
+        .idle_timeout(Duration::from_secs(300))
         .connect(&cfg.database_url)
         .await
         .expect("failed to connect to Postgres");
@@ -127,6 +147,9 @@ async fn main() {
         // this is the outer bound so nothing can hang a worker.
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
+            .pool_max_idle_per_host(16)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_nodelay(true)
             .build()
             .expect("failed to build HTTP client"),
         hub: hub::Hub::default(),
@@ -230,6 +253,7 @@ async fn main() {
         .merge(admin::router())
         .merge(admin_dispatch::router())
         .merge(admin_desk::router())
+        .merge(queues::router())
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http())

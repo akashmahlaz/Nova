@@ -280,7 +280,7 @@ private fun CityPickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true),
+        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
         containerColor = c.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
@@ -1138,11 +1138,45 @@ fun PendingScreen(nav: Navigator) {
                 Text("Ready to drive", fontSize = 16.sp, fontWeight = if (approved) FontWeight.Bold else FontWeight.SemiBold, color = if (approved) c.onSurface else c.onSurfaceVariant)
             }
         }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.tertiaryContainer).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            IconTile(NovaIcons.Play, NovaTheme.colors.coralBright, NovaTheme.colors.onCoralBright, size = 56.dp, radius = 18.dp, iconSize = 24.dp)
-            Column {
-                Text("While you wait", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = c.onTertiaryContainer)
-                Text("Watch the rider safety training", fontSize = 14.sp, color = c.onTertiaryContainer)
+        val context = LocalContext.current
+        val safetyCertified = remember(TrainingPrefs.revision) { TrainingPrefs.isCertified(context) }
+        Surface(
+            onClick = { nav.go(SafetyTraining) },
+            shape = RoundedCornerShape(28.dp),
+            color = if (safetyCertified) NovaTheme.colors.cta else c.tertiaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                IconTile(
+                    if (safetyCertified) NovaIcons.ShieldCheck else NovaIcons.Play,
+                    if (safetyCertified) NovaTheme.colors.onCta else NovaTheme.colors.coralBright,
+                    if (safetyCertified) NovaTheme.colors.cta else NovaTheme.colors.onCoralBright,
+                    size = 56.dp,
+                    radius = 18.dp,
+                    iconSize = 24.dp,
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (safetyCertified) "Nova Safety Certified" else "While you wait",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (safetyCertified) NovaTheme.colors.onCta else c.onTertiaryContainer,
+                    )
+                    Text(
+                        if (safetyCertified) "Completed · tap to replay training" else "Watch the rider safety training · 2 min + quiz",
+                        fontSize = 14.sp,
+                        color = if (safetyCertified) NovaTheme.colors.onCta else c.onTertiaryContainer,
+                    )
+                }
+                Icon(
+                    NovaIcons.Chev,
+                    null,
+                    tint = if (safetyCertified) NovaTheme.colors.onCta else c.onTertiaryContainer,
+                )
             }
         }
         Spacer(Modifier.weight(1f))

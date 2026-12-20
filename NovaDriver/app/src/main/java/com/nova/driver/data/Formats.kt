@@ -50,7 +50,7 @@ object Phones {
         val tm = context.getSystemService(TelephonyManager::class.java)
         return listOfNotNull(tm?.simCountryIso, tm?.networkCountryIso, Locale.getDefault().country)
             .map { it.uppercase() }
-            .firstOrNull { it.length == 2 && util.getCountryCodeForRegion(it) != 0 } ?: "NZ"
+            .firstOrNull { it.length == 2 && util.getCountryCodeForRegion(it) != 0 } ?: "US"
     }
 
     /** Emergency services for the phone's country (SIM first), for the SOS screen. */

@@ -2,6 +2,9 @@
 
 package com.nova.admin.feature
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -231,6 +234,16 @@ fun FeedbackScreen() {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val tickets = rememberLoad(pollMs = 30_000) { Api.tickets() }
+    LaunchedEffect(Unit) {
+        com.nova.admin.platform.AdminLive.events.collect { ev ->
+            if (ev is com.nova.admin.platform.AdminWsEvent.SupportTicket ||
+                ev is com.nova.admin.platform.AdminWsEvent.SupportMessage ||
+                ev is com.nova.admin.platform.AdminWsEvent.SupportStatus
+            ) {
+                tickets.refresh()
+            }
+        }
+    }
     val all = tickets.data.orEmpty()
     val open = all.filter { it.status == "open" }.sortedBy { it.updatedAt }
     val done = all.filter { it.status != "open" }.sortedByDescending { it.updatedAt }
@@ -335,6 +348,15 @@ fun FeedbackThreadScreen(key: FeedbackThread) {
     val ticket = rememberLoad(key.ticketId) { Api.tickets().firstOrNull { it.id == key.ticketId } }
     val msgs = rememberLoad(key.ticketId, pollMs = 15_000) { Api.ticketMessages(key.ticketId) }
     var reply by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(key.ticketId) {
+        com.nova.admin.platform.AdminLive.events.collect { ev ->
+            when (ev) {
+                is com.nova.admin.platform.AdminWsEvent.SupportMessage -> if (ev.ticketId == key.ticketId) msgs.refresh()
+                is com.nova.admin.platform.AdminWsEvent.SupportStatus -> if (ev.ticketId == key.ticketId) ticket.refresh()
+                else -> Unit
+            }
+        }
+    }
     val t = ticket.data
     NdPage(top = 44.dp, gap = 10.dp, bottomSpace = 40.dp, bottomBar = {
         NdBottomBar {
@@ -365,7 +387,7 @@ fun FeedbackThreadScreen(key: FeedbackThread) {
         if (list == null) CareNote("Loading the messages")
         else if (list.isEmpty()) CareNote("No messages yet.")
         list.orEmpty().forEach { m ->
-            val mine = m.senderRole == "admin"
+            val mine = m.senderRole == "support" || m.senderRole == "admin"
             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                 Column(
                     Modifier.widthIn(max = 300.dp)
@@ -506,85 +528,237 @@ fun BroadcastContent(v: BroadcastView, a: BroadcastActions) {
 
 data class QueueRow(val id: String, val name: String, val note: String)
 
-data class QueueCard(val icon: NdIconData, val title: String, val sub: String, val rows: List<QueueRow>, val foot: String?)
+data class QueueCard(val icon: NdIconData, val title: String, val sub: String, val rows: List<QueueRow>, val foot: String?, val zoneId: String? = null)
 
-data class RankLine(val title: String, val sub: String, val count: Int, val shape: NdPolygon)
+data class RankLine(val id: String, val title: String, val sub: String, val count: Int, val shape: NdPolygon)
 
-data class QueuesView(val card: QueueCard?, val ranks: List<RankLine>, val note: String?, val loading: Boolean = false)
+data class QueuesView(val cards: List<QueueCard>, val freeCard: QueueCard?, val note: String?, val loading: Boolean = false)
 
-class QueuesActions(val back: () -> Unit = {}, val open: (String) -> Unit = {})
+class QueuesActions(
+    val back: () -> Unit = {},
+    val open: (String) -> Unit = {},
+    val addZone: () -> Unit = {},
+    val deleteZone: (String, String) -> Unit = { _, _ -> },
+)
+
+private fun waitLabel(seconds: Long): String = when {
+    seconds < 60 -> "${seconds}s"
+    seconds < 3600 -> "${seconds / 60}m"
+    else -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
+}
 
 @Composable
 fun QueuesScreen() {
     val nav = LocalNavigator.current
-    val drivers = rememberLoad(pollMs = 15_000) { Api.dispatchDrivers(null, null) }
-    val list = drivers.data.orEmpty()
+    val run = rememberRunner()
+    val state = rememberLoad(pollMs = 15_000) {
+        coroutineScope {
+            val z = async { runCatching { Api.queues() }.getOrElse { emptyList() } }
+            val d = async { Api.dispatchDrivers(null, null) }
+            z.await() to d.await()
+        }
+    }
+    var showAdd by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val zones = state.data?.first.orEmpty()
+    val list = state.data?.second.orEmpty()
     val free = list.filter { it.free }
+
+    val zoneCards = zones.map { z ->
+        val kindLabel = when (z.kind) {
+            "airport" -> "Airport"
+            "station" -> "Station"
+            "event" -> "Event"
+            else -> "Taxi rank"
+        }
+        QueueCard(
+            icon = if (z.kind == "airport") NdIcons.flag else NdIcons.pin,
+            title = z.name,
+            sub = "$kindLabel · ${z.radiusM} m · ${z.drivers.size} waiting",
+            rows = z.drivers.map { d ->
+                QueueRow(
+                    id = d.driverId,
+                    name = d.name,
+                    note = listOfNotNull(d.plate, waitLabel(d.waitSeconds)).joinToString(" · "),
+                )
+            },
+            foot = if (z.drivers.isEmpty()) "No online drivers inside this zone right now" else "FIFO order · tap a driver to view profile",
+            zoneId = z.id,
+        )
+    }
+
+    val freeCard = if (state.data == null) null else QueueCard(
+        NdIcons.car, "Free now",
+        "${free.size} of ${list.size} online · ready for the next call",
+        free.take(5).map { d -> QueueRow(d.id, d.name.ifBlank { "Driver" }, listOfNotNull(d.plate, d.distanceMeters?.let(Fmt::km)).joinToString(" · ").ifBlank { d.vehicle ?: "free" }) },
+        when {
+            free.size > 5 -> "+ ${free.size - 5} more · tap a driver to see their trips"
+            free.isEmpty() -> "Nobody is free right now"
+            else -> "Tap a driver to see their trips"
+        },
+    )
+
     QueuesContent(
         QueuesView(
-            card = if (drivers.data == null) null else QueueCard(
-                NdIcons.car, "Free now",
-                "${free.size} of ${list.size} online · ready for the next call",
-                free.take(3).map { d -> QueueRow(d.id, d.name.ifBlank { "Driver" }, listOfNotNull(d.plate, d.distanceMeters?.let(Fmt::km)).joinToString(" · ").ifBlank { d.vehicle ?: "free" }) },
-                when {
-                    free.size > 3 -> "+ ${free.size - 3} more · tap a driver to see their trips"
-                    free.isEmpty() -> "Nobody is free right now"
-                    else -> "Tap a driver to see their trips"
-                },
-            ),
-            ranks = emptyList(),
-            note = "Nova doesn't know yet when a driver joins the airport or a taxi rank, so rank queues aren't shown. Everyone free right now is listed above.",
-            loading = drivers.data == null,
+            cards = zoneCards,
+            freeCard = freeCard,
+            note = if (zones.isEmpty() && state.data != null) {
+                "No airport or taxi-rank zones set up yet. Tap + Add rank to create a geofenced FIFO queue."
+            } else {
+                "Drivers automatically join a rank queue when online and idle inside its geofence, and leave when they accept a trip or drive away."
+            },
+            loading = state.data == null,
         ),
-        QueuesActions(back = nav::back, open = { nav.go(DriverProfile(it)) }),
+        QueuesActions(
+            back = nav::back,
+            open = { nav.go(DriverProfile(it)) },
+            addZone = { showAdd = true },
+            deleteZone = { id, name -> deleting = id to name },
+        ),
     )
+
+    if (showAdd) {
+        AddQueueZoneDialog(
+            busy = run.busy,
+            onDismiss = { showAdd = false },
+            onSave = { name, kind, lat, lng, radiusM ->
+                run.run("Added $name") {
+                    Api.createQueue(name, kind, lat, lng, radiusM)
+                    showAdd = false
+                    state.refresh()
+                }
+            },
+        )
+    }
+
+    deleting?.let { (id, name) ->
+        ConfirmDialog(
+            title = "Remove \"$name\"?",
+            body = "Drivers inside this zone will leave the queue.",
+            confirm = "Remove",
+            destructive = true,
+            onDismiss = { deleting = null },
+        ) {
+            deleting = null
+            run.run("Removed $name") {
+                Api.deleteQueue(id)
+                state.refresh()
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddQueueZoneDialog(
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (name: String, kind: String, lat: Double, lng: Double, radiusM: Int) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf("airport") }
+    var latText by rememberSaveable { mutableStateOf("") }
+    var lngText by rememberSaveable { mutableStateOf("") }
+    var radiusText by rememberSaveable { mutableStateOf("300") }
+
+    val lat = latText.trim().toDoubleOrNull()
+    val lng = lngText.trim().toDoubleOrNull()
+    val radius = radiusText.trim().toIntOrNull()?.coerceIn(50, 5000)
+    val valid = name.trim().isNotEmpty() && lat != null && lng != null && radius != null && lat in -85.0..85.0 && lng in -180.0..180.0
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        containerColor = Nd.bg,
+        shape = RoundedCornerShape(28.dp),
+        title = { T("New queue zone", nd(20, 1000, Nd.ink, 26)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    listOf("airport" to "Airport", "rank" to "Taxi rank", "station" to "Station", "event" to "Event").forEach { (k, label) ->
+                        NdChip(label, kind == k, { kind = k }, selBg = Nd.voltSoft, selInk = Nd.voltSoftInk)
+                    }
+                }
+                QueueField("Zone name", name, { name = it.take(80) }, "e.g. Auckland Airport Rank")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QueueField("Latitude", latText, { latText = it.take(20) }, "-37.0082", Modifier.weight(1f))
+                    QueueField("Longitude", lngText, { lngText = it.take(20) }, "174.7850", Modifier.weight(1f))
+                }
+                QueueField("Radius (metres, 50–5000)", radiusText, { radiusText = it.filter(Char::isDigit).take(4) }, "300")
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid && !busy, onClick = {
+                if (valid && lat != null && lng != null && radius != null) onSave(name.trim(), kind, lat, lng, radius)
+            }) { Text(if (busy) "Saving…" else "Create") }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun QueueField(label: String, value: String, onValue: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        T(label, nd(12, 800, Nd.inkSoft))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nd.field).padding(horizontal = 12.dp, vertical = 10.dp)) {
+            if (value.isEmpty()) T(placeholder, nd(14, 600, Nd.inkMute))
+            BasicTextField(value, onValue, Modifier.fillMaxWidth(), textStyle = nd(14, 700, Nd.ink), cursorBrush = SolidColor(Nd.coral), singleLine = true)
+        }
+    }
 }
 
 @Composable
 fun QueuesContent(v: QueuesView, a: QueuesActions) {
     NdPage(top = 44.dp, gap = 10.dp, bottomSpace = 40.dp) {
-        NdBackHeader("Queues", "Airport and taxi ranks", a.back)
-        if (v.card == null && v.loading) NdGroup { EmptyRow("Loading drivers", NdIcons.car) }
-        v.card?.let { c ->
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Nd.voltSoft).padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BlobIcon(NdShapes.cookie, 44.dp, Nd.olive, c.icon, 22.dp, Nd.bg)
-                    Column(Modifier.weight(1f)) {
-                        T(c.title, nd(17, 1000, Nd.voltSoftInk), ellipsis = true)
-                        T(c.sub, nd(12, 800, Nd.voltSoftInk), ellipsis = true)
-                    }
-                }
-                if (c.rows.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    c.rows.forEachIndexed { i, r ->
-                        val firstRow = i == 0
-                        val ink = if (firstRow) Nd.voltInk else Nd.ink
-                        Row(
-                            Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(if (firstRow) 20.dp else 12.dp))
-                                .background(if (firstRow) Nd.volt else Nd.bg).clickable(role = Role.Button) { a.open(r.id) }.padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            T("${i + 1}", nd(18, 1000, ink, wide = true), Modifier.width(28.dp))
-                            BlobText(NdShapes.puffy, 32.dp, if (firstRow) Nd.bg else Nd.voltSoft, if (firstRow) Nd.ink else Nd.voltSoftInk, initialsOf(r.name))
-                            T(r.name, nd(14, 900, ink), Modifier.weight(1f), ellipsis = true)
-                            T(r.note, nd(12, 800, ink, wide = true), ellipsis = true)
-                        }
-                    }
-                }
-                if (c.foot != null) T(c.foot, nd(12, 800, Nd.voltSoftInk), Modifier.padding(horizontal = 4.dp))
-            }
+        NdBackHeader("Queues", "Airport and taxi ranks", a.back) {
+            NdPill("Add rank", Nd.volt, Nd.voltInk, a.addZone, height = 42.dp, hPad = 14.dp, fontSize = 13)
         }
-        if (v.ranks.isNotEmpty()) NdGroup {
-            v.ranks.forEachIndexed { i, r ->
-                BadgeRow(i, v.ranks.size, r.title, r.sub, 64.dp,
-                    leading = { BlobIcon(r.shape, 44.dp, Nd.chip, NdIcons.flag, 22.dp, Nd.ink) },
-                    trailing = { if (r.count == 0) NdTag("0", Nd.redSoft, Nd.redInk) else NdTag("${r.count}", Nd.chip, Nd.ink) })
-            }
+        if (v.freeCard == null && v.loading) NdGroup { EmptyRow("Loading queues", NdIcons.car) }
+        v.cards.forEach { c ->
+            QueueCardBlock(c, a.open, onDelete = c.zoneId?.let { id -> { a.deleteZone(id, c.title) } })
+        }
+        v.freeCard?.let { c ->
+            QueueCardBlock(c, a.open, onDelete = null)
         }
         if (v.note != null) CareNote(v.note, Modifier.padding(horizontal = 4.dp))
+    }
+}
+
+@Composable
+private fun QueueCardBlock(c: QueueCard, onOpen: (String) -> Unit, onDelete: (() -> Unit)?) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Nd.voltSoft).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            BlobIcon(NdShapes.cookie, 44.dp, Nd.olive, c.icon, 22.dp, Nd.bg)
+            Column(Modifier.weight(1f)) {
+                T(c.title, nd(17, 1000, Nd.voltSoftInk), ellipsis = true)
+                T(c.sub, nd(12, 800, Nd.voltSoftInk), ellipsis = true)
+            }
+            if (onDelete != null) {
+                NdPill("Remove", Nd.bg, Nd.red, onDelete, height = 34.dp, hPad = 12.dp, fontSize = 12)
+            }
+        }
+        if (c.rows.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            c.rows.forEachIndexed { i, r ->
+                val firstRow = i == 0
+                val ink = if (firstRow) Nd.voltInk else Nd.ink
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(if (firstRow) 20.dp else 12.dp))
+                        .background(if (firstRow) Nd.volt else Nd.bg).clickable(role = Role.Button) { onOpen(r.id) }.padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    T("${i + 1}", nd(18, 1000, ink, wide = true), Modifier.width(28.dp))
+                    BlobText(NdShapes.puffy, 32.dp, if (firstRow) Nd.bg else Nd.voltSoft, if (firstRow) Nd.ink else Nd.voltSoftInk, initialsOf(r.name))
+                    T(r.name, nd(14, 900, ink), Modifier.weight(1f), ellipsis = true)
+                    T(r.note, nd(12, 800, ink, wide = true), ellipsis = true)
+                }
+            }
+        }
+        if (c.foot != null) T(c.foot, nd(12, 800, Nd.voltSoftInk), Modifier.padding(horizontal = 4.dp))
     }
 }
 
@@ -633,7 +807,6 @@ fun SettingsScreen() {
                     SettingGroup("Calls", listOf(
                         SettingRow(NdIcons.phone, "Show who's calling", "Looks up callers on this phone's calls", DeskPrefs.screenCalls) { DeskPrefs.saveScreenCalls(!DeskPrefs.screenCalls) },
                         SettingRow(NdIcons.lock, "Calls on the lock screen", if (fullScreen) "Full screen when the phone is locked" else "Tap to allow in Android settings", fullScreen) { Notifier.openFullScreenSettings(context) },
-                        SettingRow(recordIcon, "Record calls", "Off until Bhavya decides · callers would hear a notice first", DeskPrefs.recordCalls, enabled = false),
                         SettingRow(NdIcons.bell, "Loud sound for SOS", if (DeskPrefs.loudSos) "Loud for SOS, soft for the rest" else "Soft for everything", DeskPrefs.loudSos) { DeskPrefs.saveLoudSos(!DeskPrefs.loudSos) },
                     )),
                     SettingGroup("Shift", listOf(

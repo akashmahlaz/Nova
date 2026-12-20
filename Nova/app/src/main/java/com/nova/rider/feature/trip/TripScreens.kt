@@ -521,9 +521,10 @@ fun TripCompleteScreen(nav: Navigator) {
                             val code = (result.exceptionOrNull() as? com.nova.rider.data.auth.ApiException)?.code
                             if (result.isSuccess || code == "already_rated") { TripStore.forgetRide(); nav.reset(Home) }
                             else sendError = when (code) {
-                                "tip_closed" -> "Tips can be added up to 72 hours after a trip."
-                                "rating_closed" -> "This trip is too old to rate."
-                                "payments_unavailable", "no_saved_card", "card_declined", "card_needs_authentication", "payments_failed", "payment_method_not_found" ->
+                                "tip_closed", "rating_closed", "tip_too_large", "invalid_tip",
+                                "fare_below_card_minimum", "card_unavailable_here", "payment_due",
+                                "payments_unavailable", "no_saved_card", "card_declined",
+                                "card_needs_authentication", "payments_failed", "payment_method_not_found" ->
                                     com.nova.rider.data.trip.tripErrorMessage(code)
                                 else -> "Couldn't send your rating. Check your connection and try again."
                             }

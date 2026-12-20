@@ -18,6 +18,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class Scan(val category: String, val title: String) : Route
 @Serializable data object Bank : Route
 @Serializable data object Pending : Route
+@Serializable data object SafetyTraining : Route
 
 // A shift
 @Serializable data object Home : Route

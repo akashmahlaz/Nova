@@ -186,7 +186,7 @@ fun Onboard2Screen() {
         onCalls = { if (!hasRole) askCalls() },
         onAnswer = { if (!answerOk) askAnswer() },
         onAlerts = { if (!(notifOk && fullScreenOk)) askAlerts() },
-        onRecord = { run.say("Call recording stays off until Bhavya decides. Callers would hear a notice first.") },
+        onRecord = { run.say("Call recording is disabled by policy. Callers will hear a notice if enabled.") },
         onBack = { nav.back() },
         onNext = {
             when {

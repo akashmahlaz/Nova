@@ -402,7 +402,7 @@ private fun EnterNumberSheet(region: String, onDismiss: () -> Unit, onChoose: (P
     var phone by rememberSaveable { mutableStateOf("") }
     val e164 = PhoneRegions.toE164(region, phone.trim())
     val country = remember(region) { PhoneRegions.find(region) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))) {
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp).navigationBarsPadding().imePadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Enter their details", style = MaterialTheme.typography.headlineSmall)
             NovaTextField(
@@ -430,11 +430,14 @@ private fun EnterNumberSheet(region: String, onDismiss: () -> Unit, onChoose: (P
     }
 }
 
-/** The rider's own country: from their verified phone, else the SIM/network, else NZ. */
+/** The rider's own country: from their verified phone, else SIM/network, else device locale. */
 private fun homeRegion(context: Context): String {
     val util = PhoneNumberUtil.getInstance()
     val fromPhone = AuthStore.session?.user?.phone?.let { runCatching { util.getRegionCodeForNumber(util.parse(it, null)) }.getOrNull() }
-    return fromPhone?.takeIf { it != "ZZ" } ?: detectCountry(context)?.iso ?: "NZ"
+    return fromPhone?.takeIf { it != "ZZ" }
+        ?: detectCountry(context)?.iso
+        ?: java.util.Locale.getDefault().country.uppercase().takeIf { it.length == 2 }
+        ?: "US"
 }
 
 /** "+64215550123" -> "+64 21 555 0123". */

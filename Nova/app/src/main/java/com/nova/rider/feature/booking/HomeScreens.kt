@@ -121,6 +121,9 @@ import com.nova.rider.data.trip.TripFormat
 import com.nova.rider.data.trip.TripStore
 import com.nova.rider.data.trip.tripErrorMessage
 import java.util.UUID
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.nova.rider.feature.common.NovaMap
@@ -266,13 +269,16 @@ fun HomeScreen(nav: Navigator) {
 
     Box(Modifier.fillMaxSize()) {
         // Real Google map (falls back to the drawn backdrop without a MAPS_API_KEY), with the free
-        // cars around the rider from the server, refreshed every 4 s while Home is open.
+        // cars around the rider from the server, refreshed every 4 s while Home is visible.
         var cars by remember { mutableStateOf<List<com.nova.rider.data.auth.NearbyCar>>(emptyList()) }
-        LaunchedEffect(Unit) {
-            while (true) {
-                val at = TripStore.currentLocation ?: TripStore.pickup?.point
-                if (at != null) runCatching { com.nova.rider.data.auth.NovaApi.nearbyCars(at) }.onSuccess { cars = it.cars }
-                kotlinx.coroutines.delay(4_000)
+        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        LaunchedEffect(lifecycleOwner) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    val at = TripStore.currentLocation ?: TripStore.pickup?.point
+                    if (at != null) runCatching { com.nova.rider.data.auth.NovaApi.nearbyCars(at) }.onSuccess { cars = it.cars }
+                    delay(4_000)
+                }
             }
         }
         if (hasCenter) NovaMap(
@@ -290,9 +296,13 @@ fun HomeScreen(nav: Navigator) {
         LaunchedEffect(Unit) {
             // Home starts every trip: an earlier, cancelled or abandoned plan doesn't carry over.
             TripStore.startNewPlan()
-            ProfileStore.refreshIfNeeded()
-            // A request still open on the server (app was closed mid-booking): go back to following it.
-            if (TripStore.loadActiveRide()?.status == "requested") nav.go(com.nova.rider.navigation.FindingDriver)
+            kotlinx.coroutines.coroutineScope {
+                launch { ProfileStore.refreshIfNeeded() }
+                launch {
+                    // A request still open on the server (app was closed mid-booking): go back to following it.
+                    if (TripStore.loadActiveRide()?.status == "requested") nav.go(com.nova.rider.navigation.FindingDriver)
+                }
+            }
         }
 
         val user = AuthStore.session?.user
@@ -524,8 +534,7 @@ fun SearchScreen(nav: Navigator) {
     val planner = rememberRoutePlannerState()
 
     LaunchedEffect(Unit) {
-        ProfileStore.refreshIfNeeded()
-        // Open on the first empty field: destination, else an empty stop. A complete route opens on the map.
+        // Open on the first empty field immediately without waiting for network.
         val emptyStop = TripStore.stops.indexOfFirst { it == null }
         when {
             // Booking for someone: ask where to pick them up before anything else.
@@ -533,10 +542,15 @@ fun SearchScreen(nav: Navigator) {
             TripStore.dropoff == null -> planner.startEditing(RouteField.Dropoff)
             emptyStop >= 0 -> planner.startEditing(RouteField.Stop(emptyStop))
         }
-        // Pickup = most accurate current location, unless the rider already chose another place.
-        if (TripStore.pickupIsCurrentLocation) TripStore.locate(context)
-        // Nearest landmarks as suggestions before typing (one Nearby Search per position).
-        TripStore.loadNearby()
+        kotlinx.coroutines.coroutineScope {
+            launch { ProfileStore.refreshIfNeeded() }
+            launch {
+                // Pickup = most accurate current location, unless the rider already chose another place.
+                if (TripStore.pickupIsCurrentLocation) TripStore.locate(context)
+                // Nearest landmarks as suggestions before typing (one Nearby Search per position).
+                TripStore.loadNearby()
+            }
+        }
     }
     // While typing, back closes the keyboard/suggestions first; then it leaves the screen.
     BackHandler(enabled = planner.isEditing) { planner.stopEditing() }

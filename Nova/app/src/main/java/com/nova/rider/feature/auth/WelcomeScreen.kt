@@ -148,7 +148,7 @@ fun WelcomeScreen(nav: Navigator) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Kia ora.\nWhere to today?",
+                "Where to today?",
                 style = MaterialTheme.typography.headlineLarge.copy(
                     fontSize = 32.sp,
                     lineHeight = 36.sp,

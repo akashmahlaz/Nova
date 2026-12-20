@@ -182,7 +182,7 @@ fun NoShowScreen(nav: Navigator) {
 @Composable
 fun RiderCancelledScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     var progress by remember { mutableStateOf(0.38f) }
     val rider = remember { DriverStore.cancelledRider?.substringBefore(' ') ?: "The rider" }
     val scope = rememberCoroutineScope()

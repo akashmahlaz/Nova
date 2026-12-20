@@ -30,7 +30,7 @@ use axum::{
 };
 use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Sha256;
 use uuid::Uuid;
@@ -69,18 +69,40 @@ fn stripe(st: &AppState) -> Result<&StripeConfig, ApiError> {
 struct StripeError {
     code: Option<String>,
     decline_code: Option<String>,
+    message: Option<String>,
     /// The PaymentIntent Stripe created before failing (declines still create one).
     intent_id: Option<String>,
 }
 
 impl From<StripeError> for ApiError {
     fn from(e: StripeError) -> Self {
+        let msg = e.message.as_deref().unwrap_or_default().to_ascii_lowercase();
+        if msg.contains("signed up for connect") || (msg.contains("connect") && msg.contains("not enabled")) {
+            return ApiError::Unavailable("connect_not_enabled");
+        }
+        if msg.contains("return_url") || msg.contains("refresh_url") || msg.contains("valid url") {
+            return ApiError::BadRequest("payout_return_url_invalid");
+        }
+        if msg.contains("country")
+            && (msg.contains("not supported") || msg.contains("unsupported") || msg.contains("cross-border") || msg.contains("recipient"))
+        {
+            return ApiError::BadRequest("payout_country_unsupported");
+        }
         match e.code.as_deref() {
-            Some("card_declined" | "expired_card" | "incorrect_cvc" | "processing_error" | "insufficient_funds") => {
-                ApiError::Conflict("card_declined")
-            }
+            Some(
+                "card_declined"
+                | "expired_card"
+                | "incorrect_cvc"
+                | "processing_error"
+                | "insufficient_funds"
+                | "payment_method_unactivated"
+                | "payment_method_provider_decline",
+            ) => ApiError::Conflict("card_declined"),
             Some("authentication_required") => ApiError::Conflict("card_needs_authentication"),
+            Some("amount_too_small") => ApiError::BadRequest("fare_below_card_minimum"),
+            Some("currency_not_supported") => ApiError::BadRequest("card_unavailable_here"),
             Some("resource_missing") => ApiError::NotFound("payment_method_not_found"),
+            Some("country_unsupported") => ApiError::BadRequest("payout_country_unsupported"),
             _ => ApiError::Unavailable("payments_failed"),
         }
     }
@@ -93,7 +115,7 @@ async fn call(
     params: &[(String, String)],
     idempotency_key: Option<&str>,
 ) -> Result<Value, StripeError> {
-    let cfg = stripe(st).map_err(|_| StripeError { code: Some("not_configured".into()), decline_code: None, intent_id: None })?;
+    let cfg = stripe(st).map_err(|_| StripeError { code: Some("not_configured".into()), decline_code: None, message: None, intent_id: None })?;
     let mut req = st
         .http
         .request(method.clone(), format!("{API}{path}"))
@@ -105,18 +127,20 @@ async fn call(
     }
     let res = req.send().await.map_err(|e| {
         tracing::warn!(error = %e, path, "stripe unreachable");
-        StripeError { code: None, decline_code: None, intent_id: None }
+        StripeError { code: None, decline_code: None, message: None, intent_id: None }
     })?;
-    let ok = res.status().is_success();
+    let status = res.status();
+    let ok = status.is_success();
     let body: Value = res.json().await.unwrap_or(Value::Null);
     if ok {
         return Ok(body);
     }
     let err = &body["error"];
-    tracing::warn!(path, code = ?err["code"], decline = ?err["decline_code"], message = ?err["message"], "stripe error");
+    tracing::warn!(path, status = %status, code = ?err["code"], decline = ?err["decline_code"], message = ?err["message"], "stripe error");
     Err(StripeError {
         code: err["code"].as_str().map(String::from),
         decline_code: err["decline_code"].as_str().map(String::from),
+        message: err["message"].as_str().map(String::from),
         intent_id: err["payment_intent"]["id"].as_str().map(String::from),
     })
 }
@@ -125,9 +149,18 @@ fn p(k: &str, v: impl ToString) -> (String, String) {
     (k.to_string(), v.to_string())
 }
 
+/// Pure check for whether `allowed` permits `currency` (`"*"` permits any valid ISO-4217 code).
+fn currency_allowed(allowed: &[String], currency: &str) -> bool {
+    let cur = currency.trim();
+    if cur.len() != 3 || !cur.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    allowed.iter().any(|x| x == "*" || x.eq_ignore_ascii_case(cur))
+}
+
 /// Whether cards are taken in this currency.
 pub(crate) fn takes_cards(st: &AppState, currency: &str) -> bool {
-    st.cfg.stripe.as_ref().is_some_and(|c| c.currencies.iter().any(|x| x.eq_ignore_ascii_case(currency)))
+    st.cfg.stripe.as_ref().is_some_and(|c| currency_allowed(&c.currencies, currency))
 }
 
 // ---------- riders: saved cards ----------
@@ -136,14 +169,21 @@ pub(crate) fn takes_cards(st: &AppState, currency: &str) -> bool {
 struct PaymentsConfig {
     enabled: bool,
     publishable_key: Option<String>,
-    /// Lowercase ISO currencies cards work in; other areas are cash only.
+    /// True when cards are accepted in every active service-area currency (`STRIPE_CURRENCIES=*`).
+    all_currencies: bool,
+    /// Lowercase ISO currencies cards work in, or `["*"]` when all active currencies are enabled.
     currencies: Vec<String>,
 }
 
 async fn config(State(st): State<AppState>) -> Json<PaymentsConfig> {
     Json(match &st.cfg.stripe {
-        Some(c) => PaymentsConfig { enabled: true, publishable_key: Some(c.publishable_key.clone()), currencies: c.currencies.clone() },
-        None => PaymentsConfig { enabled: false, publishable_key: None, currencies: Vec::new() },
+        Some(c) => PaymentsConfig {
+            enabled: true,
+            publishable_key: Some(c.publishable_key.clone()),
+            all_currencies: c.currencies.iter().any(|x| x == "*"),
+            currencies: c.currencies.clone(),
+        },
+        None => PaymentsConfig { enabled: false, publishable_key: None, all_currencies: false, currencies: Vec::new() },
     })
 }
 
@@ -532,12 +572,20 @@ async fn charge(st: &AppState, rider: Uuid, ride: Uuid, kind: &str, amount: i64,
             p("metadata[ride_id]", ride),
             p("metadata[kind]", kind),
         ],
-        Some(&if kind == "extra" { format!("{kind}-{ride}-{row}") } else { format!("{kind}-{ride}") }),
+        // Per-attempt key so retrying a failed tip or extra charge with a different card/amount works.
+        Some(&format!("{kind}-{ride}-{row}")),
     )
     .await;
     let (status, intent, failure) = match &result {
         Ok(pi) if pi["status"] == "succeeded" => ("succeeded", pi["id"].as_str().map(String::from), None),
-        Ok(pi) => ("failed", pi["id"].as_str().map(String::from), Some("not_succeeded".to_string())),
+        Ok(pi) => {
+            // Anything else (e.g. requires_action for 3-D Secure) can't finish off-session: cancel it
+            // so we don't leave orphaned incomplete PaymentIntents in Stripe.
+            if let Some(id) = pi["id"].as_str() {
+                let _ = call(st, reqwest::Method::POST, &format!("/payment_intents/{id}/cancel"), &[], None).await;
+            }
+            ("failed", pi["id"].as_str().map(String::from), Some("not_succeeded".to_string()))
+        }
         Err(e) => ("failed", e.intent_id.clone(), e.decline_code.clone().or(e.code.clone())),
     };
     sqlx::query(
@@ -565,6 +613,15 @@ async fn charge(st: &AppState, rider: Uuid, ride: Uuid, kind: &str, amount: i64,
 /// Charges a tip on a card ride (called before the tip is recorded).
 pub(crate) async fn charge_tip(st: &AppState, rider: Uuid, ride: Uuid, amount: i64, currency: &str) -> Result<(), ApiError> {
     stripe(st)?;
+    let already: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ride_payments WHERE ride_id = $1 AND kind = 'tip' AND status = 'succeeded')",
+    )
+    .bind(ride)
+    .fetch_one(&st.pool)
+    .await?;
+    if already {
+        return Ok(());
+    }
     charge(st, rider, ride, "tip", amount, currency).await
 }
 
@@ -829,11 +886,20 @@ pub(crate) async fn correct_fare(st: &AppState, ride: Uuid, admin: Uuid, new_far
     Ok(outcome)
 }
 
-/// "$12.50" style amount for messages (two decimals; the currency code when it isn't a dollar).
+/// Human-readable fare/refund amount for notifications (handles common symbols and zero-decimal currencies).
 pub(crate) fn money(cents: i64, currency: &str) -> String {
+    let code = currency.trim().to_ascii_uppercase();
+    match code.as_str() {
+        "JPY" => return format!("¥{cents}"),
+        "KRW" => return format!("₩{cents}"),
+        _ => {}
+    }
     let v = format!("{}.{:02}", cents / 100, (cents % 100).abs());
-    match currency.to_ascii_uppercase().as_str() {
+    match code.as_str() {
         "NZD" | "AUD" | "USD" | "CAD" => format!("${v}"),
+        "INR" => format!("₹{v}"),
+        "GBP" => format!("£{v}"),
+        "EUR" => format!("€{v}"),
         other => format!("{v} {other}"),
     }
 }
@@ -1239,8 +1305,49 @@ async fn require_driver(st: &AppState, headers: &HeaderMap) -> Result<Uuid, ApiE
     Ok(user)
 }
 
+#[derive(Deserialize, Default)]
+struct OnboardReq {
+    /// Optional 2-letter ISO country code for the driver's Stripe Connect account.
+    country: Option<String>,
+}
+
+fn country_from_phone(phone: &str) -> Option<String> {
+    let number = phonenumber::parse(None, phone.trim()).ok()?;
+    let id = number.country().id()?;
+    Some(id.as_ref().to_ascii_uppercase())
+}
+
+async fn create_connect_account(
+    st: &AppState,
+    driver: Uuid,
+    email: Option<&str>,
+    country: &str,
+    platform_country: &str,
+) -> Result<Value, StripeError> {
+    let mut params = vec![
+        p("type", "express"),
+        p("country", country),
+        p("business_type", "individual"),
+        p("capabilities[transfers][requested]", "true"),
+        p("metadata[driver_id]", driver),
+    ];
+    if let Some(e) = email.filter(|e| !e.trim().is_empty()) {
+        params.push(p("email", e));
+    }
+    // Drivers in another country than the platform can only receive transfers, under
+    // Stripe's cross-border "recipient" agreement.
+    if !platform_country.is_empty() && !platform_country.eq_ignore_ascii_case(country) {
+        params.push(p("tos_acceptance[service_agreement]", "recipient"));
+    }
+    call(st, reqwest::Method::POST, "/accounts", &params, Some(&format!("account-{driver}-{country}"))).await
+}
+
 /// Starts (or resumes) Stripe Connect onboarding so the driver can be paid.
-async fn onboard(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<OnboardRes>, ApiError> {
+async fn onboard(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    body: Option<Json<OnboardReq>>,
+) -> Result<Json<OnboardRes>, ApiError> {
     let driver = require_driver(&st, &headers).await?;
     let cfg = stripe(&st)?.clone();
     let existing: Option<String> = sqlx::query_scalar("SELECT stripe_account_id FROM drivers WHERE user_id = $1")
@@ -1250,23 +1357,29 @@ async fn onboard(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<
     let account = match existing {
         Some(a) => a,
         None => {
-            let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1").bind(driver).fetch_one(&st.pool).await?;
-            let mut params = vec![
-                p("type", "express"),
-                p("country", &cfg.connect_country),
-                p("business_type", "individual"),
-                p("capabilities[transfers][requested]", "true"),
-                p("metadata[driver_id]", driver),
-            ];
-            if let Some(e) = email { params.push(p("email", e)); }
-            // Drivers in another country than the platform can only receive transfers, under
-            // Stripe's cross-border "recipient" agreement.
+            let (email, phone): (Option<String>, Option<String>) =
+                sqlx::query_as("SELECT email, phone_e164 FROM users WHERE id = $1").bind(driver).fetch_one(&st.pool).await?;
             let platform = call(&st, reqwest::Method::GET, "/account", &[], None).await?;
-            if !platform["country"].as_str().unwrap_or_default().eq_ignore_ascii_case(&cfg.connect_country) {
-                params.push(p("tos_acceptance[service_agreement]", "recipient"));
-            }
-            let a = call(&st, reqwest::Method::POST, "/accounts", &params, Some(&format!("account-{driver}"))).await?;
-            let id = a["id"].as_str().ok_or(ApiError::Unavailable("payments_failed"))?.to_string();
+            let platform_country = platform["country"].as_str().unwrap_or_default().trim().to_ascii_uppercase();
+            let requested = body
+                .and_then(|Json(b)| b.country)
+                .map(|c| c.trim().to_ascii_uppercase())
+                .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic()));
+            // Prefer explicit request -> configured STRIPE_CONNECT_COUNTRY -> phone country -> platform country.
+            let primary = requested
+                .or_else(|| cfg.connect_country.clone())
+                .or_else(|| phone.as_deref().and_then(country_from_phone))
+                .or_else(|| (!platform_country.is_empty()).then_some(platform_country.clone()))
+                .ok_or(ApiError::BadRequest("payout_country_unknown"))?;
+            let created = match create_connect_account(&st, driver, email.as_deref(), &primary, &platform_country).await {
+                Ok(a) => a,
+                Err(err) if !platform_country.is_empty() && !primary.eq_ignore_ascii_case(&platform_country) => {
+                    tracing::warn!(%driver, country = %primary, fallback = %platform_country, error = ?err, "connect account creation failed for driver country; retrying with platform country");
+                    create_connect_account(&st, driver, email.as_deref(), &platform_country, &platform_country).await?
+                }
+                Err(err) => return Err(err.into()),
+            };
+            let id = created["id"].as_str().ok_or(ApiError::Unavailable("payments_failed"))?.to_string();
             sqlx::query("UPDATE drivers SET stripe_account_id = COALESCE(stripe_account_id, $2) WHERE user_id = $1")
                 .bind(driver)
                 .bind(&id)
@@ -1275,7 +1388,7 @@ async fn onboard(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<
             id
         }
     };
-    let back = format!("{}/payouts/return", st.cfg.public_web_url);
+    let back = format!("{}/payouts/return", st.cfg.public_web_url.trim_end_matches('/'));
     let link = call(
         &st,
         reqwest::Method::POST,
@@ -1284,7 +1397,11 @@ async fn onboard(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<
         None,
     )
     .await?;
-    Ok(Json(OnboardRes { url: link["url"].as_str().unwrap_or_default().into() }))
+    let url = link["url"].as_str().unwrap_or_default().trim().to_string();
+    if !url.starts_with("http") {
+        return Err(ApiError::Unavailable("payments_failed"));
+    }
+    Ok(Json(OnboardRes { url }))
 }
 
 #[derive(Serialize)]
@@ -1507,7 +1624,8 @@ async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
 }
 
 /// Settles finished card rides still holding money and pays out earnings/tips that were waiting.
-async fn retry_pending(st: &AppState) {
+/// Returns `(attempted, succeeded)` for admin on-demand runs.
+pub(crate) async fn run_pending_payouts(st: &AppState) -> (usize, usize) {
     let rides: Vec<Uuid> = sqlx::query_scalar(
         "SELECT r.id FROM rides r
          WHERE r.status IN ('completed', 'cancelled', 'no_drivers')
@@ -1524,11 +1642,19 @@ async fn retry_pending(st: &AppState) {
     .fetch_all(&st.pool)
     .await
     .unwrap_or_default();
+    let attempted = rides.len();
+    let mut succeeded = 0usize;
     for ride in rides {
-        if let Err(e) = settle(st, ride).await {
-            tracing::warn!(%ride, error = ?e, "settlement retry failed");
+        match settle(st, ride).await {
+            Ok(()) => succeeded += 1,
+            Err(e) => tracing::warn!(%ride, error = ?e, "settlement retry failed"),
         }
     }
+    (attempted, succeeded)
+}
+
+async fn retry_pending(st: &AppState) {
+    let _ = run_pending_payouts(st).await;
 }
 
 pub fn spawn_retry_job(st: AppState) {
@@ -1551,7 +1677,22 @@ mod tests {
     fn money_reads_like_a_price() {
         assert_eq!(money(1250, "NZD"), "$12.50");
         assert_eq!(money(5, "nzd"), "$0.05");
-        assert_eq!(money(900, "INR"), "9.00 INR");
+        assert_eq!(money(900, "INR"), "₹9.00");
+        assert_eq!(money(1500, "GBP"), "£15.00");
+        assert_eq!(money(500, "JPY"), "¥500");
+        assert_eq!(money(900, "CHF"), "9.00 CHF");
+    }
+
+    #[test]
+    fn currency_allowed_supports_wildcard_and_allowlist() {
+        let all = vec!["*".to_string()];
+        assert!(currency_allowed(&all, "INR"));
+        assert!(currency_allowed(&all, "nzd"));
+        assert!(!currency_allowed(&all, ""));
+        assert!(!currency_allowed(&all, "12"));
+        let only = vec!["nzd".to_string(), "aud".to_string()];
+        assert!(currency_allowed(&only, "NZD"));
+        assert!(!currency_allowed(&only, "INR"));
     }
 
     #[test]

@@ -28,6 +28,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 // 11 Desk home -------------------------------------------------------------------------------
 
@@ -88,13 +89,24 @@ class HomeActions(
     val offline: () -> Unit = {},
 )
 
-private val homeDate = DateTimeFormatter.ofPattern("EEE d MMM", Locale("en", "NZ"))
+private val homeDate = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
 
 @Composable
 fun SwitchboardScreen() {
     val nav = LocalNavigator.current
     val context = LocalContext.current
-    val board = rememberLoad(pollMs = 10_000) { loadBoard() }
+    val board = rememberLoad(pollMs = 15_000) { loadBoard() }
+    LaunchedEffect(Unit) {
+        com.nova.admin.platform.AdminLive.events.collectLatest { ev ->
+            when (ev) {
+                is com.nova.admin.platform.AdminWsEvent.Sos,
+                is com.nova.admin.platform.AdminWsEvent.SosSafe,
+                is com.nova.admin.platform.AdminWsEvent.SupportTicket,
+                is com.nova.admin.platform.AdminWsEvent.SupportMessage,
+                is com.nova.admin.platform.AdminWsEvent.SupportStatus -> board.refresh()
+            }
+        }
+    }
     var newCall by remember { mutableStateOf(false) }
     val ringPhone = Ringing.phone
     val ringInfo = Ringing.info

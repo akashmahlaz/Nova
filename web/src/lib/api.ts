@@ -3,7 +3,7 @@ const rawEnv =
 		? (import.meta as unknown as { env?: Record<string, string> }).env
 		: undefined;
 
-const API_BASE = (
+export const API_BASE = (
 	rawEnv?.SERVER_BASE_URL ||
 	rawEnv?.VITE_API_BASE_URL ||
 	"https://api.novataxis.co.nz"
@@ -41,7 +41,7 @@ export interface AuditEntry {
 	admin_id: string;
 	admin_name: string;
 	action: string;
-	target_type: "user" | "driver" | "media" | "geo_pricing_rule" | "service_area" | "ride";
+	target_type: "user" | "driver" | "media" | "geo_pricing_rule" | "service_area" | "ride" | "promo_code";
 	target_id: string;
 	summary: string;
 	reason: string | null;
@@ -759,6 +759,12 @@ export const novaAdminApi = {
 	listMedia: () => requestJson<AdminMediaItem[]>("/v1/admin/media", {}, true),
 
 	payments: () => requestJson<AdminPayments>("/v1/admin/payments", {}, true),
+	runPayouts: () =>
+		requestJson<{ attempted: number; succeeded: number }>(
+			"/v1/admin/payments/payouts/run",
+			{ method: "POST" },
+			true,
+		),
 	retryPayment: (rideId: string) =>
 		requestJson<{ ok: boolean }>(
 			`/v1/admin/payments/${rideId}/retry`,
@@ -863,6 +869,37 @@ export const novaAdminApi = {
 		),
 	listLostItems: () =>
 		requestJson<AdminLostItem[]>("/v1/admin/lost-items", {}, true),
+	listPromos: () =>
+		requestJson<AdminPromo[]>("/v1/admin/promos", {}, true),
+	createPromo: (body: {
+		code: string;
+		title: string;
+		description: string;
+		discount_cents: number;
+		currency: string;
+		max_uses: number | null;
+		expires_at: string | null;
+	}) =>
+		requestJson<AdminPromo>(
+			"/v1/admin/promos",
+			{ method: "POST", body: JSON.stringify(body) },
+			true,
+		),
+	updatePromo: (
+		id: string,
+		body: {
+			active?: boolean;
+			title?: string;
+			description?: string;
+			max_uses?: number | null;
+			expires_at?: string | null;
+		},
+	) =>
+		requestJson<AdminPromo>(
+			`/v1/admin/promos/${id}`,
+			{ method: "PATCH", body: JSON.stringify(body) },
+			true,
+		),
 
 	reviewMedia: (
 		id: string,
@@ -1107,5 +1144,20 @@ export interface AdminLostItem {
 	item_kind: string;
 	description: string;
 	status: string;
+	created_at: string;
+}
+
+export interface AdminPromo {
+	id: string;
+	code: string;
+	title: string;
+	description: string;
+	discount_cents: number;
+	currency: string;
+	max_uses: number | null;
+	uses_count: number;
+	rides_used: number;
+	active: boolean;
+	expires_at: string | null;
 	created_at: string;
 }

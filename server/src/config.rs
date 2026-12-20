@@ -65,11 +65,12 @@ pub struct StripeConfig {
     pub publishable_key: String,
     /// `whsec_...`, verifies `POST /v1/payments/webhook`.
     pub webhook_secret: Option<String>,
-    /// Lowercase ISO currencies cards are taken in (the Stripe account's markets), e.g. ["nzd"].
-    /// Areas in other currencies stay cash only.
+    /// Lowercase ISO-4217 currencies cards are taken in, or `["*"]` to accept cards in every
+    /// active service-area currency (Stripe handles multi-currency presentment & settlement FX).
     pub currencies: Vec<String>,
-    /// Country new driver payout accounts are created in (Stripe Connect), e.g. "NZ".
-    pub connect_country: String,
+    /// Optional override for Stripe Connect driver payout country (ISO-2). When unset, the
+    /// server detects the driver's country from onboarding input, phone code, or Stripe platform.
+    pub connect_country: Option<String>,
 }
 
 #[derive(Clone)]
@@ -186,13 +187,10 @@ impl Config {
                     secret_key,
                     publishable_key,
                     webhook_secret: optional("STRIPE_WEBHOOK_SECRET"),
-                    currencies: optional("STRIPE_CURRENCIES")
-                        .unwrap_or_else(|| "nzd".into())
-                        .split(',')
-                        .map(|c| c.trim().to_ascii_lowercase())
-                        .filter(|c| c.len() == 3)
-                        .collect(),
-                    connect_country: optional("STRIPE_CONNECT_COUNTRY").unwrap_or_else(|| "NZ".into()),
+                    currencies: parse_stripe_currencies(optional("STRIPE_CURRENCIES")),
+                    connect_country: optional("STRIPE_CONNECT_COUNTRY")
+                        .map(|c| c.trim().to_ascii_uppercase())
+                        .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic())),
                 }),
                 _ => None,
             },
@@ -203,6 +201,27 @@ impl Config {
                 turn_password: optional("TURN_PASSWORD"),
             },
         })
+    }
+}
+
+fn parse_stripe_currencies(raw: Option<String>) -> Vec<String> {
+    let Some(raw) = raw else {
+        return vec!["*".into()];
+    };
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let code = part.trim().to_ascii_lowercase();
+        if code == "*" || code == "all" {
+            return vec!["*".into()];
+        }
+        if code.len() == 3 && code.bytes().all(|b| b.is_ascii_alphabetic()) && !out.contains(&code) {
+            out.push(code);
+        }
+    }
+    if out.is_empty() {
+        vec!["*".into()]
+    } else {
+        out
     }
 }
 

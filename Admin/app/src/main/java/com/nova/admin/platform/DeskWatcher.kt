@@ -33,9 +33,39 @@ object DeskWatcher {
     fun alertIfUnassigned(rideId: String, on: Boolean) { if (on) { alertUnassigned += rideId; watched += rideId } else alertUnassigned -= rideId }
     fun alertsIfUnassigned(rideId: String) = rideId in alertUnassigned
 
+    private var liveJob: Job? = null
+
     fun start(context: Context) {
-        if (job?.isActive == true) return
         val app = context.applicationContext
+        AdminLive.start()
+        if (liveJob?.isActive != true) {
+            liveJob = scope.launch {
+                AdminLive.events.collect { ev ->
+                    when (ev) {
+                        is AdminWsEvent.Sos -> runCatching {
+                            val open = Api.sos()
+                            open.filter { it.id !in seenSos }.forEach { Notifier.showSos(app, it); seenSos += it.id }
+                        }
+                        is AdminWsEvent.SupportTicket -> Notifier.showDeskAlert(
+                            app, "support-${ev.ticketId}",
+                            ev.subject.ifBlank { "New support request" },
+                            ev.body.ifBlank { "A rider opened a support chat." },
+                            "feedback", ev.ticketId,
+                        )
+                        is AdminWsEvent.SupportMessage -> if (ev.senderRole == "user") {
+                            Notifier.showDeskAlert(
+                                app, "support-msg-${ev.ticketId}",
+                                "New support message",
+                                ev.body.ifBlank { "New message from rider." },
+                                "feedback", ev.ticketId,
+                            )
+                        }
+                        else -> {}
+                    }
+                }
+            }
+        }
+        if (job?.isActive == true) return
         job = scope.launch {
             while (isActive) {
                 if (SessionStore.session != null && Net.online) {
@@ -66,5 +96,5 @@ object DeskWatcher {
         }
     }
 
-    fun stop() { job?.cancel(); job = null }
+    fun stop() { job?.cancel(); job = null; liveJob?.cancel(); liveJob = null; AdminLive.stop() }
 }

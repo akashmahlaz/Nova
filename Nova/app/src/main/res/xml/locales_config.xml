@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+    <locale android:name="en-NZ" />
+    <locale android:name="mi" />
+    <locale android:name="hi" />
+    <locale android:name="pa" />
+    <locale android:name="zh-Hans" />
+    <locale android:name="es" />
+    <locale android:name="fr" />
+</locale-config>

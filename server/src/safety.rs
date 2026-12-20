@@ -83,6 +83,15 @@ async fn sos(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<Sos
     .execute(&st.pool)
     .await?;
     tracing::error!(incident = %id, %user, role, ride = ?ride, lat, lng, "SOS pressed");
+    st.hub.broadcast_admins(serde_json::json!({
+        "type": "sos",
+        "id": id,
+        "user_id": user,
+        "role": role,
+        "ride_id": ride,
+        "lat": lat,
+        "lng": lng,
+    }));
     crate::push::notify_admins(
         &st, crate::push::DESK_SOS, format!("SOS from a {role}"),
         if ride.is_some() { "Pressed during a trip. Open Nova Desk now.".into() } else { "Open Nova Desk now.".into() },
@@ -98,6 +107,7 @@ async fn sos_safe(State(st): State<AppState>, headers: HeaderMap, Path(id): Path
         .bind(user)
         .execute(&st.pool)
         .await?;
+    st.hub.broadcast_admins(serde_json::json!({ "type": "sos_safe", "id": id }));
     tracing::warn!(incident = %id, %user, "SOS marked safe by the user");
     Ok(StatusCode::NO_CONTENT)
 }

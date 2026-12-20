@@ -343,6 +343,50 @@ object Api {
         )
 
     suspend fun broadcasts(): List<Broadcast> = get("/v1/admin/broadcasts", ListSerializer(Broadcast.serializer()))
+
+    // ---------- airport & taxi-rank queues ----------
+
+    @Serializable
+    data class QueueDriver(
+        @kotlinx.serialization.SerialName("driver_id") val driverId: String,
+        val name: String,
+        val plate: String? = null,
+        val vehicle: String? = null,
+        val position: Int,
+        @kotlinx.serialization.SerialName("joined_at") val joinedAt: String,
+        @kotlinx.serialization.SerialName("wait_seconds") val waitSeconds: Long,
+    )
+
+    @Serializable
+    data class QueueZone(
+        val id: String,
+        val name: String,
+        val kind: String,
+        val lat: Double,
+        val lng: Double,
+        @kotlinx.serialization.SerialName("radius_m") val radiusM: Int,
+        val drivers: List<QueueDriver> = emptyList(),
+    )
+
+    suspend fun queues(): List<QueueZone> = get("/v1/admin/queues", ListSerializer(QueueZone.serializer()))
+
+    suspend fun createQueue(name: String, kind: String, lat: Double, lng: Double, radiusM: Int): QueueZone =
+        json.decodeFromString(
+            QueueZone.serializer(),
+            raw(
+                "POST", "/v1/admin/queues",
+                buildJsonObject {
+                    put("name", name)
+                    put("kind", kind)
+                    put("lat", lat)
+                    put("lng", lng)
+                    put("radius_m", radiusM)
+                }.toString(),
+                true,
+            ),
+        )
+
+    suspend fun deleteQueue(id: String) = sendNoContent("DELETE", "/v1/admin/queues/$id", null)
 }
 
 /** A short, human sentence for an error code, for snackbars and inline errors. */

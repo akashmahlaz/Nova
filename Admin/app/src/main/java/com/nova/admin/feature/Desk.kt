@@ -32,6 +32,7 @@ import com.nova.admin.ui.theme.scheme
 import com.nova.admin.ui.theme.type
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 internal fun AdminRide.isLive() = status in listOf("accepted", "arriving", "in_progress")
@@ -51,14 +52,15 @@ internal data class DeskBoard(
     val openTickets: Int,
 )
 
-internal suspend fun loadBoard(): DeskBoard {
-    val rides = Api.rides()
-    val drivers = runCatching { Api.dispatchDrivers(null, null) }.getOrDefault(emptyList())
-    val sos = runCatching { Api.sos() }.getOrDefault(emptyList())
-    val calls = runCatching { Api.calls(limit = 100) }.getOrDefault(emptyList())
-    val pending = runCatching { Api.drivers().count { it.status == "pending" } }.getOrDefault(0)
-    val tickets = runCatching { Api.tickets().count { it.status == "open" } }.getOrDefault(0)
-    return DeskBoard(rides, drivers.count { it.free }, drivers.size, sos, calls, pending, tickets)
+internal suspend fun loadBoard(): DeskBoard = kotlinx.coroutines.coroutineScope {
+    val rides = async { Api.rides() }
+    val drivers = async { runCatching { Api.dispatchDrivers(null, null) }.getOrDefault(emptyList()) }
+    val sos = async { runCatching { Api.sos() }.getOrDefault(emptyList()) }
+    val calls = async { runCatching { Api.calls(limit = 100) }.getOrDefault(emptyList()) }
+    val pending = async { runCatching { Api.drivers().count { it.status == "pending" } }.getOrDefault(0) }
+    val tickets = async { runCatching { Api.tickets().count { it.status == "open" } }.getOrDefault(0) }
+    val d = drivers.await()
+    DeskBoard(rides.await(), d.count { it.free }, d.size, sos.await(), calls.await(), pending.await(), tickets.await())
 }
 
 /** Missed calls nobody has called back yet (no later outbound call to that number). */

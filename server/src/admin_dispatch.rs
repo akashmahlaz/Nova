@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::{
     admin::{audit, require_admin},
-    auth::canonical_phone,
+    admin_desk::{admin_phone_region, desk_phone},
     dispatch,
     drivers::{self, ONLINE_KEY},
     error::{is_unique_violation, ApiError},
@@ -48,15 +48,10 @@ fn clean(text: &str, max: usize) -> String {
     text.trim().chars().take(max).collect()
 }
 
-/// A caller's number as E.164. Numbers without a country code are read as New Zealand numbers,
-/// which is how the office will type them ("021 123 4567").
-fn caller_phone(raw: &str) -> Option<String> {
-    canonical_phone(raw).or_else(|| {
-        let number = phonenumber::parse(Some(phonenumber::country::Id::NZ), raw.trim()).ok()?;
-        number
-            .is_valid()
-            .then(|| number.format().mode(phonenumber::Mode::E164).to_string())
-    })
+/// A caller's number as E.164. International numbers parse directly; local numbers without a `+`
+/// prefix use the calling admin's phone region when available.
+fn caller_phone(raw: &str, default_region: Option<phonenumber::country::Id>) -> Option<String> {
+    desk_phone(raw, default_region)
 }
 
 // ---------- drivers to choose from ----------
@@ -242,7 +237,8 @@ async fn create(
     if passenger_name.is_empty() {
         return Err(ApiError::BadRequest("invalid_passenger_name"));
     }
-    let passenger_phone = caller_phone(&req.passenger_phone).ok_or(ApiError::BadRequest("invalid_phone"))?;
+    let region = admin_phone_region(&st, admin.id).await;
+    let passenger_phone = caller_phone(&req.passenger_phone, region).ok_or(ApiError::BadRequest("invalid_phone"))?;
     let note = req.note.as_deref().map(|n| clean(n, 500)).filter(|n| !n.is_empty());
 
     let now = Utc::now();
@@ -444,10 +440,12 @@ mod tests {
     use super::caller_phone;
 
     #[test]
-    fn reads_local_nz_numbers() {
-        assert_eq!(caller_phone("021 123 4567").as_deref(), Some("+64211234567"));
-        assert_eq!(caller_phone("+64 21 123 4567").as_deref(), Some("+64211234567"));
-        assert_eq!(caller_phone("+61 412 345 678").as_deref(), Some("+61412345678"));
-        assert_eq!(caller_phone("12").as_deref(), None);
+    fn reads_international_and_local_numbers() {
+        assert_eq!(caller_phone("+91 98765 43210", None).as_deref(), Some("+919876543210"));
+        assert_eq!(caller_phone("+64 21 123 4567", None).as_deref(), Some("+64211234567"));
+        assert_eq!(caller_phone("+61 412 345 678", None).as_deref(), Some("+61412345678"));
+        assert_eq!(caller_phone("021 123 4567", Some(phonenumber::country::Id::NZ)).as_deref(), Some("+64211234567"));
+        assert_eq!(caller_phone("98765 43210", Some(phonenumber::country::Id::IN)).as_deref(), Some("+919876543210"));
+        assert_eq!(caller_phone("12", None).as_deref(), None);
     }
 }

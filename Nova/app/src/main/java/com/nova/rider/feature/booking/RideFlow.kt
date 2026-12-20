@@ -273,7 +273,8 @@ fun RideOptionsScreen(nav: Navigator) {
                     }
                 }
                 if (payments.loaded && quote != null && !cardHere) {
-                    Text(tripErrorMessage("card_unavailable_here"), style = MaterialTheme.typography.bodyMedium, color = c.error)
+                    val code = if (!payments.cardsEnabled) "payments_unavailable" else "card_unavailable_here"
+                    Text(tripErrorMessage(code), style = MaterialTheme.typography.bodyMedium, color = c.error)
                 }
                 TripStore.passenger?.let { p ->
                     InputChip(

@@ -184,10 +184,22 @@ async fn access_token(st: &AppState) -> Option<String> {
         "iat": iat,
         "exp": iat + 3600,
     });
-    let key = EncodingKey::from_rsa_pem(account.private_key.as_bytes()).ok()?;
-    let assertion = jsonwebtoken::encode(&Header::new(Algorithm::RS256), &claims, &key).ok()?;
+    let key = match EncodingKey::from_rsa_pem(account.private_key.as_bytes()) {
+        Ok(k) => k,
+        Err(e) => {
+            tracing::warn!(error = %e, "FCM service account private_key PEM parse failed");
+            return None;
+        }
+    };
+    let assertion = match jsonwebtoken::encode(&Header::new(Algorithm::RS256), &claims, &key) {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::warn!(error = %e, "FCM JWT assertion signing failed");
+            return None;
+        }
+    };
 
-    let resp = st
+    let resp = match st
         .http
         .post("https://oauth2.googleapis.com/token")
         .form(&[
@@ -196,9 +208,17 @@ async fn access_token(st: &AppState) -> Option<String> {
         ])
         .send()
         .await
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(error = %e, "FCM OAuth2 token request network error");
+            return None;
+        }
+    };
     if !resp.status().is_success() {
-        tracing::warn!(status = %resp.status(), "FCM token exchange failed");
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        tracing::warn!(%status, body = %body, "FCM token exchange failed");
         return None;
     }
     let body: serde_json::Value = resp.json().await.ok()?;
@@ -224,7 +244,32 @@ enum SendOutcome {
     Failed,
 }
 
+/// Per-event/entity Android notification tag so distinct alerts (e.g. two different driver
+/// applications or a support ticket + driver submission) do not overwrite each other in the shade,
+/// while repeat updates for the same ride or driver still coalesce cleanly.
+fn notification_tag(project: &str, channel: &str, data: &[(String, String)]) -> String {
+    let find = |key: &str| {
+        data.iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.is_empty())
+    };
+    let event = find("event");
+    let entity = find("driver_id")
+        .or_else(|| find("ride_id"))
+        .or_else(|| find("ticket_id"))
+        .or_else(|| find("incident_id"))
+        .or_else(|| find("lost_item_id"));
+    match (event, entity) {
+        (Some(ev), Some(id)) => format!("{project}:{channel}:{ev}:{id}"),
+        (None, Some(id)) => format!("{project}:{channel}:{id}"),
+        (Some(ev), None) => format!("{project}:{channel}:{ev}"),
+        (None, None) => format!("{project}:{channel}"),
+    }
+}
+
 fn message_body(project: &str, token: &str, channel: &str, title: &str, body: &str, data: &[(String, String)]) -> serde_json::Value {
+    let tag = notification_tag(project, channel, data);
     let data: serde_json::Map<String, serde_json::Value> = data
         .iter()
         .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
@@ -238,8 +283,7 @@ fn message_body(project: &str, token: &str, channel: &str, title: &str, body: &s
                 "priority": "HIGH",
                 "notification": {
                     "channel_id": channel,
-                    // One notification per event, not per token; FCM collapses identical tags.
-                    "tag": format!("{project}:{channel}"),
+                    "tag": tag,
                 },
             },
         }
@@ -248,26 +292,41 @@ fn message_body(project: &str, token: &str, channel: &str, title: &str, body: &s
 
 async fn send_one(st: &AppState, project: &str, token: &str, channel: &str, title: &str, body: &str, data: &[(String, String)]) -> SendOutcome {
     let Some(access) = access_token(st).await else {
+        tracing::warn!(channel, "FCM send aborted: could not obtain OAuth2 access token");
         return SendOutcome::Failed;
     };
     let url = format!("https://fcm.googleapis.com/v1/projects/{project}/messages:send");
-    let resp = st
+    let resp = match st
         .http
         .post(&url)
         .bearer_auth(&access)
         .json(&message_body(project, token, channel, title, body, data))
         .send()
-        .await;
-    let Ok(resp) = resp else { return SendOutcome::Failed };
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(channel, error = %e, "FCM HTTP send network error");
+            return SendOutcome::Failed;
+        }
+    };
     match resp.status().as_u16() {
-        200..=299 => SendOutcome::Sent,
+        200..=299 => {
+            tracing::info!(channel, title, "FCM push delivered");
+            SendOutcome::Sent
+        }
         401 => {
+            let text = resp.text().await.unwrap_or_default();
+            tracing::warn!(channel, error = %text, "FCM 401 unauthorized; clearing cached access token");
             // Access token was revoked/expired early: drop the cache so the next send mints one.
             let mut redis = st.redis.clone();
             let _: Result<(), _> = redis::cmd("DEL").arg(TOKEN_KEY).query_async(&mut redis).await;
             SendOutcome::Failed
         }
-        404 => SendOutcome::Stale,
+        404 => {
+            tracing::warn!(channel, "FCM 404 token unregistered; pruning");
+            SendOutcome::Stale
+        }
         status @ (400 | 403) => {
             let text = resp.text().await.unwrap_or_default();
             tracing::warn!(status, error = %text, "FCM rejected token; pruning");
@@ -313,12 +372,17 @@ pub fn notify_admins(st: &AppState, channel: &'static str, title: String, body: 
     let st = st.clone();
     tokio::spawn(async move {
         if !is_configured(&st) {
+            tracing::warn!(channel, "notify_admins skipped: FCM service account not configured");
             return;
         }
         let admins: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE role = 'admin' AND deactivated_at IS NULL")
             .fetch_all(&st.pool)
             .await
             .unwrap_or_default();
+        if admins.is_empty() {
+            tracing::warn!(channel, "notify_admins skipped: no active admin users found in DB");
+            return;
+        }
         for admin in admins {
             deliver_on(&st, admin, "admin", channel, &title, &body, data.clone()).await;
         }
@@ -335,6 +399,7 @@ pub async fn deliver_on(st: &AppState, user: uuid::Uuid, audience: &str, channel
         .filter(|p| !p.is_empty())
         .unwrap_or(account.project_id);
     if project.is_empty() {
+        tracing::warn!(%user, audience, channel, "FCM push skipped: empty project_id");
         return;
     }
     let key = bucket(audience, &user.to_string());
@@ -344,6 +409,10 @@ pub async fn deliver_on(st: &AppState, user: uuid::Uuid, audience: &str, channel
         .query_async(&mut redis)
         .await
         .unwrap_or_default();
+    if tokens.is_empty() {
+        tracing::warn!(%user, audience, channel, title, "FCM push skipped: no registered device tokens in Redis");
+        return;
+    }
     for token in tokens {
         match send_one(st, &project, &token, channel, title, body, &data).await {
             SendOutcome::Sent => {}

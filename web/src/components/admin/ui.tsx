@@ -7,7 +7,7 @@ import { Button as SdkButton } from '@ui-sdk/react/button'
 import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from '@ui-sdk/react/dialog'
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from '@ui-sdk/react/drawer'
 import { SegmentedControl, SegmentedControlItem } from '@ui-sdk/react/segmented-control'
-import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast } from '@ui-sdk/react/toast'
+import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast as sdkToast } from '@ui-sdk/react/toast'
 import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItemIndicator, MenuTrigger } from '@ui-sdk/react/menu'
 import {
   Check,
@@ -465,8 +465,14 @@ export function ConfirmAction({
 // ---------- feedback ----------
 
 export const notify = {
-  done: (title: string, description?: string) => toast.success(title, { description }),
-  failed: (title: string, description?: string) => toast.error(title, { description }),
+  done: (title: string, description?: string) => sdkToast.success(title, { description }),
+  failed: (title: string, description?: string) => sdkToast.error(title, { description }),
+}
+
+export function toast(title: string, tone: 'good' | 'bad' | 'info' = 'good') {
+  if (tone === 'bad') sdkToast.error(title)
+  else if (tone === 'info') sdkToast.info(title)
+  else sdkToast.success(title)
 }
 
 export function Toasts() {

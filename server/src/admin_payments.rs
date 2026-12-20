@@ -30,6 +30,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/v1/admin/payments", get(summary))
+        .route("/v1/admin/payments/payouts/run", post(run_payouts))
         .route("/v1/admin/payments/{ride}/retry", post(retry))
         .route("/v1/admin/payments/{ride}/refund", post(refund))
         .route("/v1/admin/rides/{ride}/fare", post(correct_fare))
@@ -185,6 +186,26 @@ async fn summary(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<
         None => Vec::new(),
     };
     Ok(Json(Summary { stripe_enabled: st.cfg.stripe.is_some(), totals, balance, trips, drivers }))
+}
+
+/// `POST /v1/admin/payments/payouts/run`: immediately settles held rides and sends all pending driver transfers.
+async fn run_payouts(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<serde_json::Value>, ApiError> {
+    let admin = require_admin(&st, &headers).await?;
+    if st.cfg.stripe.is_none() {
+        return Err(ApiError::Unavailable("payments_unavailable"));
+    }
+    let (attempted, succeeded) = crate::payments::run_pending_payouts(&st).await;
+    audit(
+        &st,
+        admin.id,
+        "payouts.run",
+        "user",
+        admin.id,
+        &format!("Ran pending payouts: {succeeded}/{attempted} settled"),
+        None,
+    )
+    .await;
+    Ok(Json(serde_json::json!({ "attempted": attempted, "succeeded": succeeded })))
 }
 
 async fn retry(State(st): State<AppState>, headers: HeaderMap, Path(ride): Path<Uuid>) -> Result<Json<serde_json::Value>, ApiError> {

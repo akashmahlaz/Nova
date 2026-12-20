@@ -285,7 +285,7 @@ fun CallScreen(nav: Navigator) {
             "closed" -> "Calls are only open while your driver is assigned."
             else -> "Call ended"
         }
-        com.nova.rider.data.calls.RideCall.Phase.Idle -> if (!callable) "You can call once a driver accepts" else ""
+        com.nova.rider.data.calls.RideCall.Phase.Idle -> if (callableRide == null) "You can call once a driver accepts" else ""
     }
     val ring = rememberInfiniteTransition(label = "ring")
     val t by ring.animateFloat(0f, 1f, infiniteRepeatable(tween(2000, easing = LinearEasing), RepeatMode.Restart), label = "t")
@@ -384,7 +384,7 @@ private fun CallToggle(label: String, icon: androidx.compose.ui.graphics.vector.
 fun ShareTripScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
     val context = androidx.compose.ui.platform.LocalContext.current
-    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     val ride = TripStore.ride
     // The ride's public live-tracking link (opens Nova if installed, the web page otherwise).
@@ -497,7 +497,7 @@ fun ShareTripScreen(nav: Navigator) {
 @Composable
 fun CancelRideScreen(nav: Navigator) {
     val c = MaterialTheme.colorScheme
-    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     val reasons = listOf("Driver is taking too long", "I changed my plans", "Booked by mistake", "Driver asked me to cancel", "Something else")
     var reason by rememberSaveable { mutableIntStateOf(-1) }

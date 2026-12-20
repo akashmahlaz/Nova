@@ -306,21 +306,15 @@ fun SignInScreen() {
         T("Use the work email Nova Taxis invited.", pIntro)
         EmailField(SignInDraft.email, { SignInDraft.email = it }, ::send)
         NdButton(
-            "Continue with passkey",
-            { run.say("Passkeys aren't switched on for Nova yet. Use the email code.") },
-            Modifier.fillMaxWidth(), radius = 20.dp, icon = NdIcons.fingerprint,
-        )
-        NdDivider("or")
-        NdButton(
             "Email me a 6-digit code", ::send, Modifier.fillMaxWidth(),
-            kind = Btn.Tonal, height = 56.dp, radius = 20.dp, fontSize = 16, icon = NdIcons.mail, busy = run.busy,
+            height = 56.dp, radius = 20.dp, fontSize = 16, icon = NdIcons.mail, busy = run.busy,
         )
         NdSection {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                 BlobIcon(NdShapes.gem, 44.dp, Nd.indigoSoft, NdIcons.shield, 22.dp, Nd.indigoInk)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    T("New phone? An owner approves it.", nd(14, 700, Nd.ink, 19))
-                    T("Bhavya gets a request the first time you sign in on a new phone. Riders' numbers stay safe if a phone is lost.", nd(13, 600, Nd.inkSoft, 18))
+                    T("Admin access only", nd(14, 700, Nd.ink, 19))
+                    T("Only invited Nova Taxis admins can sign in. Sessions can automatically end when your shift finishes.", nd(13, 600, Nd.inkSoft, 18))
                 }
             }
         }
@@ -337,7 +331,7 @@ fun InviteScreen() {
     val email = SignInDraft.email.trim().lowercase()
     var editing by rememberSaveable { mutableStateOf(email.isEmpty()) }
     fun accept() {
-        if (!SignInDraft.valid) { editing = true; run.say("Type the work email Bhavya invited"); return }
+        if (!SignInDraft.valid) { editing = true; run.say("Type your invited Nova work email"); return }
         run.run { Api.sendCode("email", email); nav.go(Verify("email", email)) }
     }
     NdPage(
@@ -352,13 +346,13 @@ fun InviteScreen() {
         Stage(390.dp, 300.dp, Modifier.bleed(16.dp)) {
             Art { guideCircle(195f, 150f, 120f) }
             Blob(NdShapes.puffy, 160.dp, Nd.coralSoft, Modifier.at(115.dp, 70.dp).ndSpin())
-            Blob(NdShapes.cookie, 96.dp, Nd.coral, Modifier.at(147.dp, 102.dp).semantics { contentDescription = "BS" }) {
-                T("BS", nd(32.64, 900, Nd.white))
+            Blob(NdShapes.cookie, 96.dp, Nd.coral, Modifier.at(147.dp, 102.dp).semantics { contentDescription = "Nova" }) {
+                T("N", nd(36.0, 900, Nd.white))
             }
             BlobIcon(NdShapes.gem, 52.dp, Nd.volt, NdIcons.mail, 24.dp, Nd.voltInk, modifier = Modifier.at(236.dp, 96.dp).ndFloat())
             BlobIcon(NdShapes.flower, 52.dp, Nd.indigoSoft, NdIcons.headset, 24.dp, Nd.indigoInk, modifier = Modifier.at(92.dp, 190.dp).ndFloat(second = true))
         }
-        T("Bhavya invited you to Nova Desk", nd(34, 1000, Nd.ink, 38, -1))
+        T("You're invited to Nova Desk", nd(34, 1000, Nd.ink, 38, -1))
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             NdRow(
                 "Role: Dispatcher", "Take calls, book trips, send drivers",

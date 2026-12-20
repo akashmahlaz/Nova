@@ -10,30 +10,42 @@ import java.time.format.DateTimeFormatter
 import java.util.Currency
 import java.util.Locale
 
-/** Formatting in New Zealand style, in the phone's time zone. */
+/** Formatting in the device's locale and time zone, with dynamic ISO-4217 currencies. */
 object Fmt {
-    private val nz = Locale.forLanguageTag("en-NZ")
-    private val time = DateTimeFormatter.ofPattern("h:mm a", nz)
-    private val dayTime = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", nz)
-    private val day = DateTimeFormatter.ofPattern("EEE d MMM", nz)
+    private fun locale(): Locale = Locale.getDefault()
+    private fun timeFmt() = DateTimeFormatter.ofPattern("h:mm a", locale())
+    private fun dayTimeFmt() = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", locale())
+    private fun dayFmt() = DateTimeFormatter.ofPattern("EEE d MMM", locale())
 
-    fun money(cents: Long, currency: String = "NZD"): String {
-        val f = NumberFormat.getCurrencyInstance(nz)
-        runCatching { f.currency = Currency.getInstance(currency) }
-        f.maximumFractionDigits = if (cents % 100 == 0L) 0 else 2
-        f.minimumFractionDigits = f.maximumFractionDigits
-        return f.format(cents / 100.0).replace("NZ$", "$")
+    /** ISO-4217 currency code for the device locale (used only before server currency arrives). */
+    fun localCurrencyCode(): String =
+        runCatching { NumberFormat.getCurrencyInstance(locale()).currency?.currencyCode }.getOrNull() ?: "USD"
+
+    fun money(cents: Long, currency: String = ""): String {
+        val code = currency.trim().uppercase().ifBlank { localCurrencyCode() }
+        val cur = runCatching { Currency.getInstance(code) }.getOrNull()
+            ?: return "$code ${"%.2f".format(cents / 100.0)}"
+        val digits = cur.defaultFractionDigits.coerceAtLeast(0)
+        var divisor = 1L
+        repeat(digits) { divisor *= 10L }
+        val showFraction = digits > 0 && (cents % divisor != 0L)
+        val f = NumberFormat.getCurrencyInstance(locale()).apply {
+            this.currency = cur
+            maximumFractionDigits = if (showFraction) digits else 0
+            minimumFractionDigits = maximumFractionDigits
+        }
+        return f.format(cents.toDouble() / divisor.toDouble())
     }
 
     fun instant(iso: String?): Instant? = iso?.let { runCatching { Instant.parse(it) }.getOrNull() }
     private fun zoned(iso: String?): ZonedDateTime? = instant(iso)?.atZone(ZoneId.systemDefault())
 
-    fun time(iso: String?): String = zoned(iso)?.format(time)?.lowercase(nz)?.replace(" ", " ")?.uppercase(nz) ?: ""
-    fun day(iso: String?): String = zoned(iso)?.format(day) ?: ""
+    fun time(iso: String?): String = zoned(iso)?.format(timeFmt())?.uppercase(locale()) ?: ""
+    fun day(iso: String?): String = zoned(iso)?.format(dayFmt()) ?: ""
 
     fun dayTime(iso: String?): String {
         val z = zoned(iso) ?: return ""
-        return if (z.toLocalDate() == LocalDate.now()) "Today ${z.format(time)}" else z.format(dayTime)
+        return if (z.toLocalDate() == LocalDate.now()) "Today ${z.format(timeFmt())}" else z.format(dayTimeFmt())
     }
 
     fun ago(iso: String?): String {
@@ -54,30 +66,14 @@ object Fmt {
     fun km(meters: Long): String = if (meters < 1000) "$meters m" else "%.1f km".format(meters / 1000.0)
     fun mins(seconds: Long): String = "${(seconds + 59) / 60} min"
 
-    /** "+64215550142" -> "021 555 0142", landlines "+6443801000" -> "04 380 1000". */
-    fun phone(e164: String?): String {
-        if (e164.isNullOrBlank()) return ""
-        if (!e164.startsWith("+64")) return e164
-        val n = "0" + e164.removePrefix("+64")
-        return when {
-            n.startsWith("02") && n.length >= 9 -> "${n.take(3)} ${n.drop(3).take(3)} ${n.drop(6)}"
-            n.length == 9 -> "${n.take(2)} ${n.drop(2).take(3)} ${n.drop(5)}"
-            else -> n
-        }
-    }
+    /** Displays an international E.164 phone number without assuming any single country. */
+    fun phone(e164: String?): String = e164?.trim().orEmpty()
 
-    fun isLandline(e164: String?): Boolean = e164 != null && e164.startsWith("+64") && !e164.startsWith("+642")
+    /** Landline detection cannot be assumed globally from a single country prefix. */
+    fun isLandline(@Suppress("UNUSED_PARAMETER") e164: String?): Boolean = false
 
-    /** Best-effort NZ number to E.164, for searching and dialing. Server does the real check. */
-    fun toE164(input: String): String {
-        val d = input.filter { it.isDigit() || it == '+' }
-        return when {
-            d.startsWith("+") -> d
-            d.startsWith("64") -> "+$d"
-            d.startsWith("0") -> "+64" + d.drop(1)
-            else -> d
-        }
-    }
+    /** Cleans a phone number for searching and dialing; server validates E.164 with libphonenumber. */
+    fun toE164(input: String): String = input.filter { it.isDigit() || it == '+' }
 
     fun initials(name: String): String =
         name.split(' ', '-').filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "?" }
@@ -96,5 +92,5 @@ object Fmt {
         else -> s.replace('_', ' ')
     }
 
-    fun shortId(id: String): String = "NV-" + id.filter { it.isLetterOrDigit() }.take(6).uppercase(nz)
+    fun shortId(id: String): String = "NV-" + id.filter { it.isLetterOrDigit() }.take(6).uppercase(Locale.ROOT)
 }

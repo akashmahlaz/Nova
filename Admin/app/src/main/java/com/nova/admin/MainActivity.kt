@@ -59,16 +59,20 @@ object PendingRoute {
         when (intent.getStringExtra("event")) {
             "sos" -> return Sos(intent.getStringExtra("incident_id"))
             "no_drivers" -> return intent.getStringExtra("ride_id")?.let { TripLive(it) }
+            "driver_submitted" -> return intent.getStringExtra("driver_id")?.takeIf { it.isNotBlank() }?.let { DriverProfile(it) } ?: Approvals
             "support_ticket" -> return Inbox
+            "lost_item" -> return LostProperty
         }
         return when (intent.getStringExtra(Notifier.EXTRA_ROUTE)) {
             "incoming" -> phone?.let { Incoming(it) }
             "trip" -> id?.let { TripLive(it) }
             "sos" -> Sos(id)
+            "driver" -> id?.takeIf { it.isNotBlank() }?.let { DriverProfile(it) } ?: Approvals
             "calls" -> Calls
             "approvals" -> Approvals
             "feedback" -> Feedback
             "inbox" -> Inbox
+            "lost_property" -> LostProperty
             "draft" -> if (CallDraft.active) CallSheet else Desk
             else -> null
         }
@@ -104,17 +108,60 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun ensureLocalNetworkAccess(): Boolean {
+    if (!BuildConfig.DEBUG) return true
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var granted by remember {
+        mutableStateOf(
+            androidx.core.content.ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_LOCAL_NETWORK") ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted = it }
+    LaunchedEffect(Unit) {
+        if (!granted) launcher.launch("android.permission.ACCESS_LOCAL_NETWORK")
+    }
+    return granted
+}
+
+@Composable
+private fun EnsureNotificationPermission(signedIn: Boolean) {
+    if (!signedIn || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) {}
+    LaunchedEffect(signedIn) {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            launcher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
+
+@Composable
 fun DeskApp() {
     val backStack = rememberNavBackStack(Splash)
     val nav = remember(backStack) { Navigator(backStack) }
     val snack = remember { SnackbarHostState() }
     val context = androidx.compose.ui.platform.LocalContext.current
     val signedIn = SessionStore.session != null
+    val localNetReady = ensureLocalNetworkAccess()
+    EnsureNotificationPermission(signedIn)
 
     // Signed out anywhere (expired refresh, sign-out, shift end): back to Welcome.
-    LaunchedEffect(signedIn) {
-        if (signedIn) { DeskWatcher.start(context.applicationContext); com.nova.admin.platform.DeskPush.registerCurrentToken() }
-        else { DeskWatcher.stop(); val c = nav.current; if (c != null && c !is Splash) nav.reset(Welcome) }
+    LaunchedEffect(signedIn, localNetReady) {
+        if (signedIn) {
+            DeskWatcher.start(context.applicationContext)
+            if (localNetReady) com.nova.admin.platform.DeskPush.registerCurrentToken()
+        } else {
+            DeskWatcher.stop()
+            val c = nav.current
+            if (c != null && c !is Splash) nav.reset(Welcome)
+        }
     }
     // Deep links from notifications, the bubble and shared text, once signed in and set up.
     val pending = PendingRoute.route

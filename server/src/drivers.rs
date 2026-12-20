@@ -538,6 +538,7 @@ pub(crate) async fn drop_presence(st: &AppState, driver: Uuid) {
         pipe.cmd("SREM").arg(cell_key(cell)).arg(driver.to_string()).ignore();
     }
     let _: Result<(), _> = pipe.query_async(&mut redis).await;
+    crate::queues::leave_all(st, driver).await;
 }
 
 /// Ends a driver's open shift (offline, suspended, signed out of the driver role).
@@ -879,6 +880,76 @@ async fn submit(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<D
             .await?;
         }
         tracing::info!(%user, auto_approved = auto, "driver application submitted");
+
+        let first_name = me.user.first_name.trim();
+        let greeting_name = if first_name.is_empty() { "Driver" } else { first_name };
+        let full_name = format!("{} {}", me.user.first_name.trim(), me.user.last_name.trim())
+            .trim()
+            .to_string();
+        let full_name = if full_name.is_empty() { "New driver".to_string() } else { full_name };
+        let vehicle_summary = me.vehicle.as_ref().map(|v| {
+            format!("{} {} {} {} · {}", v.year, v.color, v.make, v.model, v.plate)
+        });
+        let doc_count = me
+            .documents
+            .iter()
+            .filter(|d| matches!(d.status.as_deref(), Some("uploaded" | "verified")))
+            .count();
+
+        if auto {
+            crate::account::notify(
+                &st,
+                user,
+                "driver",
+                "account",
+                "driver_approved",
+                &format!("Welcome to Nova, {greeting_name}!"),
+                "You're officially approved to drive. Open Nova Driver and go online whenever you're ready.",
+                None,
+            )
+            .await;
+            crate::email::spawn_driver_approved_welcome(
+                &st,
+                me.user.email.clone(),
+                greeting_name,
+                vehicle_summary.as_deref(),
+            );
+        } else {
+            let admin_body = match (&vehicle_summary, driver.city.as_deref().filter(|c| !c.trim().is_empty())) {
+                (Some(v), Some(city)) => format!("{v} · {city} — ready for review."),
+                (Some(v), None) => format!("{v} — ready for review."),
+                (None, Some(city)) => format!("{city} — ready for review."),
+                (None, None) => "All required documents uploaded and ready for review.".to_string(),
+            };
+            crate::push::notify_admins(
+                &st,
+                crate::push::DESK,
+                format!("New driver application: {full_name}"),
+                admin_body,
+                vec![
+                    ("event".into(), "driver_submitted".into()),
+                    ("driver_id".into(), user.to_string()),
+                ],
+            );
+            crate::account::notify(
+                &st,
+                user,
+                "driver",
+                "account",
+                "driver_submitted",
+                &format!("Application received, {greeting_name}"),
+                "Thanks for applying to drive with Nova. Our team is reviewing your documents and will notify you as soon as you're approved.",
+                None,
+            )
+            .await;
+            crate::email::spawn_driver_application_received(
+                &st,
+                me.user.email.clone(),
+                greeting_name,
+                vehicle_summary.as_deref(),
+                doc_count,
+            );
+        }
     }
     Ok(Json(load_me(&st, user).await?))
 }
@@ -1303,6 +1374,7 @@ async fn go_online(State(st): State<AppState>, headers: HeaderMap, Json(at): Jso
     }
     record_position(&st, driver, &at, true).await?;
     shift_started(&st, driver).await;
+    crate::queues::sync_driver(&st, driver, at.lat, at.lng, true).await;
     tracing::info!(%driver, "driver online");
     // Rides already waiting nearby get a chance at this driver right away.
     dispatch::wake_all(&st);
@@ -1356,7 +1428,8 @@ pub(crate) async fn ingest_location(st: &AppState, driver: Uuid, at: LatLng) -> 
     if online {
         shift_seen(st, driver).await;
     }
-    track(st, driver, &at).await;
+    let on_trip = track(st, driver, &at).await;
+    crate::queues::sync_driver(st, driver, at.lat, at.lng, online && !on_trip).await;
     Ok(online)
 }
 
@@ -1368,7 +1441,7 @@ type ActiveRide = (Uuid, Uuid, Option<Uuid>, String);
 /// The fix is map-matched onto the live route first (see `geo::matcher`): riders see the car on
 /// the road it is driving, not wherever the phone's GPS drifted to. Off-route fixes (a car park,
 /// a wrong turn) are kept where they really are, so the map never lies about the car's position.
-async fn track(st: &AppState, driver: Uuid, at: &LatLng) {
+async fn track(st: &AppState, driver: Uuid, at: &LatLng) -> bool {
     // Reaching the destination ends the destination filter, as on Uber.
     let _ = sqlx::query(
         "UPDATE drivers SET destination = NULL, destination_name = NULL, destination_set_at = NULL
@@ -1390,10 +1463,10 @@ async fn track(st: &AppState, driver: Uuid, at: &LatLng) {
     .await;
     let (ride, rider, passenger, status) = match ride {
         Ok(Some(row)) => row,
-        Ok(None) => return,
+        Ok(None) => return false,
         Err(err) => {
             tracing::warn!(error = ?err, %driver, "could not load the active ride for a location ping");
-            return;
+            return false;
         }
     };
 
@@ -1424,6 +1497,7 @@ async fn track(st: &AppState, driver: Uuid, at: &LatLng) {
     for user in std::iter::once(rider).chain(passenger) {
         st.hub.send(user, event.clone());
     }
+    true
 }
 
 /// The fix pulled onto the live route to the next stop, when one is cached and the car is within
@@ -1759,6 +1833,7 @@ async fn accept(State(st): State<AppState>, headers: HeaderMap, Path(offer): Pat
         return Err(ApiError::Conflict("ride_unavailable"));
     }
     tx.commit().await?;
+    crate::queues::leave_all(&st, driver).await;
     st.dispatch.wake(ride);
     tracing::info!(%ride, %driver, "ride accepted");
 

@@ -9,6 +9,7 @@ object PushChannels {
     const val RIDER = "nova_rider_updates"
     const val MESSAGES = "nova_rider_messages"
     const val CALLS = "nova_rider_calls"
+    const val LIVE_TRIP = "nova_rider_live_trip"
 
     /** True while the app is on screen (set by MainActivity). */
     @Volatile var appVisible: Boolean = false
@@ -20,6 +21,14 @@ object PushChannels {
                 NotificationChannel(RIDER, "Trip & account updates", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Driver arrival, trip status, receipts, and account alerts."
                     enableVibration(true)
+                },
+            )
+        }
+        if (manager.getNotificationChannel(LIVE_TRIP) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(LIVE_TRIP, "Live trip progress", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "Ongoing progress bar for your active Nova ride."
+                    setSound(null, null)
                 },
             )
         }

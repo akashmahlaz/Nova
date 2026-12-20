@@ -126,7 +126,7 @@ async fn rate(
     if req.tip_cents > t.fare_cents * TIP_MAX_SHARE_OF_FARE {
         return Err(ApiError::BadRequest("tip_too_large"));
     }
-    if !t.can_rate {
+    if !t.can_rate && !(req.tip_cents > 0 && t.can_tip) {
         return Err(ApiError::Conflict("rating_closed"));
     }
     let rated: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ride_ratings WHERE ride_id = $1 AND rater_role = $2)")
@@ -134,11 +134,13 @@ async fn rate(
         .bind(t.role)
         .fetch_one(&st.pool)
         .await?;
-    if rated {
+    let tip_only = rated && t.role == "rider" && req.tip_cents > 0 && t.tip_cents == 0 && t.can_tip;
+    if rated && !tip_only {
         return Err(ApiError::Conflict("already_rated"));
     }
     // Real money: the tip is charged to the payer's saved card before it's recorded (cash rides
-    // too, like Uber's in-app tips). Stripe's idempotency key stops a double charge.
+    // too, like Uber's in-app tips). `charge_tip` checks for an already-succeeded tip payment so
+    // it can't double-charge.
     if req.tip_cents > 0 {
         if !crate::payments::takes_cards(&st, &t.currency) {
             return Err(ApiError::Unavailable("payments_unavailable"));
@@ -147,28 +149,30 @@ async fn rate(
     }
 
     let mut tx = st.pool.begin().await?;
-    let inserted = sqlx::query(
-        "INSERT INTO ride_ratings (ride_id, rater_role, rater_id, ratee_id, stars, comment)
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
-    )
-    .bind(id)
-    .bind(t.role)
-    .bind(user)
-    .bind(t.ratee)
-    .bind(req.stars)
-    .bind(&comment)
-    .execute(&mut *tx)
-    .await?;
-    if inserted.rows_affected() == 0 {
-        return Err(ApiError::Conflict("already_rated"));
-    }
-    for tag in &tags {
-        sqlx::query("INSERT INTO ride_rating_tags (ride_id, rater_role, tag) VALUES ($1, $2, $3)")
-            .bind(id)
-            .bind(t.role)
-            .bind(tag)
-            .execute(&mut *tx)
-            .await?;
+    if !tip_only {
+        let inserted = sqlx::query(
+            "INSERT INTO ride_ratings (ride_id, rater_role, rater_id, ratee_id, stars, comment)
+             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+        )
+        .bind(id)
+        .bind(t.role)
+        .bind(user)
+        .bind(t.ratee)
+        .bind(req.stars)
+        .bind(&comment)
+        .execute(&mut *tx)
+        .await?;
+        if inserted.rows_affected() == 0 {
+            return Err(ApiError::Conflict("already_rated"));
+        }
+        for tag in &tags {
+            sqlx::query("INSERT INTO ride_rating_tags (ride_id, rater_role, tag) VALUES ($1, $2, $3)")
+                .bind(id)
+                .bind(t.role)
+                .bind(tag)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     if req.tip_cents > 0 {
         sqlx::query(
@@ -190,6 +194,18 @@ async fn rate(
                 tracing::warn!(ride = %id, error = ?e, "tip transfer failed; the retry job will try again");
             }
         });
+        let tip_label = crate::payments::money(req.tip_cents, &t.currency);
+        crate::account::notify(
+            &st,
+            t.driver,
+            "driver",
+            "trip",
+            "tip_received",
+            &format!("You received a {tip_label} tip"),
+            "100% of your tip goes directly to your earnings.",
+            Some(id),
+        )
+        .await;
         st.hub.send(t.driver, json!({ "type": "tip", "ride_id": id, "tip_cents": req.tip_cents, "currency": t.currency }));
     }
     Ok(Json(RatingRes { stars: req.stars, tags, comment, tip_cents: req.tip_cents, currency: t.currency }))
