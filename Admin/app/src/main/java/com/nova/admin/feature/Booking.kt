@@ -65,6 +65,7 @@ import com.nova.admin.platform.DeskWatcher
 import com.nova.admin.platform.InCall
 import com.nova.admin.platform.Net
 import com.nova.admin.platform.Phone
+import com.nova.admin.ui.AdminDriversMap
 import com.nova.admin.ui.components.rememberRunner
 import com.nova.admin.ui.nd.*
 import java.time.Instant
@@ -301,7 +302,8 @@ fun PickupContent(
     onUsual: (String) -> Unit = {},
 ) {
     NdPage(top = 44.dp, gap = 12.dp, bottomSpace = 24.dp) {
-        NdCallBar(name, clock, live, onEnd, onBack = onBack)
+        if (live) NdCallBar(name, clock, live, onEnd, onBack = onBack)
+        else NdBackHeader(if (isPickup) "Pickup" else "Drop-off", "$name · Step 2 of 3", onBack)
         T(if (isPickup) "Where are you, $first?" else "Where are you going?", nd(28, 1000, Nd.ink, 32, -.5), Modifier.padding(top = 4.dp))
         val field = RoundedCornerShape(18.dp)
         Row(
@@ -440,6 +442,7 @@ data class SheetView(
 
 /** What the call sheet's buttons do. */
 class SheetActions(
+    val onBack: () -> Unit = {},
     val onEnd: () -> Unit = {},
     val onPickup: () -> Unit = {},
     val onDropoff: () -> Unit = {},
@@ -500,6 +503,7 @@ fun CallSheetScreen() {
             ready = ready, busy = run.busy,
         ),
         SheetActions(
+            onBack = { nav.back() },
             onEnd = hangUp,
             onPickup = { nav.go(Pickup("pickup")) },
             onDropoff = { nav.go(Pickup("dropoff")) },
@@ -565,7 +569,8 @@ fun CallSheetContent(v: SheetView, a: SheetActions) {
             Modifier.fillMaxSize().ndTop(8.dp).verticalScroll(rememberScrollState()).align(Alignment.TopCenter).widthIn(max = 560.dp)
                 .padding(start = 16.dp, end = 16.dp, bottom = 120.dp),
         ) {
-            NdCallBar(v.name, v.clock, v.live, a.onEnd, big = true)
+            if (v.live) NdCallBar(v.name, v.clock, v.live, a.onEnd, big = true)
+            else NdBackHeader("Booking details", "${v.name} · Step 2 of 3", a.onBack)
             VSpace(16.dp)
             Row(Modifier.fillMaxWidth().height(32.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 T(if (v.first.isNotBlank()) "New trip for ${v.first}" else "New trip", nd(24, 1000, Nd.ink, 30, -.3), Modifier.weight(1f), ellipsis = true)
@@ -888,13 +893,22 @@ fun DispatchScreen() {
     var fallback by rememberSaveable { mutableStateOf(true) }
     fun send(driverId: String?, everyone: Boolean) = run.run(onError = { e -> if ((e as? ApiException)?.code?.startsWith("quote") == true) { d.quote = null; nav.backToOrReplace(CallSheet) } }) {
         val q = d.quote ?: error("The price ran out. Check the trip again.")
+        val fullNote = buildString {
+            val sender = d.bookedByName.trim()
+            val raw = d.note.trim()
+            if (sender.isNotBlank() && !raw.contains("Booked by", ignoreCase = true)) {
+                append("Booked by $sender")
+                if (raw.isNotBlank()) append(" · ")
+            }
+            append(raw)
+        }.ifBlank { null }
         val res = Api.dispatch(
             DispatchRequest(
                 quoteId = q.quoteId, productId = option.productId,
                 pickupName = pickup.name, pickupAddress = pickup.address,
                 dropoffName = d.dropoff!!.name, dropoffAddress = d.dropoff!!.address,
                 passengerName = d.callerName.ifBlank { "Caller" }, passengerPhone = Fmt.toE164(d.callerPhone),
-                scheduledAt = d.scheduledAt?.toInstant()?.toString(), note = d.note.ifBlank { null },
+                scheduledAt = d.scheduledAt?.toInstant()?.toString(), note = fullNote,
                 driverId = driverId, fallback = everyone, wheelchair = d.wheelchair,
             ),
         )
@@ -923,6 +937,8 @@ fun DispatchScreen() {
         fallback = fallback,
         busy = run.busy,
         spot = ::mapSpot,
+        pickupLat = pickup.lat,
+        pickupLng = pickup.lng,
         onBack = { nav.back() },
         onPick = { chosen = it.id },
         onFallback = { fallback = !fallback },
@@ -948,6 +964,8 @@ fun DispatchContent(
     fallback: Boolean,
     busy: Boolean,
     spot: (DispatchDriver) -> Offset,
+    pickupLat: Double? = null,
+    pickupLng: Double? = null,
     onBack: () -> Unit = {},
     onPick: (DispatchDriver) -> Unit = {},
     onFallback: () -> Unit = {},
@@ -992,7 +1010,15 @@ fun DispatchContent(
                 }
             }
             VSpace(12.dp)
-            DriverMap(drivers, picked, spot, Modifier.padding(horizontal = 16.dp))
+            AdminDriversMap(
+                drivers = drivers,
+                pickupLat = pickupLat,
+                pickupLng = pickupLng,
+                selectedDriverId = picked?.id,
+                onSelectDriver = onPick,
+                height = 240.dp,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
             VSpace(14.dp)
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 var all by remember { mutableStateOf(false) }
@@ -1286,7 +1312,8 @@ fun ConfirmContent(
             }
         },
     ) {
-        NdCallBar(name, clock, live, onEnd)
+        if (live) NdCallBar(name, clock, live, onEnd)
+        else NdBackHeader("Booking sent", name, onEnd)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ok) BlobIcon(NdShapes.burst, 52.dp, Nd.volt, NdIcons.check, 26.dp, Nd.voltInk)
             else Blob(NdShapes.burst, 52.dp, Nd.field, Modifier.ndSpin())

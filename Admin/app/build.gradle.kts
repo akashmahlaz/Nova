@@ -47,6 +47,14 @@ val devApiBaseUrl: String = ((findProperty("nova.api.dev.url") as String?)
 val novaVersionCode: Int = (findProperty("nova.versionCode") as String?)?.toInt() ?: 1
 val novaVersionName: String = (findProperty("nova.versionName") as String?) ?: "1.0"
 
+// Google Maps API key: reads Admin/local.properties first, then falls back to ../Nova/local.properties.
+val mapsApiKey: String = localProps.getProperty("MAPS_API_KEY")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: run {
+        val sibling = rootProject.file("../Nova/local.properties")
+        if (sibling.exists()) Properties().apply { sibling.inputStream().use { load(it) } }.getProperty("MAPS_API_KEY")?.trim()
+        else null
+    }.orEmpty()
+
 android {
     namespace = "com.nova.admin"
     compileSdk {
@@ -59,6 +67,8 @@ android {
         targetSdk = 37
         versionCode = novaVersionCode
         versionName = novaVersionName
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
+        buildConfigField("boolean", "MAPS_ENABLED", "${mapsApiKey.isNotBlank()}")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -127,6 +137,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.google.maps.compose)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     testImplementation(libs.junit)

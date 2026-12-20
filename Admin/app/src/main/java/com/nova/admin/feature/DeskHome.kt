@@ -109,7 +109,6 @@ fun SwitchboardScreen() {
             }
         }
     }
-    var newCall by remember { mutableStateOf(false) }
     val ringPhone = Ringing.phone
     val ringInfo = Ringing.info
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -150,7 +149,7 @@ fun SwitchboardScreen() {
                 when (hero) {
                     is HomeHero.Ringing -> ringPhone?.let { p -> answerCall(context, p, caller.data ?: ringInfo, "") { nav.go(it) } }
                     is HomeHero.OnCall -> nav.go(if (hero.dropped) CallDropped else CallSheet)
-                    HomeHero.Idle -> newCall = true
+                    HomeHero.Idle -> { CallDraft.reset(); nav.go(StartBooking) }
                 }
             },
             second = {
@@ -166,11 +165,6 @@ fun SwitchboardScreen() {
             retry = { board.refresh() },
         ),
     )
-    if (newCall) NewCallDialog(onDismiss = { newCall = false }) { phone, name ->
-        newCall = false
-        Notifier.clearIncomingCall(context)
-        nav.go(Incoming(phone, name))
-    }
 }
 
 /** The hero for a ringing call, from what Nova knows about the number. */

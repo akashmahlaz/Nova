@@ -76,6 +76,12 @@ pub struct DispatchDriver {
     products: Vec<String>,
     /// Straight-line distance to the pickup, when both are known.
     distance_meters: Option<i32>,
+    /// Latest known position of the driver (Redis live fix, or latest ride trail point).
+    lat: Option<f64>,
+    lng: Option<f64>,
+    heading: Option<f64>,
+    /// Active ride ID if currently on a trip.
+    active_ride_id: Option<Uuid>,
     /// On a trip right now.
     on_trip: bool,
     /// Deciding another offer right now.
@@ -93,11 +99,14 @@ struct DriverRow {
     plate: Option<String>,
     wheelchair_accessible: bool,
     products: Vec<String>,
+    active_ride_id: Option<Uuid>,
     on_trip: bool,
     deciding: bool,
+    track_lat: Option<f64>,
+    track_lng: Option<f64>,
 }
 
-/// Approved drivers whose app is online now, nearest to the pickup first.
+/// Approved drivers who are online or currently on an active trip, nearest to the pickup first.
 async fn drivers_for_dispatch(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -111,32 +120,58 @@ async fn drivers_for_dispatch(
 
     let mut redis = st.redis.clone();
     let members: Vec<String> = redis::cmd("ZRANGE").arg(ONLINE_KEY).arg(0).arg(-1).query_async(&mut redis).await?;
-    let ids: Vec<Uuid> = members.iter().filter_map(|m| Uuid::parse_str(m).ok()).collect();
-    if ids.is_empty() {
+    let redis_ids: Vec<Uuid> = members.iter().filter_map(|m| Uuid::parse_str(m).ok()).collect();
+
+    // Include approved drivers on an active trip or with an open recent shift so a brief
+    // heartbeat gap (e.g. background navigation) or going offline-for-new-offers mid-trip
+    // never hides an active driver from the admin map and Drivers screen.
+    let db_active_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT d.user_id
+         FROM drivers d
+         WHERE d.status = 'approved'
+           AND (
+             EXISTS (SELECT 1 FROM rides r WHERE r.driver_id = d.user_id AND r.status IN ('accepted', 'arriving', 'in_progress'))
+             OR EXISTS (SELECT 1 FROM driver_shifts s WHERE s.driver_id = d.user_id AND s.ended_at IS NULL
+                        AND s.last_seen_at > now() - make_interval(mins => $1))
+           )",
+    )
+    .bind(drivers::QUIET_OFFLINE_MINS)
+    .fetch_all(&st.pool)
+    .await?;
+
+    let db_set: std::collections::HashSet<Uuid> = db_active_ids.iter().copied().collect();
+    let mut candidate_ids: Vec<Uuid> = Vec::with_capacity(redis_ids.len() + db_active_ids.len());
+    let mut seen_union: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+    for id in redis_ids.into_iter().chain(db_active_ids.into_iter()) {
+        if seen_union.insert(id) {
+            candidate_ids.push(id);
+        }
+    }
+    if candidate_ids.is_empty() {
         return Ok(Json(Vec::new()));
     }
+
     let mut check = redis::pipe();
-    for id in &ids {
+    for id in &candidate_ids {
         check.cmd("EXISTS").arg(drivers::seen_key(*id));
         check.cmd("GET").arg(drivers::loc_key(*id));
     }
     let replies: Vec<redis::Value> = check.query_async(&mut redis).await?;
-    let mut live: Vec<(Uuid, Option<i32>)> = Vec::new();
-    for (i, id) in ids.iter().enumerate() {
+    let mut live: Vec<(Uuid, Option<(f64, f64)>, Option<f64>)> = Vec::new();
+    for (i, id) in candidate_ids.iter().enumerate() {
         let alive: bool = redis::from_redis_value(replies[i * 2].clone()).unwrap_or(false);
-        if !alive {
+        if !alive && !db_set.contains(id) {
             continue;
         }
         let raw: Option<String> = redis::from_redis_value(replies[i * 2 + 1].clone()).unwrap_or(None);
-        let distance = match (pickup, raw.as_deref().and_then(drivers::lat_lng_of)) {
-            (Some(p), Some(at)) => Some(drivers::haversine_m(p, at).round() as i32),
-            _ => None,
-        };
-        live.push((*id, distance));
+        let pos = raw.as_deref().and_then(drivers::lat_lng_of);
+        let heading = raw.as_deref().and_then(drivers::heading_of);
+        live.push((*id, pos, heading));
     }
-    live.sort_by_key(|(_, d)| d.unwrap_or(i32::MAX));
-    live.truncate(MAX_DRIVERS);
-    let live_ids: Vec<Uuid> = live.iter().map(|(id, _)| *id).collect();
+    if live.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let live_ids: Vec<Uuid> = live.iter().map(|(id, _, _)| *id).collect();
 
     let rows = sqlx::query_as::<_, DriverRow>(
         "SELECT d.user_id AS id, trim(concat(u.first_name, ' ', u.last_name)) AS name, u.phone_e164 AS phone,
@@ -144,8 +179,18 @@ async fn drivers_for_dispatch(
                 v.plate, COALESCE(v.wheelchair_accessible, false) AS wheelchair_accessible,
                 COALESCE((SELECT array_agg(dp.product_id ORDER BY dp.product_id) FROM driver_products dp
                           WHERE dp.driver_id = d.user_id AND dp.enabled), '{}') AS products,
+                (SELECT r.id FROM rides r WHERE r.driver_id = d.user_id AND r.status IN ('accepted', 'arriving', 'in_progress')
+                 ORDER BY r.created_at DESC LIMIT 1) AS active_ride_id,
                 EXISTS (SELECT 1 FROM rides r WHERE r.driver_id = d.user_id AND r.status IN ('accepted', 'arriving', 'in_progress')) AS on_trip,
-                EXISTS (SELECT 1 FROM ride_offers o WHERE o.driver_id = d.user_id AND o.response IS NULL AND o.expires_at > now()) AS deciding
+                EXISTS (SELECT 1 FROM ride_offers o WHERE o.driver_id = d.user_id AND o.response IS NULL AND o.expires_at > now()) AS deciding,
+                (SELECT ST_Y(t.location::geometry) FROM ride_track_points t
+                 JOIN rides r2 ON r2.id = t.ride_id
+                 WHERE r2.driver_id = d.user_id AND r2.status IN ('accepted', 'arriving', 'in_progress')
+                 ORDER BY t.recorded_at DESC LIMIT 1) AS track_lat,
+                (SELECT ST_X(t.location::geometry) FROM ride_track_points t
+                 JOIN rides r2 ON r2.id = t.ride_id
+                 WHERE r2.driver_id = d.user_id AND r2.status IN ('accepted', 'arriving', 'in_progress')
+                 ORDER BY t.recorded_at DESC LIMIT 1) AS track_lng
          FROM drivers d
          JOIN users u ON u.id = d.user_id AND u.deletion_requested_at IS NULL
          LEFT JOIN vehicles v ON v.driver_id = d.user_id AND v.active
@@ -155,10 +200,15 @@ async fn drivers_for_dispatch(
     .fetch_all(&st.pool)
     .await?;
 
-    let out = live
+    let mut out: Vec<DispatchDriver> = live
         .into_iter()
-        .filter_map(|(id, distance)| {
+        .filter_map(|(id, pos, heading)| {
             let r = rows.iter().find(|r| r.id == id)?;
+            let resolved_pos = pos.or_else(|| r.track_lat.zip(r.track_lng));
+            let distance = match (pickup, resolved_pos) {
+                (Some(p), Some(at)) => Some(drivers::haversine_m(p, at).round() as i32),
+                _ => None,
+            };
             let can_take = r.vehicle.is_some()
                 && q.product_id.as_deref().is_none_or(|p| r.products.iter().any(|x| x == p));
             Some(DispatchDriver {
@@ -170,12 +220,18 @@ async fn drivers_for_dispatch(
                 wheelchair_accessible: r.wheelchair_accessible,
                 products: r.products.clone(),
                 distance_meters: distance,
+                lat: resolved_pos.map(|p| p.0),
+                lng: resolved_pos.map(|p| p.1),
+                heading,
+                active_ride_id: r.active_ride_id,
                 on_trip: r.on_trip,
                 deciding: r.deciding,
                 can_take,
             })
         })
         .collect();
+    out.sort_by_key(|d| d.distance_meters.unwrap_or(i32::MAX));
+    out.truncate(MAX_DRIVERS);
     Ok(Json(out))
 }
 

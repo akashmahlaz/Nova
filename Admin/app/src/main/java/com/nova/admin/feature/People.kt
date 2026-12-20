@@ -44,6 +44,7 @@ import com.nova.admin.data.*
 import com.nova.admin.navigation.*
 import com.nova.admin.platform.ContactPicker
 import com.nova.admin.platform.Phone
+import com.nova.admin.ui.AdminDriversMap
 import com.nova.admin.ui.components.ReasonDialog
 import com.nova.admin.ui.components.rememberRunner
 import com.nova.admin.ui.nd.*
@@ -198,6 +199,8 @@ data class DriverLine(
     val status: String,
     val free: Boolean,
     val phone: String?,
+    val onTrip: Boolean = false,
+    val activeRideId: String? = null,
 )
 
 data class DriversView(
@@ -206,6 +209,7 @@ data class DriversView(
     val tab: Int,
     val pending: Int,
     val lines: List<DriverLine>,
+    val liveDrivers: List<DispatchDriver> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val empty: String = "No drivers here",
@@ -216,6 +220,7 @@ class DriversActions(
     val search: () -> Unit = {},
     val approvals: () -> Unit = {},
     val open: (DriverLine) -> Unit = {},
+    val openTrip: (String) -> Unit = {},
     val call: (DriverLine) -> Unit = {},
     val retry: () -> Unit = {},
 )
@@ -224,7 +229,7 @@ private fun liveStatus(d: AdminDriver, live: DispatchDriver?): Pair<String, Bool
     d.status == "pending" -> "Papers to check" to false
     d.status == "suspended" -> "Paused" to false
     live == null -> "Off shift" to false
-    live.onTrip -> "On a trip" to false
+    live.onTrip -> (if (live.activeRideId != null) "On a trip · tap Live trip to track" else "On a trip") to false
     live.deciding -> "Looking at a trip" to false
     else -> "Free" + (etaMinutes(live.distanceMeters)?.let { " · $it min away" } ?: " · on shift") to true
 }
@@ -233,7 +238,7 @@ private fun liveStatus(d: AdminDriver, live: DispatchDriver?): Pair<String, Bool
 fun DriversScreen() {
     val nav = LocalNavigator.current
     val context = LocalContext.current
-    val board = rememberLoad(pollMs = 15_000) {
+    val board = rememberLoad(pollMs = 10_000) {
         coroutineScope {
             val d = async { Api.drivers() }
             val l = async { Api.dispatchDrivers(null, null).associateBy { it.id } }
@@ -249,8 +254,8 @@ fun DriversScreen() {
     val off = approved.filter { b?.live?.containsKey(it.userId) != true }
     val list = when (tab) { 0 -> online; 1 -> free; 2 -> onTrip; else -> off }
     val view = DriversView(
-        sub = b?.let { "${it.drivers.size} signed up · ${online.size} on shift" } ?: "Loading drivers",
-        tabs = listOf("All ${online.size}", "Free ${free.size}", "On trip ${onTrip.size}", "Off ${off.size}"),
+        sub = b?.let { "${it.drivers.size} signed up · ${online.size} online · ${onTrip.size} on trip" } ?: "Loading drivers",
+        tabs = listOf("Online ${online.size}", "Free ${free.size}", "On trip ${onTrip.size}", "Off ${off.size}"),
         tab = tab,
         pending = b?.drivers.orEmpty().count { it.status == "pending" },
         lines = list.map { d ->
@@ -260,8 +265,11 @@ fun DriversScreen() {
                 d.userId, initialsOf(d.name), shapeFor(d.userId), d.name,
                 listOfNotNull(d.vehicle ?: live?.vehicle, live?.plate).joinToString(" · ").ifBlank { Fmt.phone(d.phone) },
                 status, isFree, d.phone ?: live?.phone,
+                onTrip = live?.onTrip == true,
+                activeRideId = live?.activeRideId,
             )
         },
+        liveDrivers = b?.live?.values.orEmpty().toList(),
         loading = b == null && board.error == null,
         error = if (b == null) board.error?.friendly() else null,
         empty = when {
@@ -274,7 +282,7 @@ fun DriversScreen() {
         view,
         DriversActions(
             tab = { tab = it }, search = { nav.go(Search) }, approvals = { nav.go(Approvals) },
-            open = { nav.go(DriverProfile(it.id)) }, call = { Phone.dial(context, it.phone) },
+            open = { nav.go(DriverProfile(it.id)) }, openTrip = { nav.go(TripLive(it)) }, call = { Phone.dial(context, it.phone) },
             retry = { board.refresh() },
         ),
     )
@@ -285,6 +293,17 @@ fun DriversContent(v: DriversView, a: DriversActions) {
     NdPage(top = 44.dp, gap = 10.dp, bottomSpace = 120.dp) {
         NdBigHeader("Drivers", v.sub) { NdIconButton(NdIcons.search, "Search drivers", a.search) }
         NdTabs(v.tabs, v.tab, a.tab, on = Nd.olive, onInk = Nd.bg)
+        if (v.liveDrivers.isNotEmpty() && v.tab != 3) {
+            AdminDriversMap(
+                drivers = v.liveDrivers,
+                onSelectDriver = { d ->
+                    val rideId = d.activeRideId
+                    if (rideId != null) a.openTrip(rideId)
+                    else v.lines.firstOrNull { it.id == d.id }?.let(a.open)
+                },
+                height = 200.dp,
+            )
+        }
         if (v.pending > 0) Row(
             Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(24.dp)).background(Nd.coralSoft)
                 .clickable(role = Role.Button, onClick = a.approvals).padding(horizontal = 14.dp),
@@ -310,9 +329,16 @@ fun DriversContent(v: DriversView, a: DriversActions) {
             v.lines.forEachIndexed { i, l ->
                 PersonRow(
                     i, v.lines.size, l.name, l.car, 72.dp,
-                    leading = { BlobText(l.shape, 44.dp, if (l.free) Nd.voltSoft else Nd.chip, if (l.free) Nd.voltSoftInk else Nd.ink, l.initials) },
-                    status = l.status, statusColor = if (l.free) Nd.olive else Nd.inkSoft,
-                    trailing = if (l.phone != null) ({ RowCall(Fmt.firstName(l.name)) { a.call(l) } }) else null,
+                    leading = { BlobText(l.shape, 44.dp, if (l.free) Nd.voltSoft else if (l.onTrip) Nd.coralSoft else Nd.chip, if (l.free) Nd.voltSoftInk else if (l.onTrip) Nd.coralInk else Nd.ink, l.initials) },
+                    status = l.status, statusColor = if (l.free) Nd.olive else if (l.onTrip) Nd.coral else Nd.inkSoft,
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (l.activeRideId != null) {
+                                NdPill("Live trip", Nd.coralSoft, Nd.coralInk, { a.openTrip(l.activeRideId) }, height = 38.dp, hPad = 12.dp, fontSize = 12)
+                            }
+                            if (l.phone != null) RowCall(Fmt.firstName(l.name)) { a.call(l) }
+                        }
+                    },
                     onClick = { a.open(l) },
                 )
             }
@@ -943,10 +969,9 @@ fun RiderProfileScreen(key: RiderProfile) {
             back = { nav.back() },
             call = { Phone.dial(context, phone) },
             book = {
-                CallDraft.reset()
-                CallDraft.startCall(phone ?: "", name)
+                CallDraft.startBooking(phone ?: "", name)
                 CallDraft.caller = c
-                nav.go(CallSheet)
+                nav.go(Pickup("pickup"))
             },
             edit = { editing = true },
             block = { asking = true },

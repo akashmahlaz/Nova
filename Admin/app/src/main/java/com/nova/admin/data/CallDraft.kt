@@ -13,6 +13,8 @@ import java.util.UUID
 object CallDraft {
     var callerName by mutableStateOf("")
     var callerPhone by mutableStateOf("")
+    /** Optional person who called in on behalf of the passenger (e.g. hotel desk, family member). */
+    var bookedByName by mutableStateOf("")
     var caller by mutableStateOf<CallerInfo?>(null)
     var callStartedAt by mutableStateOf(0L)
     var pickup by mutableStateOf<PlaceDetails?>(null)
@@ -45,10 +47,19 @@ object CallDraft {
         callStartedAt = System.currentTimeMillis()
     }
 
+    /** Starts a manual desk booking without faking an active phone call. */
+    fun startBooking(phone: String = "", name: String = "", bookedBy: String = "") {
+        reset()
+        callerPhone = phone
+        callerName = name
+        bookedByName = bookedBy
+        callStartedAt = 0L
+    }
+
     fun newPlacesSession() { placesSession = UUID.randomUUID().toString() }
 
     fun reset() {
-        callerName = ""; callerPhone = ""; caller = null; callStartedAt = 0L
+        callerName = ""; callerPhone = ""; bookedByName = ""; caller = null; callStartedAt = 0L
         pickup = null; dropoff = null; quote = null; quotedAt = 0L; productId = null
         note = ""; wheelchair = false; scheduledAt = null; driverId = null; rideId = null
         dropped = false; droppedAt = 0L; seedPickup = ""; seedDropoff = ""

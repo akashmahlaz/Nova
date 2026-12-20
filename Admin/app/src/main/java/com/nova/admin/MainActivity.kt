@@ -209,7 +209,7 @@ fun DeskApp() {
                     DeskNav(backStack, nav, Modifier.fillMaxSize().then(clear))
                     if (floating) NdTabBar(
                         tab!!, onTab = { nav.tab(it) },
-                        onNew = { if (CallDraft.active) nav.go(CallSheet) else { CallDraft.reset(); CallDraft.callStartedAt = System.currentTimeMillis(); nav.go(CallSheet) } },
+                        onNew = { if (CallDraft.active) nav.go(CallSheet) else { CallDraft.reset(); nav.go(StartBooking) } },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -228,7 +228,7 @@ private fun DeskTab.icon() = when (this) {
 @Composable
 private fun NewTripFab(nav: Navigator, expanded: Boolean) {
     ExtendedFloatingActionButton(
-        onClick = { if (CallDraft.active) nav.go(CallSheet) else { CallDraft.reset(); CallDraft.callStartedAt = System.currentTimeMillis(); nav.go(CallSheet) } },
+        onClick = { if (CallDraft.active) nav.go(CallSheet) else { CallDraft.reset(); nav.go(StartBooking) } },
         expanded = expanded,
         icon = { Icon(NovaIcons.Plus, null) },
         text = { Text(if (CallDraft.active) "Back to booking" else "New trip") },
@@ -276,6 +276,7 @@ private fun DeskNav(backStack: androidx.navigation3.runtime.NavBackStack<android
             entry<Onboard4> { Onboard4Screen() }
             // Desk and booking
             entry<Desk> { SwitchboardScreen() }
+            entry<StartBooking> { StartBookingScreen() }
             entry<Incoming> { key -> IncomingScreen(key) }
             entry<Pickup> { key -> PickupScreen(key) }
             entry<CallSheet> { CallSheetScreen() }

@@ -39,7 +39,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.nova.admin.data.*
 import com.nova.admin.navigation.*
+import com.nova.admin.platform.AdminLive
 import com.nova.admin.platform.Phone
+import com.nova.admin.ui.AdminTripMap
 import com.nova.admin.ui.components.WidthClass
 import com.nova.admin.ui.components.currentWidthClass
 import com.nova.admin.ui.components.rememberRunner
@@ -49,6 +51,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /** A rider waiting at the pickup for this long counts as a problem. */
 private const val WAIT_PROBLEM_MIN = 3L
@@ -213,7 +216,7 @@ private fun Navigator.actOnTrip(r: AdminRide) = if (r.waitingAtPickup()) go(Prob
 
 /** Starts a booking the way the tab bar's New button does. */
 private fun Navigator.newBooking() {
-    if (CallDraft.active) go(CallSheet) else { CallDraft.reset(); CallDraft.callStartedAt = System.currentTimeMillis(); go(CallSheet) }
+    if (CallDraft.active) go(CallSheet) else { CallDraft.reset(); go(StartBooking) }
 }
 
 /** A plain page while a trip loads, or when it can't. */
@@ -256,6 +259,7 @@ class TripsActions(
 fun TripsScreen() {
     val nav = LocalNavigator.current
     val rides = rememberLoad(pollMs = 10_000) { Api.rides() }
+    LaunchedEffect(Unit) { AdminLive.events.collectLatest { rides.refresh() } }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -267,10 +271,15 @@ fun TripsScreen() {
     val live = all.filter { (it.isLive() || it.needsDriver()) && it.id !in needIds }.sortedByDescending { it.createdAt }
     val later = all.filter { it.status == "scheduled" }.sortedBy { it.scheduledAt }
     val done = all.filter { it.status == "completed" || it.status == "cancelled" }.sortedByDescending { it.createdAt }
+    val recentDone = done.take(10)
     val today = all.count { isToday(it.createdAt) }
     val loading = rides.data == null && rides.error == null
     val groups = when (tab) {
-        0 -> listOf<Pair<String?, List<TripLine>>>(null to needs.map { it.line() }, "Live now · ${live.size}" to live.map { it.line() })
+        0 -> listOf<Pair<String?, List<TripLine>>>(
+            null to needs.map { it.line() },
+            "Live now · ${live.size}" to live.map { it.line() },
+            "Recent finished · ${recentDone.size}" to recentDone.map { it.line() },
+        )
         1 -> listOf(null to live.map { it.line() })
         2 -> listOf(null to later.map { it.line() })
         else -> listOf(null to done.map { it.line() })
@@ -494,6 +503,14 @@ data class TripLiveView(
     val canCancel: Boolean,
     val canReassign: Boolean,
     val car: Boolean,
+    val pickupLat: Double = 0.0,
+    val pickupLng: Double = 0.0,
+    val dropoffLat: Double = 0.0,
+    val dropoffLng: Double = 0.0,
+    val polyline: String = "",
+    val driverLat: Double? = null,
+    val driverLng: Double? = null,
+    val mapStatus: String? = null,
 )
 
 class TripLiveActions(
@@ -569,6 +586,16 @@ private fun tripLiveView(r: AdminRideDetail): TripLiveView {
     }
     val now = if (open && r.status != "scheduled") raw.indexOfFirst { !it.third } else -1
     val steps = raw.mapIndexed { i, (text, time, done) -> TripStep(text, time, if (done) 0 else if (i == now) 1 else 2) }
+    val distLabel = r.driverDistanceRemainingM?.let { Fmt.km(it.toLong()) }
+    val etaLabel = r.driverEtaSeconds?.let { Fmt.mins(it.toLong()) }
+    val mapStatus = when {
+        r.status == "in_progress" && (distLabel != null || etaLabel != null) ->
+            listOfNotNull(distLabel?.let { "$it to drop-off" }, etaLabel?.let { "~$it" }).joinToString(" · ")
+        r.status == "accepted" && (distLabel != null || etaLabel != null) ->
+            listOfNotNull(distLabel?.let { "$it to pickup" }, etaLabel?.let { "~$it" }).joinToString(" · ")
+        r.status == "arriving" -> "Driver at ${r.pickupName}"
+        else -> "${r.pickupName} → ${r.dropoffName}"
+    }
     return TripLiveView(
         title = "Trip for ${r.callerName}", tag = tag, tagBg = bg, tagInk = ink, headline = headline, progress = progress,
         pickup = r.pickupName, steps = steps, rider = rider, driver = driver,
@@ -577,6 +604,14 @@ private fun tripLiveView(r: AdminRideDetail): TripLiveView {
         open = open, canCancel = open && r.isDispatched && r.status != "in_progress",
         canReassign = open && r.isDispatched && r.status != "in_progress",
         car = r.status in listOf("accepted", "arriving", "in_progress"),
+        pickupLat = r.pickupLat,
+        pickupLng = r.pickupLng,
+        dropoffLat = r.dropoffLat,
+        dropoffLng = r.dropoffLng,
+        polyline = r.polyline,
+        driverLat = r.driverLat,
+        driverLng = r.driverLng,
+        mapStatus = mapStatus,
     )
 }
 
@@ -610,7 +645,18 @@ fun TripLiveContent(v: TripLiveView, a: TripLiveActions) {
             ) { NdIcon(NdIcons.swap, 22.dp, Nd.ink) }
         }
         VSpace(8.dp)
-        LiveMap(v.pickup, v.car)
+        AdminTripMap(
+            pickupLat = v.pickupLat,
+            pickupLng = v.pickupLng,
+            dropoffLat = v.dropoffLat,
+            dropoffLng = v.dropoffLng,
+            polyline = v.polyline,
+            driverLat = v.driverLat,
+            driverLng = v.driverLng,
+            driverName = v.driver,
+            statusLabel = v.mapStatus ?: v.pickup,
+            height = 220.dp,
+        )
         VSpace(16.dp)
         Column(Modifier.padding(horizontal = 4.dp)) {
             Box(Modifier.height(26.dp).clip(CircleShape).background(v.tagBg).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
@@ -737,6 +783,14 @@ data class TripDetailView(
     val rider: PersonLine,
     val driver: PersonLine?,
     val second: String,
+    val pickupLat: Double = 0.0,
+    val pickupLng: Double = 0.0,
+    val dropoffLat: Double = 0.0,
+    val dropoffLng: Double = 0.0,
+    val polyline: String = "",
+    val driverLat: Double? = null,
+    val driverLng: Double? = null,
+    val driverName: String? = null,
 )
 
 class TripDetailActions(
@@ -797,6 +851,14 @@ fun TripDetailScreen(key: TripDetail) {
         rider = PersonLine(Fmt.initials(r.callerName), r.callerName, "Rider" + (r.startedAt?.let { " · picked up ${Fmt.time(it)}" } ?: "")),
         driver = r.driverId?.let { PersonLine(Fmt.initials(r.driverName ?: "D"), r.driverName ?: "Driver", listOfNotNull("Driver", r.vehicle).joinToString(" · ")) },
         second = if (retry) "Retry card" else "Call ${Fmt.firstName(r.callerName)}",
+        pickupLat = r.pickupLat,
+        pickupLng = r.pickupLng,
+        dropoffLat = r.dropoffLat,
+        dropoffLng = r.dropoffLng,
+        polyline = r.polyline,
+        driverLat = r.driverLat,
+        driverLng = r.driverLng,
+        driverName = r.driverName,
     )
     TripDetailContent(
         v,
@@ -897,7 +959,18 @@ fun TripDetailContent(v: TripDetailView, a: TripDetailActions) {
                 }
             }
         }
-        RouteMap(v.distance)
+        AdminTripMap(
+            pickupLat = v.pickupLat,
+            pickupLng = v.pickupLng,
+            dropoffLat = v.dropoffLat,
+            dropoffLng = v.dropoffLng,
+            polyline = v.polyline,
+            driverLat = v.driverLat,
+            driverLng = v.driverLng,
+            driverName = v.driverName,
+            statusLabel = v.distance,
+            height = 180.dp,
+        )
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Nd.card).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),

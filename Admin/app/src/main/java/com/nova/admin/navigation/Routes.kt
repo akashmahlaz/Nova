@@ -28,6 +28,7 @@ sealed interface Route : NavKey
 
 // 11-27 Desk, calls, trips, people
 @Serializable data object Desk : Route                          // 11 switchboard (tab)
+@Serializable data object StartBooking : Route                  // clean passenger / contact picker step
 @Serializable data class Incoming(val phone: String, val name: String = "") : Route // 12 known caller, 13 new caller
 @Serializable data class Pickup(val field: String = "pickup") : Route // 14 find the pickup (or drop-off)
 @Serializable data object CallSheet : Route                     // 15 call to trip

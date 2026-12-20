@@ -1027,8 +1027,18 @@ pub struct AdminRideDetail {
     vehicle: Option<String>,
     pickup_name: String,
     pickup_address: String,
+    pickup_lat: f64,
+    pickup_lng: f64,
     dropoff_name: String,
     dropoff_address: String,
+    dropoff_lat: f64,
+    dropoff_lng: f64,
+    polyline: String,
+    driver_lat: Option<f64>,
+    driver_lng: Option<f64>,
+    driver_heading: Option<f64>,
+    driver_distance_remaining_m: Option<i32>,
+    driver_eta_seconds: Option<i64>,
     currency: String,
     fare_cents: i64,
     surge_multiplier: f64,
@@ -1064,10 +1074,10 @@ pub struct AdminRideDetail {
     trail_points: i64,
 }
 
-/// One trip end to end: who, which car, money, and the dispatch timeline.
+/// One trip end to end: who, which car, money, live map position, and the dispatch timeline.
 async fn ride_detail(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<AdminRideDetail>, ApiError> {
     require_admin(&st, &headers).await?;
-    let row = sqlx::query_as::<_, AdminRideDetail>(
+    let mut row = sqlx::query_as::<_, AdminRideDetail>(
         "SELECT r.id, r.status, r.product_id,
                 r.rider_id, trim(concat(ru.first_name, ' ', ru.last_name)) AS rider_name, ru.phone_e164 AS rider_phone,
                 r.passenger_name, r.passenger_phone,
@@ -1077,7 +1087,12 @@ async fn ride_detail(State(st): State<AppState>, headers: HeaderMap, Path(id): P
                 CASE WHEN du.id IS NOT NULL THEN trim(concat(du.first_name, ' ', du.last_name)) END AS driver_name,
                 du.phone_e164 AS driver_phone,
                 CASE WHEN v.id IS NOT NULL THEN concat_ws(' ', v.color, v.make, v.model) || ' · ' || v.plate END AS vehicle,
-                r.pickup_name, r.pickup_address, r.dropoff_name, r.dropoff_address, r.currency, r.fare_cents,
+                r.pickup_name, r.pickup_address, r.pickup_lat, r.pickup_lng,
+                r.dropoff_name, r.dropoff_address, r.dropoff_lat, r.dropoff_lng,
+                r.polyline,
+                NULL::float8 AS driver_lat, NULL::float8 AS driver_lng, NULL::float8 AS driver_heading,
+                NULL::int4 AS driver_distance_remaining_m, NULL::int8 AS driver_eta_seconds,
+                r.currency, r.fare_cents,
                 r.surge_multiplier, r.distance_meters, r.duration_seconds, r.payment_method, r.cancel_reason,
                 r.scheduled_at, r.created_at, r.accepted_at, r.arrived_at, r.started_at, r.completed_at, r.ended_at,
                 (SELECT count(*) FROM ride_offers o WHERE o.ride_id = r.id) AS offers_sent,
@@ -1097,6 +1112,67 @@ async fn ride_detail(State(st): State<AppState>, headers: HeaderMap, Path(id): P
     .fetch_optional(&st.pool)
     .await?
     .ok_or(ApiError::NotFound("ride_not_found"))?;
+
+    if let Some(driver_id) = row.driver_id {
+        let is_active = matches!(row.status.as_str(), "accepted" | "arriving" | "in_progress");
+        if is_active {
+            let mut redis = st.redis.clone();
+            let raw_loc: Option<String> = redis::cmd("GET")
+                .arg(crate::drivers::loc_key(driver_id))
+                .query_async(&mut redis)
+                .await
+                .ok()
+                .flatten();
+            if let Some(raw) = raw_loc.as_deref() {
+                if let Some((lat, lng)) = crate::drivers::lat_lng_of(raw) {
+                    row.driver_lat = Some(lat);
+                    row.driver_lng = Some(lng);
+                    row.driver_heading = crate::drivers::heading_of(raw);
+                }
+            }
+            if row.driver_lat.is_none() {
+                let last_pt: Option<(f64, f64)> = sqlx::query_as(
+                    "SELECT ST_Y(location::geometry), ST_X(location::geometry)
+                     FROM ride_track_points WHERE ride_id = $1 ORDER BY recorded_at DESC LIMIT 1",
+                )
+                .bind(id)
+                .fetch_optional(&st.pool)
+                .await
+                .ok()
+                .flatten();
+                if let Some((lat, lng)) = last_pt {
+                    row.driver_lat = Some(lat);
+                    row.driver_lng = Some(lng);
+                }
+            }
+            let raw_eta: Option<String> = redis::cmd("GET")
+                .arg(format!("nova:ride:{id}:eta"))
+                .query_async(&mut redis)
+                .await
+                .ok()
+                .flatten();
+            if let Some((secs, dist)) = raw_eta
+                .as_deref()
+                .and_then(|s| s.split_once(','))
+                .and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i32>().ok()?)))
+            {
+                row.driver_eta_seconds = Some(secs);
+                row.driver_distance_remaining_m = Some(dist);
+            }
+            if row.driver_distance_remaining_m.is_none() {
+                if let (Some(dlat), Some(dlng)) = (row.driver_lat, row.driver_lng) {
+                    let target = if row.status == "in_progress" {
+                        (row.dropoff_lat, row.dropoff_lng)
+                    } else {
+                        (row.pickup_lat, row.pickup_lng)
+                    };
+                    row.driver_distance_remaining_m =
+                        Some(crate::drivers::haversine_m((dlat, dlng), target).round() as i32);
+                }
+            }
+        }
+    }
+
     Ok(Json(row))
 }
 
