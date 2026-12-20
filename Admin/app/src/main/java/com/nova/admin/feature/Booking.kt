@@ -702,7 +702,7 @@ fun CallSheetScreen() {
             run.say(e.friendly())
         }
     }
-    val ready = d.pickup != null && d.dropoff != null && d.option != null && d.callerPhone.isNotBlank()
+    val ready = d.pickup != null && d.dropoff != null && d.option != null && d.hasContact
     val fromHistory = d.pickup?.let { p -> d.caller?.recentTrips.orEmpty().any { it.pickupName == p.name || it.dropoffName == p.name } } ?: false
     val hangUp = rememberHangUp()
     CallSheetContent(
@@ -712,7 +712,7 @@ fun CallSheetScreen() {
             quote = d.quote, productId = d.productId, heldSeconds = d.quote?.let { d.quoteSecondsLeft(now) },
             cash = DeskPrefs.takeCash, wheelchair = d.wheelchair,
             later = d.scheduledAt?.let { Fmt.dayTime(it.toInstant().toString()) }, note = d.note,
-            askCaller = d.caller?.account == null && (d.callerName.isBlank() || d.callerPhone.isBlank()),
+            askCaller = !d.hasContact || d.callerName.isBlank(),
             callerName = d.callerName, callerPhone = d.callerPhone,
             primary = if (!Net.online) "Save booking" else if (d.scheduledAt != null) "Book for later" else "Find a driver",
             ready = ready, busy = run.busy,
@@ -1124,19 +1124,25 @@ fun DispatchScreen() {
                 quoteId = q.quoteId, productId = option.productId,
                 pickupName = pickup.name, pickupAddress = pickup.address,
                 dropoffName = d.dropoff!!.name, dropoffAddress = d.dropoff!!.address,
-                passengerName = d.callerName.ifBlank { "Caller" }, passengerPhone = Fmt.toE164(d.callerPhone),
+                passengerName = d.callerName.ifBlank { d.caller?.account?.name ?: "Caller" },
+                passengerPhone = d.callerPhone.takeIf { it.isNotBlank() }?.let { Fmt.toE164(it) },
+                passengerUserId = d.passengerUserId ?: d.caller?.account?.userId,
+                passengerEmail = d.passengerEmail.takeIf { it.isNotBlank() },
                 scheduledAt = d.scheduledAt?.toInstant()?.toString(), note = fullNote,
                 driverId = driverId, fallback = everyone, wheelchair = d.wheelchair,
             ),
         )
         d.rideId = res.rideId
+        d.lastDispatchResult = res
         DeskWatcher.watchTrip(res.rideId)
-        CallLog.launchLog(
-            LogCallRequest(
-                phone = Fmt.toE164(d.callerPhone), callerName = d.callerName.ifBlank { null }, direction = "in", outcome = "booked", rideId = res.rideId,
-                durationSeconds = if (d.callStartedAt > 0) ((System.currentTimeMillis() - d.callStartedAt) / 1000).toInt() else null,
-            ),
-        )
+        if (d.callerPhone.isNotBlank()) {
+            CallLog.launchLog(
+                LogCallRequest(
+                    phone = Fmt.toE164(d.callerPhone), callerName = d.callerName.ifBlank { null }, direction = "in", outcome = "booked", rideId = res.rideId,
+                    durationSeconds = if (d.callStartedAt > 0) ((System.currentTimeMillis() - d.callStartedAt) / 1000).toInt() else null,
+                ),
+            )
+        }
         nav.replaceTop(Confirm(res.rideId))
     }
     val list = drivers.data.orEmpty().filter { it.canTake }.sortedWith(compareBy({ !it.free }, { it.distanceMeters ?: Long.MAX_VALUE }))
@@ -1393,8 +1399,13 @@ fun ConfirmScreen(key: Confirm) {
     val run = rememberRunner()
     val ride = rememberLoad(key.rideId, pollMs = 4_000) { Api.ride(key.rideId) }
     val r = ride.data
+    val dispatchRes = CallDraft.lastDispatchResult?.takeIf { it.rideId == key.rideId }
     val phone = r?.callerPhone ?: CallDraft.callerPhone
-    val landline = phone.isBlank() || Fmt.isLandline(phone)
+    val noPhone = phone.isBlank()
+    val landline = noPhone || Fmt.isLandline(phone)
+    val notifiedInApp = dispatchRes?.notifiedInApp == true || CallDraft.passengerUserId != null || CallDraft.caller?.account != null
+    val notifiedEmail = dispatchRes?.notifiedEmail ?: CallDraft.passengerEmail.takeIf { it.isNotBlank() }
+    val trackUrl = dispatchRes?.trackUrl
     var textIt by rememberSaveable(key.rideId) { mutableStateOf(!landline) }
     var follow by rememberSaveable(key.rideId) { mutableStateOf(true) }
     var alert by rememberSaveable(key.rideId) { mutableStateOf(true) }
@@ -1419,6 +1430,7 @@ fun ConfirmScreen(key: Confirm) {
         r?.driverName?.let { append(". ${Fmt.firstName(it)} is coming") }
         r?.vehicle?.let { append(" in a $it") }
         if (r != null) append(". Fare ${Fmt.money(r.fareCents, r.currency)}.")
+        if (!trackUrl.isNullOrBlank()) append(" Track live: $trackUrl")
     }
     ConfirmContent(
         name = callerName.ifBlank { callerTitle() }, clock = callClock(), live = CallDraft.callStartedAt > 0,
@@ -1429,7 +1441,11 @@ fun ConfirmScreen(key: Confirm) {
         else AnnotatedString(if (failed) "“All nearby drivers missed that request. Let me re-send it right now.”" else "“I've sent your trip to a driver now. It usually takes under a minute.”"),
         stuck = failed || waiting,
         first = first, driver = driver,
-        phoneLine = if (landline) "This is a landline, so no texts" else "To ${Fmt.phone(phone)} · after the call",
+        phoneLine = when {
+            noPhone -> "No mobile number on file"
+            landline -> "This is a landline, so no texts"
+            else -> "To ${Fmt.phone(phone)} · includes tracking link"
+        },
         landline = landline, textIt = textIt, follow = follow, alert = alert,
         onEnd = {
             if (CallDraft.callStartedAt > 0) InCall.end(context)
@@ -1450,6 +1466,8 @@ fun ConfirmScreen(key: Confirm) {
                 run.say("Trip re-sent to nearby free drivers")
             }
         },
+        notifiedInApp = notifiedInApp,
+        notifiedEmail = notifiedEmail,
     )
 }
 
@@ -1480,6 +1498,8 @@ fun ConfirmContent(
     onWhatNow: () -> Unit = {},
     busy: Boolean = false,
     onResendAll: (() -> Unit)? = null,
+    notifiedInApp: Boolean = false,
+    notifiedEmail: String? = null,
 ) {
     NdPage(
         top = 44.dp, gap = 12.dp, bottomSpace = 10.dp,
@@ -1520,8 +1540,32 @@ fun ConfirmContent(
             }
         }
         NdLabel("How $first hears from us")
+        if (notifiedInApp || !notifiedEmail.isNullOrBlank()) {
+            NdGroup {
+                val autoCount = (if (notifiedInApp) 1 else 0) + (if (!notifiedEmail.isNullOrBlank()) 1 else 0)
+                var idx = 0
+                if (notifiedInApp) {
+                    NdGroupRow(
+                        idx++, autoCount, "Nova Rider app notification",
+                        "Sent · live trip tracking active in their app",
+                        minHeight = 64.dp,
+                        leading = { BlobIcon(NdShapes.gem, 40.dp, Nd.greenSoft, NdIcons.bell, 20.dp, Nd.greenInk) },
+                        trailing = { NdTag("Sent", Nd.greenSoft, Nd.greenInk, NdIcons.check) },
+                    )
+                }
+                if (!notifiedEmail.isNullOrBlank()) {
+                    NdGroupRow(
+                        idx, autoCount, "Email confirmation",
+                        "Sent to $notifiedEmail with live tracking link",
+                        minHeight = 64.dp,
+                        leading = { BlobIcon(NdShapes.gem, 40.dp, Nd.indigoSoft, NdIcons.mail, 20.dp, Nd.indigoInk) },
+                        trailing = { NdTag("Sent", Nd.indigoSoft, Nd.indigoInk, NdIcons.check) },
+                    )
+                }
+            }
+        }
         NdGroup {
-            HearRow(0, "Text the booking", phoneLine, NdIcons.message, Nd.indigoSoft, Nd.indigoInk, textIt, !landline, onText)
+            HearRow(0, "SMS message", phoneLine, NdIcons.message, Nd.indigoSoft, Nd.indigoInk, textIt, !landline, onText)
             HearRow(
                 1, "Follow it on my lock screen",
                 if (driver != null) "Shows when $driver is outside" else "Shows when the driver is outside",
@@ -1583,10 +1627,15 @@ fun NoDriversScreen() {
                     DispatchRequest(
                         quoteId = q.quoteId, productId = o.productId, pickupName = pickup.name, pickupAddress = pickup.address,
                         dropoffName = d.dropoff!!.name, dropoffAddress = d.dropoff!!.address,
-                        passengerName = d.callerName.ifBlank { "Caller" }, passengerPhone = Fmt.toE164(d.callerPhone),
+                        passengerName = d.callerName.ifBlank { d.caller?.account?.name ?: "Caller" },
+                        passengerPhone = d.callerPhone.takeIf { it.isNotBlank() }?.let { Fmt.toE164(it) },
+                        passengerUserId = d.passengerUserId ?: d.caller?.account?.userId,
+                        passengerEmail = d.passengerEmail.takeIf { it.isNotBlank() },
                         note = d.note.ifBlank { null }, fallback = true, wheelchair = d.wheelchair,
                     ),
                 )
+                d.rideId = res.rideId
+                d.lastDispatchResult = res
                 DeskWatcher.watchTrip(res.rideId)
                 nav.reset(Desk); nav.go(Confirm(res.rideId))
             }

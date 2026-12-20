@@ -324,7 +324,9 @@ const RIDE_SELECT: &str = "SELECT r.id, r.share_token, r.status, r.product_id, p
     LEFT JOIN ride_rate_cards c ON c.ride_id = r.id";
 
 async fn fetch_ride(st: &AppState, rider: Uuid, id: Uuid) -> Result<Option<Ride>, ApiError> {
-    let row = sqlx::query_as::<_, RideRow>(&format!("{RIDE_SELECT} WHERE r.id = $1 AND r.rider_id = $2 AND r.dispatched_by IS NULL"))
+    let row = sqlx::query_as::<_, RideRow>(&format!(
+        "{RIDE_SELECT} WHERE r.id = $1 AND ((r.rider_id = $2 AND r.dispatched_by IS NULL) OR r.passenger_user_id = $2)"
+    ))
         .bind(id)
         .bind(rider)
         .fetch_optional(&st.pool)
@@ -633,12 +635,12 @@ pub struct ActiveRes {
     ride: Option<Ride>,
 }
 
-/// The rider's ride in progress, if any (the app resumes it after a restart).
+/// The rider's ride in progress, if any (includes rides dispatched for this rider by Nova Desk).
 async fn active(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<ActiveRes>, ApiError> {
     let rider = require_user_id(&st, &headers)?;
     expire_unmatched(&st, rider).await?;
     let row = sqlx::query_as::<_, RideRow>(&format!(
-        "{RIDE_SELECT} WHERE r.rider_id = $1 AND r.dispatched_by IS NULL AND r.status IN {ACTIVE_STATUSES} LIMIT 1"
+        "{RIDE_SELECT} WHERE ((r.rider_id = $1 AND r.dispatched_by IS NULL) OR r.passenger_user_id = $1) AND r.status IN {ACTIVE_STATUSES} ORDER BY r.created_at DESC LIMIT 1"
     ))
     .bind(rider)
     .fetch_optional(&st.pool)
@@ -672,7 +674,7 @@ async fn list(
     expire_unmatched(&st, rider).await?;
     let limit = q.limit.unwrap_or(20).clamp(1, 50);
     let rows = sqlx::query_as::<_, RideRow>(&format!(
-        "{RIDE_SELECT} WHERE r.rider_id = $1 AND r.dispatched_by IS NULL AND ($2::timestamptz IS NULL OR r.created_at < $2)
+        "{RIDE_SELECT} WHERE ((r.rider_id = $1 AND r.dispatched_by IS NULL) OR r.passenger_user_id = $1) AND ($2::timestamptz IS NULL OR r.created_at < $2)
          ORDER BY r.created_at DESC LIMIT $3"
     ))
     .bind(rider)

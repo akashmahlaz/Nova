@@ -13,6 +13,10 @@ import java.util.UUID
 object CallDraft {
     var callerName by mutableStateOf("")
     var callerPhone by mutableStateOf("")
+    /** Optional email address for email confirmation & live tracking link. */
+    var passengerEmail by mutableStateOf("")
+    /** Linked Nova Rider account ID when booking for an existing Nova user (phone not required). */
+    var passengerUserId by mutableStateOf<String?>(null)
     /** Optional person who called in on behalf of the passenger (e.g. hotel desk, family member). */
     var bookedByName by mutableStateOf("")
     var caller by mutableStateOf<CallerInfo?>(null)
@@ -27,6 +31,8 @@ object CallDraft {
     var scheduledAt by mutableStateOf<java.time.ZonedDateTime?>(null)
     var driverId by mutableStateOf<String?>(null)
     var rideId by mutableStateOf<String?>(null)
+    /** Delivery summary returned by POST /v1/admin/dispatch (in-app, email, tracking link). */
+    var lastDispatchResult by mutableStateOf<DispatchResult?>(null)
     var placesSession by mutableStateOf(UUID.randomUUID().toString())
     /** Place names to search first, from "book their usual". */
     var seedPickup by mutableStateOf("")
@@ -38,11 +44,15 @@ object CallDraft {
     /** Cached nearest landmarks around [deviceLocation] for instant zero-typing suggestions. */
     var nearbyPlaces by mutableStateOf<List<PlaceDetails>>(emptyList())
 
-    val active: Boolean get() = callerPhone.isNotBlank() || pickup != null || dropoff != null
+    /** True when the passenger can be reached by at least one channel (Nova app, email, or phone). */
+    val hasContact: Boolean
+        get() = callerPhone.isNotBlank() || passengerUserId != null || passengerEmail.isNotBlank() || caller?.account != null
+
+    val active: Boolean get() = hasContact || pickup != null || dropoff != null
     val option: FareOption? get() = quote?.options?.firstOrNull { it.productId == productId }
 
     /** How many of caller, pickup, drop-off, ride the draft has. */
-    val filled: Int get() = listOf(callerPhone.isNotBlank(), pickup != null, dropoff != null, productId != null).count { it }
+    val filled: Int get() = listOf(hasContact, pickup != null, dropoff != null, productId != null).count { it }
 
     fun startCall(phone: String, name: String = "") {
         reset()
@@ -52,20 +62,30 @@ object CallDraft {
     }
 
     /** Starts a manual desk booking without faking an active phone call. */
-    fun startBooking(phone: String = "", name: String = "", bookedBy: String = "") {
+    fun startBooking(
+        phone: String = "",
+        name: String = "",
+        bookedBy: String = "",
+        userId: String? = null,
+        email: String = "",
+    ) {
         reset()
         callerPhone = phone
         callerName = name
         bookedByName = bookedBy
+        passengerUserId = userId?.takeIf { it.isNotBlank() }
+        passengerEmail = email.trim()
         callStartedAt = 0L
     }
 
     fun newPlacesSession() { placesSession = UUID.randomUUID().toString() }
 
     fun reset() {
-        callerName = ""; callerPhone = ""; bookedByName = ""; caller = null; callStartedAt = 0L
+        callerName = ""; callerPhone = ""; passengerEmail = ""; passengerUserId = null
+        bookedByName = ""; caller = null; callStartedAt = 0L
         pickup = null; dropoff = null; quote = null; quotedAt = 0L; productId = null
         note = ""; wheelchair = false; scheduledAt = null; driverId = null; rideId = null
+        lastDispatchResult = null
         dropped = false; droppedAt = 0L; seedPickup = ""; seedDropoff = ""
         newPlacesSession()
     }

@@ -250,9 +250,14 @@ pub struct DispatchReq {
     dropoff_address: String,
     #[serde(default)]
     stop_names: Vec<String>,
-    /// The caller.
+    /// The caller. Phone is optional when booking for an existing Nova rider (`passenger_user_id` or `passenger_email`).
     passenger_name: String,
-    passenger_phone: String,
+    #[serde(default)]
+    passenger_phone: Option<String>,
+    #[serde(default)]
+    passenger_email: Option<String>,
+    #[serde(default)]
+    passenger_user_id: Option<Uuid>,
     /// Later pickup; absent = now.
     scheduled_at: Option<DateTime<Utc>>,
     /// Shown to the driver.
@@ -274,6 +279,9 @@ fn yes() -> bool {
 pub struct DispatchRes {
     ride_id: Uuid,
     status: String,
+    notified_in_app: bool,
+    notified_email: Option<String>,
+    track_url: Option<String>,
 }
 
 async fn create(
@@ -294,7 +302,15 @@ async fn create(
         return Err(ApiError::BadRequest("invalid_passenger_name"));
     }
     let region = admin_phone_region(&st, admin.id).await;
-    let passenger_phone = caller_phone(&req.passenger_phone, region).ok_or(ApiError::BadRequest("invalid_phone"))?;
+    let raw_phone = req.passenger_phone.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let passenger_phone = match raw_phone {
+        Some(raw) => Some(caller_phone(raw, region).ok_or(ApiError::BadRequest("invalid_phone"))?),
+        None => None,
+    };
+    let passenger_email = req.passenger_email.as_deref().map(str::trim).filter(|s| s.contains('@')).map(|s| s.to_ascii_lowercase());
+    if passenger_phone.is_none() && passenger_email.is_none() && req.passenger_user_id.is_none() {
+        return Err(ApiError::BadRequest("invalid_phone"));
+    }
     let note = req.note.as_deref().map(|n| clean(n, 500)).filter(|n| !n.is_empty());
 
     let now = Utc::now();
@@ -352,8 +368,49 @@ async fn create(
         })
         .collect();
 
+    // Resolve any matching Nova rider account BEFORE inserting the ride so passenger_user_id is
+    // present from the first instant (no race with dispatch::spawn / live WebSocket events).
+    let linked: Option<(Uuid, Option<String>, Option<String>)> = if let Some(uid) = req.passenger_user_id.filter(|&u| u != admin.id) {
+        sqlx::query_as("SELECT id, phone_e164, email FROM users WHERE id = $1 AND deletion_requested_at IS NULL")
+            .bind(uid)
+            .fetch_optional(&st.pool)
+            .await
+            .ok()
+            .flatten()
+    } else if let Some(ref phone) = passenger_phone {
+        sqlx::query_as(
+            "SELECT id, phone_e164, email FROM users
+             WHERE phone_e164 = $1 AND deletion_requested_at IS NULL AND id <> $2
+             ORDER BY (phone_verified_at IS NOT NULL) DESC, created_at ASC LIMIT 1",
+        )
+        .bind(phone)
+        .bind(admin.id)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten()
+    } else if let Some(ref email) = passenger_email {
+        sqlx::query_as(
+            "SELECT id, phone_e164, email FROM users
+             WHERE lower(email) = $1 AND deletion_requested_at IS NULL AND id <> $2
+             ORDER BY (email_verified_at IS NOT NULL) DESC, created_at ASC LIMIT 1",
+        )
+        .bind(email)
+        .bind(admin.id)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
+    let linked_user_id = linked.as_ref().map(|(uid, _, _)| *uid);
+    let resolved_phone = passenger_phone.or_else(|| linked.as_ref().and_then(|(_, p, _)| p.clone()));
+    let resolved_email = passenger_email.or_else(|| linked.as_ref().and_then(|(_, _, e)| e.clone()));
+
     let id = Uuid::now_v7();
     let share_token = Uuid::new_v4().simple().to_string();
+    let track_url = format!("{}/track/{share_token}", st.cfg.public_web_url.trim_end_matches('/'));
     let status = if scheduled_at.is_some() { "scheduled" } else { "requested" };
 
     let mut tx = st.pool.begin().await?;
@@ -363,14 +420,14 @@ async fn create(
             pickup_name, pickup_address, pickup_lat, pickup_lng, pickup,
             dropoff_name, dropoff_address, dropoff_lat, dropoff_lng,
             currency, fare_cents, upfront_fare_cents, surge_multiplier, distance_meters, duration_seconds, polyline,
-            payment_method, passenger_name, passenger_phone, scheduled_at, requested_at, trip_pin,
+            payment_method, passenger_name, passenger_phone, passenger_user_id, scheduled_at, requested_at, trip_pin,
             dispatched_by, assigned_driver_id, dispatch_fallback, dispatch_note, needs_wheelchair)
          VALUES ($1, $2, $3, $4, $5, $6,
             $7, $8, $9, $10, ST_SetSRID(ST_MakePoint($10, $9), 4326)::geography,
             $11, $12, $13, $14,
             $15, $16, $16, $17, $18, $19, $20,
-            'cash', $21, $22, $23, CASE WHEN $6 = 'requested' THEN now() END, NULL,
-            $3, $24, $25, $26, $27)",
+            'cash', $21, $22, $23, $24, CASE WHEN $6 = 'requested' THEN now() END, NULL,
+            $3, $25, $26, $27, $28)",
     )
     .bind(id)
     .bind(&share_token)
@@ -393,7 +450,8 @@ async fn create(
     .bind(quote.duration_seconds)
     .bind(&quote.polyline)
     .bind(&passenger_name)
-    .bind(&passenger_phone)
+    .bind(resolved_phone.as_deref())
+    .bind(linked_user_id)
     .bind(scheduled_at)
     .bind(req.driver_id)
     .bind(req.fallback)
@@ -430,12 +488,34 @@ async fn create(
         tracing::warn!(error = ?err, ride = %id, "could not clear the used quote");
     }
 
-    tracing::info!(ride = %id, admin = %admin.id, status, assigned = ?req.driver_id, "ride dispatched by admin");
+    tracing::info!(ride = %id, admin = %admin.id, status, assigned = ?req.driver_id, linked_user = ?linked_user_id, "ride dispatched by admin");
     if status == "requested" {
         dispatch::spawn(&st, id);
     }
-    // A caller with a Nova account sees the ride in their app.
-    crate::rides::notify_passenger(&st, id, admin.id, &passenger_phone, &option.name, &pickup_name, &dropoff_name, scheduled_at).await;
+
+    // Channel 1: In-app notification + FCM push + live WebSocket update for linked Nova riders.
+    if let Some(uid) = linked_user_id {
+        let title = if scheduled_at.is_some() {
+            "Nova scheduled a ride for you".to_string()
+        } else {
+            "Nova booked you a ride".to_string()
+        };
+        let body = format!("{} · {} to {}", option.name, clean(&pickup_name, 60), clean(&dropoff_name, 60));
+        crate::account::notify(&st, uid, "rider", "trip", "booked_for_you", &title, &body, Some(id)).await;
+        dispatch::tell_riders(&st, id, status, None).await;
+    }
+    // Channel 2: Branded transactional email with live tracking link.
+    if let Some(ref email) = resolved_email {
+        crate::email::spawn_ride_booked(
+            &st,
+            email.clone(),
+            passenger_name.clone(),
+            option.name.clone(),
+            pickup_name.clone(),
+            dropoff_name.clone(),
+            track_url.clone(),
+        );
+    }
 
     let to = match &driver_name {
         Some(name) => format!(", sent to {name}"),
@@ -444,7 +524,13 @@ async fn create(
     let summary = format!("Dispatched a {} for {passenger_name} from {pickup_name} to {dropoff_name}{to}", option.name);
     audit(&st, admin.id, "ride.dispatch", "ride", id, &summary, note.as_deref()).await;
 
-    Ok(Json(DispatchRes { ride_id: id, status: status.to_string() }))
+    Ok(Json(DispatchRes {
+        ride_id: id,
+        status: status.to_string(),
+        notified_in_app: linked_user_id.is_some(),
+        notified_email: resolved_email,
+        track_url: Some(track_url),
+    }))
 }
 
 // ---------- cancel ----------
@@ -488,7 +574,13 @@ async fn cancel(
         format!("The ride to {dropoff} booked for you was cancelled")))).await;
     let summary = format!("Cancelled the phone booking for {} to {dropoff}", passenger.unwrap_or_else(|| "a caller".into()));
     audit(&st, admin.id, "ride.dispatch_cancel", "ride", id, &summary, reason.as_deref()).await;
-    Ok(Json(DispatchRes { ride_id: id, status: "cancelled".into() }))
+    Ok(Json(DispatchRes {
+        ride_id: id,
+        status: "cancelled".into(),
+        notified_in_app: false,
+        notified_email: None,
+        track_url: None,
+    }))
 }
 
 #[cfg(test)]

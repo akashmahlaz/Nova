@@ -321,7 +321,9 @@ data class DispatchRequest(
     @SerialName("dropoff_name") val dropoffName: String,
     @SerialName("dropoff_address") val dropoffAddress: String = "",
     @SerialName("passenger_name") val passengerName: String,
-    @SerialName("passenger_phone") val passengerPhone: String,
+    @SerialName("passenger_phone") val passengerPhone: String? = null,
+    @SerialName("passenger_user_id") val passengerUserId: String? = null,
+    @SerialName("passenger_email") val passengerEmail: String? = null,
     @SerialName("scheduled_at") val scheduledAt: String? = null,
     val note: String? = null,
     @SerialName("driver_id") val driverId: String? = null,
@@ -330,7 +332,13 @@ data class DispatchRequest(
 )
 
 @Serializable
-data class DispatchResult(@SerialName("ride_id") val rideId: String, val status: String)
+data class DispatchResult(
+    @SerialName("ride_id") val rideId: String,
+    val status: String,
+    @SerialName("notified_in_app") val notifiedInApp: Boolean = false,
+    @SerialName("notified_email") val notifiedEmail: String? = null,
+    @SerialName("track_url") val trackUrl: String? = null,
+)
 
 @Serializable
 data class AdminPaymentTotals(
@@ -487,6 +495,40 @@ data class CallerInfo(
     @SerialName("open_sos") val openSos: Boolean = false,
 ) {
     val known: Boolean get() = account != null || tripsCount > 0 || callsCount > 0
+}
+
+/** Someone a dispatcher can book for: a Nova rider account or a past phone-only passenger. */
+@Serializable
+data class Passenger(
+    val kind: String = "account",
+    @SerialName("user_id") val userId: String? = null,
+    val name: String = "",
+    @SerialName("phone_e164") val phone: String? = null,
+    val email: String? = null,
+    @SerialName("trips_count") val tripsCount: Long = 0,
+    @SerialName("last_trip_at") val lastTripAt: String? = null,
+    @SerialName("usual_pickup") val usualPickup: String? = null,
+) {
+    val isAccount: Boolean get() = kind == "account"
+    val displayName: String get() = name.ifBlank { email ?: phone ?: "Unnamed" }
+}
+
+@Serializable
+data class PassengerMatchRequest(val phones: List<String>)
+
+@Serializable
+data class PassengerMatch(
+    val raw: String,
+    val kind: String = "account",
+    @SerialName("user_id") val userId: String? = null,
+    val name: String = "",
+    @SerialName("phone_e164") val phone: String? = null,
+    val email: String? = null,
+    @SerialName("trips_count") val tripsCount: Long = 0,
+    @SerialName("last_trip_at") val lastTripAt: String? = null,
+    @SerialName("usual_pickup") val usualPickup: String? = null,
+) {
+    fun toPassenger() = Passenger(kind, userId, name, phone, email, tripsCount, lastTripAt, usualPickup)
 }
 
 @Serializable

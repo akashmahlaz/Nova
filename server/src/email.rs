@@ -472,3 +472,68 @@ pub fn spawn_driver_suspended(
         "driver_suspended",
     );
 }
+
+/// Best-effort branded email sent when an admin books a ride for a rider who has an email address.
+pub fn spawn_ride_booked(
+    st: &AppState,
+    to: String,
+    rider_name: String,
+    product: String,
+    pickup: String,
+    dropoff: String,
+    track_url: String,
+) {
+    let greeting_name = if rider_name.trim().is_empty() { "there" } else { rider_name.trim() };
+    let name_html = escape_html(greeting_name);
+    let product_html = escape_html(&product);
+    let pickup_html = escape_html(&pickup);
+    let dropoff_html = escape_html(&dropoff);
+    let url_html = escape_html(&track_url);
+
+    let body_html = format!(
+        r#"<p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#3D4254;">Hi {name_html},</p>
+        <p style="margin:0 0 20px 0;font-size:15px;line-height:1.6;color:#3D4254;">Your <strong>{product_html}</strong> ride has been booked by Nova Desk. You can follow your driver live in the Nova Rider app or using the tracking link below.</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F7F8FC;border:1px solid #E5E9F4;border-radius:14px;padding:16px 20px;margin:0 0 22px 0;">
+          <tr>
+            <td style="padding:8px 0;font-size:13px;color:#687089;width:110px;vertical-align:top;">Pickup</td>
+            <td style="padding:8px 0;font-size:14px;font-weight:700;color:#14161F;">{pickup_html}</td>
+          </tr>
+          <tr>
+            <td style="padding:8px 0;font-size:13px;color:#687089;width:110px;vertical-align:top;">Drop-off</td>
+            <td style="padding:8px 0;font-size:14px;font-weight:700;color:#14161F;">{dropoff_html}</td>
+          </tr>
+          <tr>
+            <td style="padding:8px 0;font-size:13px;color:#687089;width:110px;vertical-align:top;">Ride type</td>
+            <td style="padding:8px 0;font-size:14px;font-weight:600;color:#3549D6;">{product_html}</td>
+          </tr>
+        </table>
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 8px 0;">
+          <tr>
+            <td align="center" style="border-radius:12px;background-color:#3549D6;">
+              <a href="{url_html}" style="display:inline-block;padding:13px 24px;font-size:15px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:12px;">Track your ride live</a>
+            </td>
+          </tr>
+        </table>"#
+    );
+
+    let html = wrap_shell(
+        st,
+        &format!("Your Nova {product} ride from {pickup} to {dropoff} is booked."),
+        "Ride Booked",
+        "#CFF24A",
+        "#121A04",
+        &format!("Your Nova {product} ride is booked"),
+        &body_html,
+    );
+    let text = format!(
+        "Hi {greeting_name},\n\nYour Nova {product} ride has been booked by Nova Desk.\n\nPickup: {pickup}\nDrop-off: {dropoff}\nTrack your ride live: {track_url}\n\n— The Nova Team"
+    );
+    spawn_best_effort(
+        st,
+        Some(to),
+        format!("Your Nova {product} ride is booked"),
+        html,
+        text,
+        "ride_booked",
+    );
+}

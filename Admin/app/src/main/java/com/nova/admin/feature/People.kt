@@ -969,7 +969,12 @@ fun RiderProfileScreen(key: RiderProfile) {
             back = { nav.back() },
             call = { Phone.dial(context, phone) },
             book = {
-                CallDraft.startBooking(phone ?: "", name)
+                CallDraft.startBooking(
+                    phone = phone ?: "",
+                    name = name,
+                    userId = u?.id ?: c?.account?.userId,
+                    email = u?.email ?: "",
+                )
                 CallDraft.caller = c
                 nav.go(Pickup("pickup"))
             },
