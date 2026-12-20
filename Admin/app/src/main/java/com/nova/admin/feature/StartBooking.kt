@@ -39,12 +39,8 @@ import com.nova.admin.navigation.LocalNavigator
 import com.nova.admin.navigation.Pickup
 import com.nova.admin.platform.PickPhoneContact
 import com.nova.admin.platform.PickedContact
-import com.nova.admin.platform.Phone
-import com.nova.admin.platform.RecentCall
-import com.nova.admin.platform.hasCallLogPermission
 import com.nova.admin.platform.hasContactsPermission
 import com.nova.admin.platform.loadPhoneContacts
-import com.nova.admin.platform.loadRecentCalls
 import com.nova.admin.platform.phoneKey
 import com.nova.admin.platform.readPickedContact
 import com.nova.admin.ui.nd.BlobIcon
@@ -69,7 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Source(val label: String) { Calls("Calls"), Riders("Nova riders"), Contacts("Contacts") }
+private enum class Source(val label: String) { Riders("Nova riders"), Contacts("Contacts") }
 
 /**
  * Step 1 of 3: who is the trip for. Three ways to find them, one search box over all of them:
@@ -93,11 +89,9 @@ fun StartBookingScreen() {
     var email by rememberSaveable { mutableStateOf(CallDraft.passengerEmail) }
     var bookedBy by rememberSaveable { mutableStateOf(CallDraft.bookedByName) }
 
-    var callPerm by remember { mutableStateOf(hasCallLogPermission(context)) }
     var contactPerm by remember { mutableStateOf(hasContactsPermission(context)) }
-    var calls by remember { mutableStateOf<List<RecentCall>?>(null) }
     var contacts by remember { mutableStateOf<List<PickedContact>?>(null) }
-    /** phoneKey -> Nova account / past passenger, for tagging call-log and contact rows. */
+    /** phoneKey -> Nova account / past passenger, for tagging contact rows. */
     var matches by remember { mutableStateOf<Map<String, Passenger>>(emptyMap()) }
     var riders by remember { mutableStateOf<List<Passenger>?>(null) }
     var ridersError by remember { mutableStateOf(false) }
@@ -114,11 +108,10 @@ fun StartBookingScreen() {
             }
         }
     }
-    LaunchedEffect(callPerm) { calls = if (callPerm) loadRecentCalls(context) else emptyList() }
     LaunchedEffect(contactPerm) { contacts = if (contactPerm) loadPhoneContacts(context) else emptyList() }
-    // Tag call-log and contact numbers that belong to Nova riders.
-    LaunchedEffect(calls, contacts) {
-        val numbers = (calls.orEmpty().map { it.number } + contacts.orEmpty().map { it.phone }).distinctBy { phoneKey(it) }
+    // Tag contact numbers that belong to Nova riders.
+    LaunchedEffect(contacts) {
+        val numbers = contacts.orEmpty().map { it.phone }.distinctBy { phoneKey(it) }
         if (numbers.isEmpty()) return@LaunchedEffect
         runCatching { Api.matchPassengers(numbers) }.onSuccess { list ->
             matches = list.associate { phoneKey(it.raw) to it.toPassenger() }
@@ -132,7 +125,6 @@ fun StartBookingScreen() {
             .onFailure { ridersError = true; if (riders == null) riders = emptyList() }
     }
 
-    val callPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { callPerm = it }
     val contactPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { contactPerm = it }
 
     fun proceed(
@@ -187,16 +179,11 @@ fun StartBookingScreen() {
         q.isEmpty() || texts.any { it?.lowercase()?.contains(q) == true } ||
             (qDigits.length >= 3 && number?.filter { it.isDigit() }?.contains(qDigits) == true)
 
-    val shownCalls = remember(calls, matches, q) {
-        calls.orEmpty().filter { c -> hit(c.cachedName, matches[phoneKey(c.number)]?.name, number = c.number) }
-    }
     val shownContacts = remember(contacts, q) { contacts.orEmpty().filter { hit(it.name, number = it.phone) }.take(60) }
     val shownAccounts = riders.orEmpty().filter { it.isAccount }
     val shownGuests = riders.orEmpty().filter { !it.isAccount }
-    val missedCount = calls.orEmpty().count { it.missed && it.unreturnedMissed > 0 && System.currentTimeMillis() - it.at < 86_400_000L }
 
-    // Open on Calls when there is a call log to show, otherwise on Nova riders.
-    val current = source ?: if (callPerm && calls.orEmpty().isNotEmpty()) Source.Calls else Source.Riders
+    val current = source ?: Source.Riders
     val typedNumber = qDigits.length >= 7 && q.all { it.isDigit() || it in "+ -()" }
     val typedEmail = q.contains('@') && q.substringAfter('@').contains('.') && !q.contains(' ')
 
@@ -234,34 +221,11 @@ fun StartBookingScreen() {
 
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Source.entries.forEach { s ->
-                val label = when (s) {
-                    Source.Calls -> if (missedCount > 0) "Calls · $missedCount missed" else "Calls"
-                    Source.Riders -> s.label
-                    Source.Contacts -> s.label
-                }
-                NdChip(label, selected = current == s, onClick = { source = s })
+                NdChip(s.label, selected = current == s, onClick = { source = s })
             }
         }
 
         when (current) {
-            Source.Calls -> CallsList(
-                hasPerm = callPerm,
-                loading = calls == null,
-                calls = shownCalls,
-                matches = matches,
-                filtering = q.isNotEmpty(),
-                onAllow = { callPermLauncher.launch(Manifest.permission.READ_CALL_LOG) },
-                onPick = { c ->
-                    val m = matches[phoneKey(c.number)]
-                    proceed(
-                        passengerName = m?.displayName ?: c.cachedName,
-                        passengerPhone = m?.phone ?: c.number,
-                        userId = m?.userId,
-                        passengerEmail = m?.email.orEmpty(),
-                    )
-                },
-                onCallBack = { c -> Phone.dial(context, c.number) },
-            )
             Source.Riders -> RidersList(
                 loading = riders == null,
                 error = ridersError,
@@ -337,58 +301,6 @@ fun StartBookingScreen() {
 }
 
 // ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun CallsList(
-    hasPerm: Boolean,
-    loading: Boolean,
-    calls: List<RecentCall>,
-    matches: Map<String, Passenger>,
-    filtering: Boolean,
-    onAllow: () -> Unit,
-    onPick: (RecentCall) -> Unit,
-    onCallBack: (RecentCall) -> Unit,
-) {
-    if (!hasPerm) {
-        PermissionCard(
-            "See your recent and missed calls",
-            "Riders often call this phone to book. Allow call history to book any caller in one tap and spot missed calls you haven't returned.",
-            "Allow call history",
-            onAllow,
-        )
-        return
-    }
-    NdGroup {
-        when {
-            loading -> NdGroupRow(0, 1, "Loading recent calls…", null)
-            calls.isEmpty() -> EmptyRow(if (filtering) "No calls match your search" else "No calls in the last 14 days", NdIcons.phone)
-            else -> calls.forEachIndexed { i, c ->
-                val m = matches[phoneKey(c.number)]
-                val title = m?.displayName?.takeIf { it.isNotBlank() } ?: c.cachedName.ifBlank { c.number }
-                val what = when {
-                    c.missed && c.unreturnedMissed > 1 -> "${c.unreturnedMissed} missed calls"
-                    c.missed -> "Missed call"
-                    c.type == "out" -> "Outgoing"
-                    else -> "Incoming"
-                }
-                val sub = listOfNotNull(
-                    if (title != c.number) c.number else null,
-                    "$what · ${Fmt.ago(Instant.ofEpochMilli(c.at).toString())}",
-                ).joinToString(" · ")
-                PersonRow(
-                    i, calls.size, title, sub,
-                    tag = tagFor(m),
-                    avatar = {
-                        if (c.missed) BlobIcon(NdShapes.gem, 40.dp, Nd.redSoft, NdIcons.phone, 20.dp, Nd.red)
-                        else BlobText(shapeFor(c.number), 40.dp, Nd.chip, Nd.ink, initialsOf(title))
-                    },
-                    trailingAction = Triple(NdIcons.phone, "Call back", { onCallBack(c) }),
-                    onClick = { onPick(c) },
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun RidersList(

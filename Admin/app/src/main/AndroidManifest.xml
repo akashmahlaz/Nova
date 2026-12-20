@@ -7,15 +7,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 16+ Live Updates: lets a watched trip be promoted to the status bar chip. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
-    <!-- The caller card over the lock screen while the Nova line rings. -->
-    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-    <!-- Optional: Answer in Nova Desk also picks up the ringing call. Asked for during setup. -->
-    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Lets dispatchers search and pick passengers directly from their phone contacts. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- Shows the phone's recent and missed calls on New booking, so a caller can be booked in one tap. -->
-    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- Auto-fills pickup with current location and ranks nearby place suggestions. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -54,32 +48,12 @@
         </activity>
 
         <activity
-            android:name=".LockCallActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:launchMode="singleInstance"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.NovaDesk" />
-
-        <activity
             android:name=".BubbleActivity"
             android:exported="false"
             android:allowEmbedded="true"
             android:documentLaunchMode="always"
             android:resizeableActivity="true"
             android:theme="@style/Theme.NovaDesk" />
-
-        <!-- Shows who is calling on the Nova line. It never blocks or rejects a call. -->
-        <service
-            android:name=".platform.DeskCallScreeningService"
-            android:exported="true"
-            android:permission="android.permission.BIND_SCREENING_SERVICE">
-            <intent-filter>
-                <action android:name="android.telecom.CallScreeningService" />
-            </intent-filter>
-        </service>
 
         <!-- FCM: SOS, support and unmatched-trip alerts when the app is closed. -->
         <service

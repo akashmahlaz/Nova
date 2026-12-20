@@ -798,15 +798,12 @@ fun SettingsScreen() {
     var pickEnd by remember { mutableStateOf(false) }
     var signingOut by remember { mutableStateOf(false) }
     key(tick) {
-        val fullScreen = Notifier.canFullScreen(context)
         val promote = Notifier.canPromote(context)
         SettingsContent(
             SettingsView(
                 sub = listOfNotNull(listOfNotNull(me?.firstName, me?.lastName).joinToString(" ").ifBlank { me?.email }, "Dispatcher").joinToString(" · "),
                 groups = listOf(
-                    SettingGroup("Calls", listOf(
-                        SettingRow(NdIcons.phone, "Show who's calling", "Looks up callers on this phone's calls", DeskPrefs.screenCalls) { DeskPrefs.saveScreenCalls(!DeskPrefs.screenCalls) },
-                        SettingRow(NdIcons.lock, "Calls on the lock screen", if (fullScreen) "Full screen when the phone is locked" else "Tap to allow in Android settings", fullScreen) { Notifier.openFullScreenSettings(context) },
+                    SettingGroup("Alerts", listOf(
                         SettingRow(NdIcons.bell, "Loud sound for SOS", if (DeskPrefs.loudSos) "Loud for SOS, soft for the rest" else "Soft for everything", DeskPrefs.loudSos) { DeskPrefs.saveLoudSos(!DeskPrefs.loudSos) },
                     )),
                     SettingGroup("Shift", listOf(

@@ -3,8 +3,6 @@
 package com.nova.admin.feature
 
 import android.Manifest
-import android.app.role.RoleManager
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -154,49 +152,37 @@ fun Onboard2Screen() {
     val run = rememberRunner()
     var tick by remember { mutableIntStateOf(0) }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
-    val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { tick++ }
-    val answerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
-    val roleManager = remember { if (Build.VERSION.SDK_INT >= 29) context.getSystemService(RoleManager::class.java) else null }
-    val hasRole = remember(tick) { Build.VERSION.SDK_INT < 29 || roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true }
+    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    val contactsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val notifOk = remember(tick) { Notifier.canNotify(context) }
-    val fullScreenOk = remember(tick) { Notifier.canFullScreen(context) }
-    val answerOk = remember(tick) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
-    }
+    val locOk = remember(tick) { com.nova.admin.platform.hasLocationPermission(context) }
+    val contactsOk = remember(tick) { com.nova.admin.platform.hasContactsPermission(context) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycle) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++ }
         lifecycle.lifecycle.addObserver(obs)
         onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
-    fun askCalls() {
-        if (Build.VERSION.SDK_INT >= 29 && roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
-            roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
-        }
-    }
     fun askAlerts() {
-        when {
-            !notifOk && Build.VERSION.SDK_INT >= 33 -> notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            !fullScreenOk -> Notifier.openFullScreenSettings(context)
-        }
+        if (!notifOk && Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    fun askAnswer() = answerLauncher.launch(Manifest.permission.ANSWER_PHONE_CALLS)
+    fun askLocation() = locLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+    fun askContacts() = contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
     Onboard2Content(
-        SetupPermissions(calls = hasRole, answer = answerOk, alerts = notifOk && fullScreenOk, record = DeskPrefs.recordCalls),
-        onCalls = { if (!hasRole) askCalls() },
-        onAnswer = { if (!answerOk) askAnswer() },
-        onAlerts = { if (!(notifOk && fullScreenOk)) askAlerts() },
-        onRecord = { run.say("Call recording is disabled by policy. Callers will hear a notice if enabled.") },
+        SetupPermissions(calls = contactsOk, answer = locOk, alerts = notifOk, record = DeskPrefs.recordCalls),
+        onCalls = { if (!contactsOk) askContacts() },
+        onAnswer = { if (!locOk) askLocation() },
+        onAlerts = { if (!notifOk) askAlerts() },
+        onRecord = { run.say("Call recording is disabled by policy.") },
         onBack = { nav.back() },
         onNext = {
             when {
-                !hasRole -> askCalls()
                 !notifOk && Build.VERSION.SDK_INT >= 33 -> askAlerts()
-                !answerOk -> askAnswer()
+                !locOk -> askLocation()
                 else -> nav.go(Onboard3)
             }
         },
-        allOn = hasRole && notifOk && answerOk,
+        allOn = notifOk && locOk,
     )
 }
 
@@ -216,10 +202,10 @@ fun Onboard2Content(
         "Back", onBack, if (allOn) "Continue" else "Allow and continue", onNext,
     ) {
         NdGroup {
-            PermissionRow(0, NdShapes.puffy, Nd.indigoSoft, NdIcons.phone, Nd.indigoInk, "Calls", "Show who is calling and their trips", p.calls, onCalls)
-            PermissionRow(1, NdShapes.gem, Nd.indigoSoft, NdIcons.mic, Nd.indigoInk, "Microphone", "Talk to callers inside Nova Desk", p.answer, onAnswer)
-            PermissionRow(2, NdShapes.cookie, Nd.coralSoft, NdIcons.bell, Nd.coralInk, "Alerts, even on silent", "Rings for calls and driver SOS alerts", p.alerts, onAlerts)
-            PermissionRow(3, NdShapes.flower, Nd.chip, NdIcons.radio, Nd.ink, "Record calls", "Callers hear that calls are recorded", p.record, onRecord)
+            PermissionRow(0, NdShapes.puffy, Nd.indigoSoft, NdIcons.people, Nd.indigoInk, "Contacts", "Search passengers saved on this phone", p.calls, onCalls)
+            PermissionRow(1, NdShapes.gem, Nd.indigoSoft, NdIcons.pin, Nd.indigoInk, "Location", "Auto-fill pickup and rank nearby places", p.answer, onAnswer)
+            PermissionRow(2, NdShapes.cookie, Nd.coralSoft, NdIcons.bell, Nd.coralInk, "Dispatch alerts", "Trip updates, support, and driver SOS alerts", p.alerts, onAlerts)
+            PermissionRow(3, NdShapes.flower, Nd.chip, NdIcons.radio, Nd.ink, "Record calls", "Disabled by policy", p.record, onRecord)
         }
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Nd.coralSoft).padding(horizontal = 14.dp, vertical = 12.dp),

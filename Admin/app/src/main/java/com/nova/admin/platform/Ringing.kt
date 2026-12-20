@@ -1,10 +1,6 @@
 package com.nova.admin.platform
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import android.telecom.TelecomManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,27 +29,9 @@ object Ringing {
     fun seconds(now: Long = System.currentTimeMillis()): Long = ((now - since) / 1000).coerceAtLeast(0)
 }
 
-/** Picking up and turning down the ringing call from inside Nova Desk. */
+/** Picking up and turning down phone calls is handled by the device Phone app (no restricted call permissions). */
 object CallControl {
-    fun canAnswer(context: Context): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
-
-    /** Answers the ringing call. Without the permission the dispatcher answers on the phone itself. */
-    fun pickUp(context: Context): Boolean {
-        if (!canAnswer(context)) return false
-        return runCatching {
-            @Suppress("DEPRECATION")
-            context.getSystemService(TelecomManager::class.java)?.acceptRingingCall()
-            true
-        }.getOrDefault(false)
-    }
-
-    /** Rejects the ringing call (Android 9 and up, with the answer-calls permission). */
-    fun decline(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !canAnswer(context)) return false
-        return runCatching {
-            @Suppress("DEPRECATION")
-            context.getSystemService(TelecomManager::class.java)?.endCall() == true
-        }.getOrDefault(false)
-    }
+    fun canAnswer(context: Context): Boolean = false
+    fun pickUp(context: Context): Boolean = false
+    fun decline(context: Context): Boolean = false
 }

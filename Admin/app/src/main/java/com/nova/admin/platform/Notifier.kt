@@ -21,7 +21,6 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.nova.admin.BubbleActivity
-import com.nova.admin.LockCallActivity
 import com.nova.admin.MainActivity
 import com.nova.admin.R
 import com.nova.admin.data.AdminRideDetail
@@ -82,14 +81,7 @@ object Notifier {
         Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    fun canFullScreen(context: Context): Boolean =
-        Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true
-
-    /** Android 14+: the user grants full-screen alerts on this settings page. */
-    fun openFullScreenSettings(context: Context) {
-        if (Build.VERSION.SDK_INT < 34) return
-        open(context, Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:${context.packageName}")))
-    }
+    fun canFullScreen(context: Context): Boolean = false
 
     /** Android 16+: the page where the user allows Live Updates for this app. */
     fun openLiveUpdateSettings(context: Context) {
@@ -136,10 +128,6 @@ object Notifier {
         val name = info?.account?.name?.takeIf { it.isNotBlank() } ?: "New caller"
         val usual = info?.recentTrips?.firstOrNull()?.let { "Usually ${it.pickupName} → ${it.dropoffName}" }
             ?: if (info?.known == true) "${info.tripsCount} trips" else "Never called before"
-        val full = Intent(context, LockCallActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
-            .putExtra(EXTRA_PHONE, phone).putExtra(LockCallActivity.EXTRA_NAME, name).putExtra(LockCallActivity.EXTRA_USUAL, usual)
-        val fullPending = PendingIntent.getActivity(context, 11, full, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val open = openApp(context, "incoming", phone = phone, request = 12)
 
         val person = Person.Builder().setName(name).setKey(phone).setImportant(true).build()
@@ -169,7 +157,7 @@ object Notifier {
             .setSmallIcon(R.drawable.ic_stat_desk)
             .setContentTitle(name)
             .setContentText("${Fmt.phone(phone)} · $usual")
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setShortcutId(SHORTCUT_CALL)
             .setStyle(
@@ -178,7 +166,6 @@ object Notifier {
             )
             .setBubbleMetadata(bubble)
             .setContentIntent(open)
-            .setFullScreenIntent(fullPending, true)
             .setAutoCancel(true)
             .setTimeoutAfter(90_000)
             .addAction(0, "Book a trip", open)
@@ -274,7 +261,6 @@ object Notifier {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setContentIntent(open)
-            .setFullScreenIntent(open, true)
             .setOngoing(true)
             .build()
         post(context, id, n)
