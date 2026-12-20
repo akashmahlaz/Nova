@@ -12,7 +12,9 @@
 }
 -keepclassmembers enum com.nova.** { *; }
 
-# OkHttp/WebRTC keep generic signatures; R8 handles most, but keep public API models.
+# OkHttp/WebRTC keep generic signatures; R8 must preserve WebRTC JNI-invoked classes/callbacks.
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**

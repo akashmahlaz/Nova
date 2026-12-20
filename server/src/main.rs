@@ -86,6 +86,20 @@ async fn main() {
     if cfg.otp_dev_log {
         tracing::warn!("OTP_DEV_LOG=true: OTP codes are logged, not sent. Development only.");
     }
+    if cfg.jwt_secret == cfg.otp_secret {
+        tracing::error!("SECURITY: JWT_SECRET and OTP_HMAC_SECRET are identical — rotate them to separate 32+ byte random secrets before production.");
+    }
+    if let Some(ref stripe) = cfg.stripe {
+        if stripe.secret_key.starts_with("sk_test_") || stripe.publishable_key.starts_with("pk_test_") {
+            tracing::warn!("STRIPE is in TEST mode (sk_test_/pk_test_); switch to live keys before production.");
+        }
+        if stripe.webhook_secret.is_none() {
+            tracing::warn!("STRIPE_WEBHOOK_SECRET is not set: Stripe webhooks cannot be verified.");
+        }
+    }
+    if cfg.ice.turn_urls.is_empty() {
+        tracing::warn!("TURN_URLS is not set: WebRTC in-app voice calls may fail on carrier NAT mobile data.");
+    }
 
     let max_conns: u32 = std::env::var("PG_MAX_CONNECTIONS")
         .ok()
