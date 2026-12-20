@@ -181,11 +181,6 @@ fun PrivacyPolicyScreen(nav: Navigator) {
     SubPage(
         "Privacy policy",
         onBack = { nav.back() },
-        actions = {
-            AppConfigStore.privacyUrl?.let { url ->
-                TextButton(onClick = { openUrl(url) }) { Text("Web") }
-            }
-        },
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
@@ -374,11 +369,6 @@ fun TermsOfServiceScreen(nav: Navigator) {
     SubPage(
         "Terms of service",
         onBack = { nav.back() },
-        actions = {
-            AppConfigStore.termsUrl?.let { url ->
-                TextButton(onClick = { openUrl(url) }) { Text("Web") }
-            }
-        },
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
