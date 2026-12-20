@@ -194,7 +194,11 @@ fun NovaDriverApp(
             entry<Profile> { ProfileScreen(nav) }
             entry<Prefs> { PrefsScreen(nav) }
             entry<Settings> { SettingsScreen(nav) }
+            entry<PrivacyPolicy> { PrivacyPolicyScreen(nav) }
+            entry<TermsOfService> { TermsOfServiceScreen(nav) }
+            entry<DataExport> { DataExportScreen(nav) }
             entry<Help> { HelpScreen(nav) }
+            entry<Support> { DriverSupportScreen(nav) }
             entry<NoShow> { NoShowScreen(nav) }
             entry<RiderCancelled> { RiderCancelledScreen(nav) }
             entry<ConnectionLost> { ConnectionLostScreen(nav) }

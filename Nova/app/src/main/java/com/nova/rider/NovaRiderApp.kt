@@ -244,6 +244,7 @@ fun NovaRiderApp(
             entry<Settings> { SettingsScreen(nav) }
             entry<PrivacyPolicy> { PrivacyPolicyScreen(nav) }
             entry<TermsOfService> { TermsOfServiceScreen(nav) }
+            entry<DataExport> { DataExportScreen(nav) }
             entry<Safety> { SafetyScreen(nav) }
             entry<Help> { HelpScreen(nav) }
             entry<HelpTopic> { key -> HelpTopicScreen(nav, key.topic) }

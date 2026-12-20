@@ -951,26 +951,59 @@ pub struct AdminRide {
     arrived_at: Option<DateTime<Utc>>,
 }
 
-async fn list_rides(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<AdminRide>>, ApiError> {
+#[derive(Deserialize)]
+pub struct RidesQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+async fn list_rides(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<RidesQuery>,
+) -> Result<Json<Vec<AdminRide>>, ApiError> {
     require_admin(&st, &headers).await?;
-    let rows = sqlx::query_as::<_, AdminRide>(
-        "SELECT r.id, r.rider_id, r.driver_id, r.status, r.product_id,
-                CASE WHEN r.dispatched_by IS NOT NULL THEN r.passenger_name
-                     ELSE trim(concat(ru.first_name, ' ', ru.last_name)) END AS rider_name,
-                CASE WHEN du.id IS NOT NULL THEN trim(concat(du.first_name, ' ', du.last_name)) ELSE NULL END AS driver_name,
-                r.pickup_name, r.dropoff_name, r.currency, r.fare_cents, r.distance_meters, r.duration_seconds,
-                r.payment_method, r.created_at, r.dispatched_by IS NOT NULL AS dispatched,
-                r.scheduled_at, r.arrived_at
-         FROM rides r
-         JOIN users ru ON ru.id = r.rider_id
-         LEFT JOIN users du ON du.id = r.driver_id
-         WHERE r.id IN (SELECT id FROM rides ORDER BY created_at DESC LIMIT 120)
-            OR r.status IN ('scheduled', 'requested', 'accepted', 'arriving', 'in_progress')
-         ORDER BY r.created_at DESC
-         LIMIT 400",
-    )
-    .fetch_all(&st.pool)
-    .await?;
+    let rows = if q.limit.is_some() || q.offset.is_some() {
+        let limit = q.limit.unwrap_or(100).clamp(1, 500);
+        let offset = q.offset.unwrap_or(0).max(0);
+        sqlx::query_as::<_, AdminRide>(
+            "SELECT r.id, r.rider_id, r.driver_id, r.status, r.product_id,
+                    CASE WHEN r.dispatched_by IS NOT NULL THEN r.passenger_name
+                         ELSE trim(concat(ru.first_name, ' ', ru.last_name)) END AS rider_name,
+                    CASE WHEN du.id IS NOT NULL THEN trim(concat(du.first_name, ' ', du.last_name)) ELSE NULL END AS driver_name,
+                    r.pickup_name, r.dropoff_name, r.currency, r.fare_cents, r.distance_meters, r.duration_seconds,
+                    r.payment_method, r.created_at, r.dispatched_by IS NOT NULL AS dispatched,
+                    r.scheduled_at, r.arrived_at
+             FROM rides r
+             JOIN users ru ON ru.id = r.rider_id
+             LEFT JOIN users du ON du.id = r.driver_id
+             ORDER BY r.created_at DESC
+             LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&st.pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, AdminRide>(
+            "SELECT r.id, r.rider_id, r.driver_id, r.status, r.product_id,
+                    CASE WHEN r.dispatched_by IS NOT NULL THEN r.passenger_name
+                         ELSE trim(concat(ru.first_name, ' ', ru.last_name)) END AS rider_name,
+                    CASE WHEN du.id IS NOT NULL THEN trim(concat(du.first_name, ' ', du.last_name)) ELSE NULL END AS driver_name,
+                    r.pickup_name, r.dropoff_name, r.currency, r.fare_cents, r.distance_meters, r.duration_seconds,
+                    r.payment_method, r.created_at, r.dispatched_by IS NOT NULL AS dispatched,
+                    r.scheduled_at, r.arrived_at
+             FROM rides r
+             JOIN users ru ON ru.id = r.rider_id
+             LEFT JOIN users du ON du.id = r.driver_id
+             WHERE r.id IN (SELECT id FROM rides ORDER BY created_at DESC LIMIT 120)
+                OR r.status IN ('scheduled', 'requested', 'accepted', 'arriving', 'in_progress')
+             ORDER BY r.created_at DESC
+             LIMIT 400",
+        )
+        .fetch_all(&st.pool)
+        .await?
+    };
     Ok(Json(rows))
 }
 

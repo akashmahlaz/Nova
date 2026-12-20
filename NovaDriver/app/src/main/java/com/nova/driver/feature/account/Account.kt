@@ -422,7 +422,7 @@ fun PayoutCard(modifier: Modifier = Modifier) {
                 )
                 Text(
                     when {
-                        enabled -> s?.totals.orEmpty().takeIf { it.isNotEmpty() }?.joinToString(" · ") { (cur, cents) -> "${formatMoney(cents, cur)} sent" } ?: "Nothing sent yet"
+                        enabled -> s.totals.takeIf { it.isNotEmpty() }?.joinToString(" · ") { (cur, cents) -> "${formatMoney(cents, cur)} sent" } ?: "Nothing sent yet"
                         s?.started == true -> "Stripe still needs a few details before it can pay you."
                         else -> "Verify your identity and add a bank account with Stripe."
                     },
@@ -717,20 +717,11 @@ fun SettingsScreen(nav: Navigator) {
                 runCatching { context.startActivity(intent) }
             })
         }
-        Group("Legal")
+        Group("Privacy & legal")
         SegmentedColumn {
-            val privacyUrl = com.nova.driver.data.AppConfigStore.privacyUrl
-            val termsUrl = com.nova.driver.data.AppConfigStore.termsUrl
-            val linkCount = (if (privacyUrl != null) 1 else 0) + (if (termsUrl != null) 1 else 0)
-            if (privacyUrl != null) {
-                NovaListItem(0, linkCount, "Privacy policy", supporting = "How Nova collects and uses your data", leading = { Icon(NovaIcons.Shield, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { openLink(privacyUrl) })
-            }
-            if (termsUrl != null) {
-                NovaListItem(if (privacyUrl != null) 1 else 0, linkCount, "Terms of service", supporting = "The agreement to drive with Nova", leading = { Icon(NovaIcons.Doc, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { openLink(termsUrl) })
-            }
-            if (linkCount == 0) {
-                NovaListItem(0, 1, "Legal pages", supporting = "Not available while offline. Try again when you have signal.", leading = { Icon(NovaIcons.Doc, null) })
-            }
+            NovaListItem(0, 3, "Privacy policy", supporting = "How Nova collects, protects, and deletes your data", leading = { Icon(NovaIcons.Shield, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { nav.go(PrivacyPolicy) })
+            NovaListItem(1, 3, "Terms of service", supporting = "The agreement to drive with Nova", leading = { Icon(NovaIcons.Doc, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { nav.go(TermsOfService) })
+            NovaListItem(2, 3, "Download my data", supporting = "Preview and export your driver records as HTML or JSON", leading = { Icon(NovaIcons.Download, null) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { nav.go(DataExport) })
         }
         SegmentedColumn {
             NovaListItem(0, 1, "Delete account", supporting = "Closes your driver account after 30 days", leading = { Icon(NovaIcons.Trash, null, tint = c.error) }, trailing = { Icon(NovaIcons.Chev, null) }, onClick = { confirmDelete = true })
@@ -825,15 +816,16 @@ fun HelpScreen(nav: Navigator) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(onClick = { com.nova.driver.data.AppConfigStore.supportPhone?.let { phone -> dial(context, phone) } }, shape = RoundedCornerShape(28.dp), color = NovaTheme.colors.cta, contentColor = NovaTheme.colors.onCta, modifier = Modifier.weight(1f).heightIn(min = 96.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) { Icon(NovaIcons.Phone, null); Text("Call support · 24/7", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
+            Surface(onClick = { nav.go(Support) }, shape = RoundedCornerShape(28.dp), color = NovaTheme.colors.cta, contentColor = NovaTheme.colors.onCta, modifier = Modifier.weight(1f).heightIn(min = 96.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) { Icon(NovaIcons.Msg, null); Text("Chat with support", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
             }
-            Surface(onClick = { nav.go(Inbox) }, shape = RoundedCornerShape(28.dp), color = c.surfaceContainerHigh, modifier = Modifier.weight(1f).heightIn(min = 96.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) { Icon(NovaIcons.Msg, null); Text("Your inbox", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
+            Surface(onClick = { com.nova.driver.data.AppConfigStore.supportPhone?.let { phone -> dial(context, phone) } }, shape = RoundedCornerShape(28.dp), color = c.surfaceContainerHigh, modifier = Modifier.weight(1f).heightIn(min = 96.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) { Icon(NovaIcons.Phone, null); Text("Call support · 24/7", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
             }
         }
         Text("Topics", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
         val topics = listOf(
+            Triple("Your inbox", NovaIcons.Bell, c.primaryContainer to c.onPrimaryContainer) to { nav.go(Inbox) },
             Triple("Rider safety training", NovaIcons.ShieldCheck, NovaTheme.colors.cta to NovaTheme.colors.onCta) to { nav.go(SafetyTraining) },
             Triple("Earnings & payouts", NovaIcons.Wallet, c.primaryContainer to c.onPrimaryContainer) to { nav.tab(DriverTab.Earnings) },
             Triple("Account & documents", NovaIcons.Doc, c.secondaryContainer to c.onSecondaryContainer) to { nav.go(DocExpired) },

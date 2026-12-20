@@ -212,13 +212,10 @@ struct Job {
 async fn load_job(st: &AppState, ride: Uuid) -> Result<Option<Job>, ApiError> {
     Ok(sqlx::query_as::<_, Job>(
         "SELECT r.rider_id, r.product_id, p.name AS product_name, r.dropoff_name, r.pickup_lat, r.pickup_lng,
-                r.requested_at,
-                CASE WHEN r.dispatched_by IS NOT NULL THEN r.needs_wheelchair
-                     ELSE COALESCE(s.wheelchair_access, false) END AS wheelchair,
+                r.requested_at, r.needs_wheelchair AS wheelchair,
                 r.assigned_driver_id, r.dispatch_fallback, r.dispatch_fallback_at
          FROM rides r
          JOIN ride_products p ON p.id = r.product_id
-         LEFT JOIN rider_settings s ON s.user_id = r.rider_id
          WHERE r.id = $1 AND r.status = 'requested' AND r.requested_at IS NOT NULL",
     )
     .bind(ride)
@@ -447,7 +444,71 @@ async fn next_driver(
     skip: &HashSet<Uuid>,
 ) -> Result<Option<(Uuid, i32, Option<i32>)>, ApiError> {
     let mut redis = st.redis.clone();
-    // H3 grid_disk around the pickup, then one SUNION: the candidate set costs a fixed number of
+
+    // 1. Airport & taxi-rank FIFO queue priority: if the pickup lies inside an active queue zone,
+    // offer to the longest-waiting eligible driver in that queue first.
+    let queued: Vec<Uuid> = crate::queues::fifo_candidates(st, job.pickup_lat, job.pickup_lng)
+        .await
+        .into_iter()
+        .filter(|id| !skip.contains(id))
+        .collect();
+    if !queued.is_empty() {
+        let mut qcheck = redis::pipe();
+        for id in &queued {
+            qcheck.cmd("EXISTS").arg(drivers::seen_key(*id));
+            qcheck.cmd("GET").arg(drivers::loc_key(*id));
+        }
+        if let Ok(qreplies) = qcheck.query_async::<Vec<redis::Value>>(&mut redis).await {
+            let mut live_queued: Vec<(Uuid, i32)> = Vec::new();
+            for (i, id) in queued.iter().enumerate() {
+                let alive: bool = redis::from_redis_value(qreplies[i * 2].clone()).unwrap_or(false);
+                if !alive {
+                    continue;
+                }
+                let raw: Option<String> = redis::from_redis_value(qreplies[i * 2 + 1].clone()).unwrap_or(None);
+                let dist_m = raw
+                    .as_deref()
+                    .and_then(drivers::lat_lng_of)
+                    .map(|(lat, lng)| drivers::haversine_m((job.pickup_lat, job.pickup_lng), (lat, lng)).round() as i32)
+                    .unwrap_or(0);
+                live_queued.push((*id, dist_m));
+            }
+            if !live_queued.is_empty() {
+                let qids: Vec<Uuid> = live_queued.iter().map(|(id, _)| *id).collect();
+                let winner: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT d.user_id
+                     FROM unnest($1::uuid[]) WITH ORDINALITY AS c(id, ord)
+                     JOIN drivers d ON d.user_id = c.id AND d.status = 'approved'
+                     JOIN users u ON u.id = d.user_id AND u.deletion_requested_at IS NULL
+                     JOIN vehicles v ON v.driver_id = d.user_id AND v.active
+                     JOIN driver_products dp ON dp.driver_id = d.user_id AND dp.product_id = $2 AND dp.enabled
+                     WHERE (NOT $3 OR v.wheelchair_accessible)
+                       AND d.user_id <> $5
+                       AND NOT EXISTS (SELECT 1 FROM rides r WHERE r.driver_id = d.user_id AND r.status IN ('accepted', 'arriving', 'in_progress'))
+                       AND NOT EXISTS (SELECT 1 FROM ride_offers o WHERE o.ride_id = $4 AND o.driver_id = d.user_id)
+                       AND NOT EXISTS (SELECT 1 FROM ride_offers o WHERE o.driver_id = d.user_id AND o.response IS NULL AND o.expires_at > now())
+                       AND (d.destination IS NULL OR EXISTS (
+                            SELECT 1 FROM rides t WHERE t.id = $4
+                              AND ST_Distance(ST_SetSRID(ST_MakePoint(t.dropoff_lng, t.dropoff_lat), 4326)::geography, d.destination)
+                                  < ST_Distance(t.pickup, d.destination)))
+                     ORDER BY c.ord LIMIT 1",
+                )
+                .bind(&qids)
+                .bind(&job.product_id)
+                .bind(job.wheelchair)
+                .bind(ride)
+                .bind(job.rider_id)
+                .fetch_optional(&st.pool)
+                .await?;
+                if let Some(driver_id) = winner {
+                    let dist_m = live_queued.iter().find(|(id, _)| *id == driver_id).map(|(_, m)| *m).unwrap_or(0);
+                    return Ok(Some((driver_id, dist_m, None)));
+                }
+            }
+        }
+    }
+
+    // 2. H3 grid_disk around the pickup, then one SUNION: the candidate set costs a fixed number of
     // cell lookups instead of a geohash range scan over every online driver in the city.
     let keys = drivers::nearby_cell_keys(job.pickup_lat, job.pickup_lng, km)
         .ok_or(ApiError::BadRequest("invalid_location"))?;

@@ -303,25 +303,70 @@ fun DocExpiredScreen(nav: Navigator) {
                 }
                 Text(if (first != null) "${attention.size} document${if (attention.size > 1) "s" else ""} need${if (attention.size == 1) "s" else ""} a new upload" else "Your documents are in order",
                     style = MaterialTheme.typography.headlineMedium.copy(fontSize = 32.sp, lineHeight = 36.sp), color = ink)
-                Text(if (first != null) "Upload a clear photo and our team will review it, usually the same day." else "Nothing to do right now.", fontSize = 15.sp, lineHeight = 22.sp, color = ink)
+                Text(
+                    if (first != null) "Tap any document below to upload a clear photo. Our team usually reviews it the same day."
+                    else "Tap any document below anytime to upload a renewed licence, WoF/CoF, or insurance certificate.",
+                    fontSize = 15.sp, lineHeight = 22.sp, color = ink,
+                )
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             docs.forEachIndexed { i, d ->
                 val bad = d.required && (d.status == null || d.status == "rejected")
-                Row(Modifier.fillMaxWidth().clip(groupShape(i, docs.size)).background(if (bad) c.surfaceContainerHigh else c.surfaceContainer).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (bad) IconTile(NovaIcons.Doc, c.errorContainer, c.onErrorContainer)
-                    else Box(Modifier.size(40.dp).clip(CircleShape).background(NovaTheme.colors.cta), contentAlignment = Alignment.Center) { Icon(NovaIcons.Check, null, tint = NovaTheme.colors.onCta) }
-                    Column {
-                        Text(d.name, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text(when (d.status) { "verified" -> "Verified"; "uploaded" -> "In review"; "rejected" -> d.rejectionReason ?: "Sent back"; else -> "Not uploaded" },
-                            fontSize = 13.sp, color = if (bad) c.error else c.onSurfaceVariant)
+                val uploadedDate = d.uploadedAt?.let { iso ->
+                    runCatching {
+                        java.time.Instant.parse(iso).atZone(java.time.ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
+                    }.getOrNull()
+                }
+                val statusLabel = when (d.status) {
+                    "verified" -> listOfNotNull("Verified", uploadedDate?.let { "Updated $it" }).joinToString(" · ")
+                    "uploaded" -> listOfNotNull("In review", uploadedDate?.let { "Uploaded $it" }).joinToString(" · ")
+                    "rejected" -> d.rejectionReason?.takeIf { it.isNotBlank() } ?: "Sent back — upload a clearer copy"
+                    else -> if (d.required) "Required · Not uploaded" else "Optional · Not uploaded"
+                }
+                val actionText = when {
+                    d.status == null -> "Upload"
+                    d.status == "rejected" -> "Re-upload"
+                    else -> "Update"
+                }
+                Surface(
+                    onClick = { nav.go(Scan(d.category, d.name)) },
+                    shape = groupShape(i, docs.size),
+                    color = if (bad) c.surfaceContainerHigh else c.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        when {
+                            bad -> IconTile(NovaIcons.Doc, c.errorContainer, c.onErrorContainer)
+                            d.status == "verified" -> Box(Modifier.size(40.dp).clip(CircleShape).background(NovaTheme.colors.cta), contentAlignment = Alignment.Center) {
+                                Icon(NovaIcons.Check, null, tint = NovaTheme.colors.onCta)
+                            }
+                            else -> IconTile(NovaIcons.Doc, c.tertiaryContainer, c.onTertiaryContainer)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(d.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.onSurface)
+                            Text(statusLabel, fontSize = 13.sp, color = if (bad) c.error else c.onSurfaceVariant)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                actionText,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (bad) c.error else c.primary,
+                            )
+                            Icon(NovaIcons.Chev, null, modifier = Modifier.size(18.dp), tint = if (bad) c.error else c.onSurfaceVariant)
+                        }
                     }
                 }
             }
         }
         Spacer(Modifier.weight(1f))
-        if (first != null) NovaButton("Upload ${first.name.lowercase()}", onClick = { nav.go(Scan(first.category, first.name)) }, height = 96.dp, leadingIcon = NovaIcons.Camera, textStyle = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp))
+        if (first != null) NovaButton("Upload ${first.name.lowercase()}", onClick = { nav.go(Scan(first.category, first.name)) }, height = 72.dp, leadingIcon = NovaIcons.Camera, textStyle = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.ExtraBold))
     }
 }
 

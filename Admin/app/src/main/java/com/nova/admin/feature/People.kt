@@ -207,6 +207,7 @@ data class DriversView(
     val pending: Int,
     val lines: List<DriverLine>,
     val loading: Boolean = false,
+    val error: String? = null,
     val empty: String = "No drivers here",
 )
 
@@ -216,6 +217,7 @@ class DriversActions(
     val approvals: () -> Unit = {},
     val open: (DriverLine) -> Unit = {},
     val call: (DriverLine) -> Unit = {},
+    val retry: () -> Unit = {},
 )
 
 private fun liveStatus(d: AdminDriver, live: DispatchDriver?): Pair<String, Boolean> = when {
@@ -261,6 +263,7 @@ fun DriversScreen() {
             )
         },
         loading = b == null && board.error == null,
+        error = if (b == null) board.error else null,
         empty = when {
             board.error != null -> "Couldn't load drivers"
             tab == 0 -> "Nobody is on shift right now"
@@ -272,6 +275,7 @@ fun DriversScreen() {
         DriversActions(
             tab = { tab = it }, search = { nav.go(Search) }, approvals = { nav.go(Approvals) },
             open = { nav.go(DriverProfile(it.id)) }, call = { Phone.dial(context, it.phone) },
+            retry = { board.refresh() },
         ),
     )
 }
@@ -295,7 +299,13 @@ fun DriversContent(v: DriversView, a: DriversActions) {
             NdIcon(NdIcons.chevronRight, 20.dp, Nd.coralInk)
         }
         if (v.loading) ListLoading()
-        else NdGroup {
+        else if (v.error != null) NdGroup {
+            NdGroupRow(
+                0, 1, "Couldn't load drivers", v.error, minHeight = 72.dp, bg = Nd.redSoft,
+                leading = { NdSquareIcon(NdIcons.warning, Nd.red, Nd.white) },
+                trailing = { NdPill("Try again", Nd.red, Nd.white, a.retry, height = 38.dp, hPad = 14.dp, fontSize = 13) },
+            )
+        } else NdGroup {
             if (v.lines.isEmpty()) EmptyRow(v.empty, NdIcons.car)
             v.lines.forEachIndexed { i, l ->
                 PersonRow(
@@ -404,10 +414,12 @@ fun DriverProfileScreen(key: DriverProfile) {
         l.deciding -> "Looking at a trip" to true
         else -> "Free · on shift" to true
     }
+    val cashCur = cash.firstOrNull()?.currency ?: Fmt.localCurrencyCode()
+    val todayCur = today.firstOrNull()?.currency ?: Fmt.localCurrencyCode()
     val docs = d.documents.map { it.line(d.driver.licenceExpiry) } + listOfNotNull(
         if (cash.isEmpty()) null else DocLine(
             "cash", "Cash $first took today",
-            "${Fmt.money(cash.sumOf { it.fareCents })} from ${cash.size} cash trip${if (cash.size == 1) "" else "s"}",
+            "${Fmt.money(cash.sumOf { it.fareCents }, cashCur)} from ${cash.size} cash trip${if (cash.size == 1) "" else "s"}",
             NdIcons.wallet, Nd.coralSoft, Nd.coralInk, action = "Settle", actionTonal = false,
         ),
     )
@@ -418,7 +430,7 @@ fun DriverProfileScreen(key: DriverProfile) {
         status = status, onShift = onShift,
         stats = listOf(
             "${today.size}" to "trips today",
-            Fmt.money(today.sumOf { it.fareCents }).substringBefore('.') to "fares today",
+            Fmt.money(today.sumOf { it.fareCents }, todayCur).substringBefore('.') to "fares today",
             "${d.completedTrips}" to "trips in all",
         ),
         docs = docs, first = first, canCall = d.driver.phone != null, driverStatus = d.driver.status,
@@ -547,6 +559,7 @@ data class ApprovalsView(
     val canApprove: Boolean,
     val busy: Boolean = false,
     val loading: Boolean = false,
+    val error: String? = null,
 )
 
 class ApprovalsActions(
@@ -557,6 +570,7 @@ class ApprovalsActions(
     val mark: (CheckLine) -> Unit = {},
     val request: () -> Unit = {},
     val approve: () -> Unit = {},
+    val retry: () -> Unit = {},
 )
 
 private fun AdminDriverDoc.check(): CheckLine {
@@ -604,7 +618,8 @@ fun ApprovalsScreen() {
         },
         checks = docs.map { it.check() },
         canRequest = toRequest != null, canApprove = d?.readyForApproval == true, busy = run.busy,
-        loading = all == null || (chosen != null && d == null),
+        loading = (all == null && pending.error == null) || (chosen != null && d == null && detail.error == null),
+        error = pending.error ?: if (chosen != null && d == null) detail.error else null,
     )
     fun openDoc(doc: AdminDriverDoc?) {
         doc?.viewUrl?.let { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } }
@@ -623,6 +638,7 @@ fun ApprovalsScreen() {
             approve = {
                 chosen?.let { c -> run.run("${Fmt.firstName(c.name)} approved") { Api.setDriverStatus(c.userId, "approved", null); tab = 0; pending.refresh() } }
             },
+            retry = { pending.refresh(); detail.refresh() },
         ),
     )
     asking?.let { doc ->
@@ -652,6 +668,13 @@ fun ApprovalsContent(v: ApprovalsView, a: ApprovalsActions) {
         val c = v.card
         when {
             v.loading -> ListLoading()
+            v.error != null -> NdGroup {
+                NdGroupRow(
+                    0, 1, "Couldn't load applications", v.error, minHeight = 72.dp, bg = Nd.redSoft,
+                    leading = { NdSquareIcon(NdIcons.warning, Nd.red, Nd.white) },
+                    trailing = { NdPill("Try again", Nd.red, Nd.white, a.retry, height = 38.dp, hPad = 14.dp, fontSize = 13) },
+                )
+            }
             c == null -> NdGroup { EmptyRow("No new drivers to check", NdIcons.check) }
             else -> {
                 Row(
@@ -728,6 +751,7 @@ data class RidersView(
     val chip: Int,
     val lines: List<RiderLine>,
     val loading: Boolean = false,
+    val error: String? = null,
     val empty: String = "Nobody matches",
 )
 
@@ -736,6 +760,7 @@ class RidersActions(
     val query: (String) -> Unit = {},
     val chip: (Int) -> Unit = {},
     val open: (RiderLine) -> Unit = {},
+    val retry: () -> Unit = {},
 )
 
 internal fun AdminUser.riderLine(): RiderLine {
@@ -783,6 +808,7 @@ fun RidersScreen() {
         query = query, chips = riderChips, chip = chip,
         lines = list.take(200).map { it.riderLine() },
         loading = users.data == null && users.error == null,
+        error = if (users.data == null) users.error else null,
         empty = when {
             users.error != null -> "Couldn't load riders"
             q.isNotEmpty() -> "Nobody matches “$query”"
@@ -794,6 +820,7 @@ fun RidersScreen() {
         RidersActions(
             add = { nav.go(AddRider) }, query = { query = it.take(60) }, chip = { chip = if (chip == it) -1 else it },
             open = { nav.go(RiderProfile(userId = it.id, phone = it.phone)) },
+            retry = { users.refresh() },
         ),
     )
 }
@@ -807,7 +834,13 @@ fun RidersContent(v: RidersView, a: RidersActions) {
             v.chips.forEachIndexed { i, c -> NdChip(c, i == v.chip, { a.chip(i) }, selBg = Nd.indigoSoft, selInk = Nd.indigoInk) }
         }
         if (v.loading) ListLoading()
-        else NdGroup {
+        else if (v.error != null) NdGroup {
+            NdGroupRow(
+                0, 1, "Couldn't load riders", v.error, minHeight = 72.dp, bg = Nd.redSoft,
+                leading = { NdSquareIcon(NdIcons.warning, Nd.red, Nd.white) },
+                trailing = { NdPill("Try again", Nd.red, Nd.white, a.retry, height = 38.dp, hPad = 14.dp, fontSize = 13) },
+            )
+        } else NdGroup {
             if (v.lines.isEmpty()) EmptyRow(v.empty, NdIcons.people)
             v.lines.forEachIndexed { i, l ->
                 PersonRow(

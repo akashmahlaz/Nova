@@ -136,7 +136,7 @@ class MoreActions(
 )
 
 private data class MoreCounts(
-    val tripsToday: Int, val cashCents: Long, val team: Int, val laterToday: Int, val sos: Int,
+    val tripsToday: Int, val cashCents: Long, val cashCurrency: String, val team: Int, val laterToday: Int, val sos: Int,
     val feedback: Int, val callsToday: Int,
 )
 
@@ -153,9 +153,11 @@ fun MoreScreen() {
             val ticketsD = async { Api.tickets() }
             val rides = ridesD.await()
             val calls = callsD.await()
+            val cashRides = rides.filter { inThisWeek(it.createdAt) && it.status == "completed" && it.paymentMethod != "card" }
             MoreCounts(
                 rides.count { isToday(it.createdAt) },
-                rides.filter { inThisWeek(it.createdAt) && it.status == "completed" && it.paymentMethod != "card" }.sumOf { it.fareCents },
+                cashRides.sumOf { it.fareCents },
+                cashRides.firstOrNull()?.currency ?: rides.firstOrNull()?.currency ?: Fmt.localCurrencyCode(),
                 usersD.await().count { it.role == "admin" && it.active },
                 rides.count { it.status == "scheduled" && isToday(it.scheduledAt) },
                 sosD.await().size,
@@ -181,7 +183,7 @@ fun MoreScreen() {
             shift = shift,
             tiles = moreTiles(
                 today = c?.let { "${it.tripsToday} trips" } ?: dash,
-                money = c?.let { "${Fmt.money(it.cashCents)} cash out" } ?: dash,
+                money = c?.let { "${Fmt.money(it.cashCents, it.cashCurrency)} cash out" } ?: dash,
                 team = c?.let { "${it.team} on the team" } ?: dash,
                 later = c?.let { "${it.laterToday} today" } ?: dash,
                 sos = c?.let { if (it.sos == 0) "All calm" else "${it.sos} alert${if (it.sos == 1) "" else "s"}" } ?: dash,
@@ -335,7 +337,7 @@ fun ReportsScreen() {
         fun ampm(h: Int) = if (h < 12) "AM" else "PM"
         ReportsView(
             sub = "${now.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH))} · up to ${Fmt.time(Instant.now().toString())}",
-            fares = Fmt.money(done.sumOf { it.fareCents }),
+            fares = Fmt.money(done.sumOf { it.fareCents }, done.firstOrNull()?.currency ?: rides.firstOrNull()?.currency ?: Fmt.localCurrencyCode()),
             faresNote = "${done.size} trips" + (change?.let { " · ${if (it >= 0) "up" else "down"} ${kotlin.math.abs(it)}% on last $dayName" } ?: ""),
             answer = avgCall to "average call", answerNote = "${calls.size} calls today",
             pickup = toPickup to "to pickup", pickupNote = "Goal: under 8 min",
@@ -414,6 +416,9 @@ data class MoneyView(
     val failed: List<FailedCard> = emptyList(),
     val cardsOff: Boolean = false,
     val loading: Boolean = false,
+    val canRunPayouts: Boolean = false,
+    val runningPayouts: Boolean = false,
+    val error: String? = null,
 )
 
 class MoneyActions(
@@ -422,6 +427,8 @@ class MoneyActions(
     val trip: (String) -> Unit = {},
     val retry: (String) -> Unit = {},
     val settle: (CashDriver) -> Unit = {},
+    val runPayouts: () -> Unit = {},
+    val retryLoad: () -> Unit = {},
 )
 
 @Composable
@@ -449,18 +456,22 @@ fun MoneyScreen() {
     }
     val owed = owedLoad.data?.drivers.orEmpty().filter { it.balanceCents > 0 }
     val d = load.data
-    val view = if (d == null) MoneyView("…", if (load.error != null) "Couldn't load money" else "Loading", "…", "Friday payout", "", emptyList(), loading = true)
-    else {
+    val view = if (d == null) MoneyView(
+        "…", if (load.error != null) "Couldn't load money" else "Loading", "…", "Driver payouts", "", emptyList(),
+        loading = load.error == null, error = load.error?.friendly(),
+    ) else {
         val (p, rides) = d
         val t = p.totals.firstOrNull()
         val cash = rides.filter { inThisWeek(it.createdAt) && it.status == "completed" && it.paymentMethod != "card" }
+        val cashCur = cash.firstOrNull()?.currency ?: t?.currency ?: Fmt.localCurrencyCode()
         val waiting = p.drivers.filter { it.waitingCents > 0 }
+        val waitCur = waiting.firstOrNull()?.currency ?: t?.currency ?: Fmt.localCurrencyCode()
         MoneyView(
-            cash = Fmt.money(cash.sumOf { it.fareCents }),
+            cash = Fmt.money(cash.sumOf { it.fareCents }, cashCur),
             cashNote = "From ${cash.size} cash trip${if (cash.size == 1) "" else "s"}",
             card = Fmt.money(t?.chargedCents ?: 0L, t?.currency ?: Fmt.localCurrencyCode()),
-            payout = "Friday payout",
-            payoutNote = "${Fmt.money(waiting.sumOf { it.waitingCents })} to ${waiting.size} driver${if (waiting.size == 1) "" else "s"}, less their cash",
+            payout = "Driver payouts",
+            payoutNote = if (waiting.isEmpty()) "All settled · nothing waiting to transfer" else "${Fmt.money(waiting.sumOf { it.waitingCents }, waitCur)} waiting for ${waiting.size} driver${if (waiting.size == 1) "" else "s"}",
             lines = owed.map { o ->
                 val name = o.name.ifBlank { "Driver" }
                 CashLine(
@@ -469,23 +480,41 @@ fun MoneyScreen() {
                     Fmt.money(o.balanceCents, o.currency), o,
                 )
             },
-            failed = p.trips.filter { it.riderState == "failed" }.map {
-                FailedCard(it.rideId, it.riderName, "${it.dropoffName} · ${Fmt.money(it.fareCents, it.currency)}" + (it.failureCode?.let { c -> " · ${c.replace('_', ' ')}" } ?: ""))
+            failed = p.trips.filter { it.riderState in listOf("failed", "owed") }.map {
+                FailedCard(it.rideId, it.riderName, "${it.dropoffName} · ${Fmt.money(it.fareCents, it.currency)}" + (it.failureCode?.let { c -> " · ${c.replace('_', ' ')}" } ?: if (it.riderState == "owed") " · owed" else ""))
             },
             cardsOff = !p.stripeEnabled,
+            canRunPayouts = p.stripeEnabled && waiting.isNotEmpty(),
+            runningPayouts = run.busy,
         )
     }
     MoneyContent(view, MoneyActions(
         back = { nav.back() }, driver = { nav.go(DriverProfile(it)) }, trip = { nav.go(TripDetail(it)) },
         retry = { id -> run.run("Tried the card again") { Api.retryPayment(id); load.refresh() } },
         settle = { settling = it },
+        runPayouts = {
+            run.run {
+                val res = Api.runPayouts()
+                load.refresh()
+                owedLoad.refresh()
+                run.say(if (res.attempted == 0) "No payouts ready to transfer" else "Transferred ${res.succeeded} of ${res.attempted} driver payout${if (res.attempted == 1) "" else "s"}")
+            }
+        },
+        retryLoad = { load.refresh(); owedLoad.refresh() },
     ))
 }
 
 @Composable
 fun MoneyContent(v: MoneyView, a: MoneyActions) {
     NdPage(top = 44.dp, gap = 10.dp, bottomSpace = 40.dp) {
-        NdBackHeader("Money", "This week · pays out Friday", a.back)
+        NdBackHeader("Money", "This week · card & cash", a.back)
+        if (v.error != null) NdGroup {
+            NdGroupRow(
+                0, 1, "Couldn't load money", v.error, minHeight = 64.dp, bg = Nd.redSoft,
+                leading = { NdSquareIcon(NdIcons.warning, Nd.red, Nd.white) },
+                trailing = { NdPill("Try again", Nd.white, Nd.redInk, a.retryLoad) },
+            )
+        }
         if (v.cardsOff) NdSection(bg = Nd.amberSoft, pad = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
             T("Card payments aren't switched on for Nova yet.", nd(13, 800, Nd.amber, 18))
         }
@@ -500,7 +529,8 @@ fun MoneyContent(v: MoneyView, a: MoneyActions) {
                     T(v.payout, nd(15, 900, Nd.ink))
                     T(v.payoutNote, nd(13, 600, Nd.ink))
                 }
-                T("Owner approves", nd(13, 900, Nd.inkSoft))
+                if (v.canRunPayouts) NdPill(if (v.runningPayouts) "Sending…" else "Send now", Nd.coral, Nd.white, { if (!v.runningPayouts) a.runPayouts() }, height = 40.dp, hPad = 14.dp, fontSize = 13)
+                else T("Up to date", nd(13, 900, Nd.inkSoft))
             }
         }
         if (v.failed.isNotEmpty()) {
@@ -570,7 +600,7 @@ internal val teamCan = listOf(
     "Call riders and drivers" to true,
     "Change fares and approve drivers" to true,
     "Refund card trips and lower fares" to true,
-    "Payouts to drivers (Owner, in Stripe)" to false,
+    "Trigger pending driver payouts" to true,
 )
 
 @Composable
@@ -919,12 +949,16 @@ data class ActivityView(val chip: Int, val me: String, val lines: List<ActivityL
 
 class ActivityActions(val back: () -> Unit = {}, val chip: (Int) -> Unit = {}, val wider: (String?) -> Unit = {})
 
-private val moneyActions = listOf("pricing.rule_saved", "pricing.rule_reset", "payment.retried")
+private val moneyActions = listOf("pricing.rule_saved", "pricing.rule_reset", "payment.retried", "payment.refunded", "fare.corrected", "cash.settled", "payouts.run")
 private val peopleActions = listOf("user.created", "user.deactivated", "user.reactivated", "user.role_changed", "user.updated", "media.deleted")
 
 private fun tagFor(action: String): String? = when (action) {
     "pricing.rule_saved", "pricing.rule_reset" -> "Price rules"
     "payment.retried" -> "Card retried"
+    "payment.refunded" -> "Refunded"
+    "fare.corrected" -> "Fare lowered"
+    "cash.settled" -> "Cash settled"
+    "payouts.run" -> "Payouts sent"
     "user.deactivated" -> "Blocked"
     "user.role_changed" -> "Role change"
     else -> null
@@ -948,7 +982,7 @@ fun ActivityScreen() {
         }
         keep && when (wider) {
             "Trips" -> e.targetType == "ride"
-            "Drivers" -> e.action == "drivers.broadcast" || e.targetType in listOf("driver", "media")
+            "Drivers" -> e.action == "drivers.broadcast" || e.targetType in listOf("driver", "media", "queue_zone")
             "Safety" -> e.action.startsWith("sos") || e.action.startsWith("support") || e.action.startsWith("lost_item")
             else -> true
         }

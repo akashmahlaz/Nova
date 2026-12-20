@@ -2,7 +2,11 @@
 //!
 //! Online, idle drivers who enter an active queue zone are automatically placed at the back of
 //! its FIFO queue; leaving the geofence, going offline, or accepting a ride removes them.
-//! Admins can inspect live queues and create/remove zones from Nova Desk or the web dashboard.
+//! Active zones are cached in memory (60s TTL, invalidated on create/delete) so drivers outside
+//! all zones skip Postgres completely on every GPS fix, and dispatch checks FIFO priority first.
+
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use axum::{
     extract::{Path, State},
@@ -11,15 +15,90 @@ use axum::{
     Json, Router,
 };
 use chrono::{DateTime, Utc};
+use dashmap::DashSet;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
     admin::{audit, require_admin},
+    drivers::haversine_m,
     error::ApiError,
     AppState,
 };
+
+const ZONE_CACHE_TTL: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug)]
+struct CachedZone {
+    id: Uuid,
+    lat: f64,
+    lng: f64,
+    radius_m: i32,
+}
+
+struct ZoneCache {
+    loaded_at: Instant,
+    zones: Vec<CachedZone>,
+}
+
+static ZONE_CACHE: OnceLock<RwLock<Option<ZoneCache>>> = OnceLock::new();
+static QUEUED_DRIVERS: OnceLock<DashSet<Uuid>> = OnceLock::new();
+
+fn zone_cache() -> &'static RwLock<Option<ZoneCache>> {
+    ZONE_CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn queued_drivers() -> &'static DashSet<Uuid> {
+    QUEUED_DRIVERS.get_or_init(DashSet::new)
+}
+
+fn invalidate_zone_cache() {
+    if let Ok(mut guard) = zone_cache().write() {
+        *guard = None;
+    }
+}
+
+async fn cached_zones(st: &AppState) -> Vec<CachedZone> {
+    if let Ok(guard) = zone_cache().read() {
+        if let Some(cache) = guard.as_ref() {
+            if cache.loaded_at.elapsed() < ZONE_CACHE_TTL {
+                return cache.zones.clone();
+            }
+        }
+    }
+    let rows: Vec<(Uuid, f64, f64, i32)> = match sqlx::query_as(
+        "SELECT id, lat, lng, radius_m FROM queue_zones WHERE active",
+    )
+    .fetch_all(&st.pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::warn!(error = ?err, "failed to load queue zones for cache");
+            return Vec::new();
+        }
+    };
+    let zones: Vec<CachedZone> = rows
+        .into_iter()
+        .map(|(id, lat, lng, radius_m)| CachedZone { id, lat, lng, radius_m })
+        .collect();
+    if let Ok(mut guard) = zone_cache().write() {
+        *guard = Some(ZoneCache {
+            loaded_at: Instant::now(),
+            zones: zones.clone(),
+        });
+    }
+    zones
+}
+
+fn matching_zone_ids(zones: &[CachedZone], lat: f64, lng: f64) -> Vec<Uuid> {
+    zones
+        .iter()
+        .filter(|z| haversine_m((z.lat, z.lng), (lat, lng)) <= z.radius_m as f64)
+        .map(|z| z.id)
+        .collect()
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -185,6 +264,7 @@ async fn create_queue(
     .bind(radius_m)
     .execute(&st.pool)
     .await?;
+    invalidate_zone_cache();
 
     audit(
         &st,
@@ -227,6 +307,7 @@ async fn delete_queue(
     let Some(name) = name else {
         return Err(ApiError::NotFound("queue_not_found"));
     };
+    invalidate_zone_cache();
     audit(
         &st,
         admin.id,
@@ -241,45 +322,104 @@ async fn delete_queue(
 }
 
 /// Updates a driver's membership in all active geofenced queues based on their current GPS fix.
-/// Called from `drivers::go_online` and `drivers::ingest_location`.
+/// Uses the in-memory zone cache so drivers outside every zone skip Postgres completely.
 pub(crate) async fn sync_driver(st: &AppState, driver: Uuid, lat: f64, lng: f64, eligible: bool) {
     if !eligible {
         leave_all(st, driver).await;
         return;
     }
+    let zones = cached_zones(st).await;
+    let inside = matching_zone_ids(&zones, lat, lng);
+    if inside.is_empty() {
+        if queued_drivers().remove(&driver).is_some() {
+            let _ = sqlx::query("DELETE FROM queue_entries WHERE driver_id = $1")
+                .bind(driver)
+                .execute(&st.pool)
+                .await;
+        }
+        return;
+    }
     let res = sqlx::query(
-        "WITH inside AS (
-             SELECT z.id
-             FROM queue_zones z
-             WHERE z.active
-               AND ST_DWithin(
-                     ST_SetSRID(ST_MakePoint(z.lng, z.lat), 4326)::geography,
-                     ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography,
-                     z.radius_m
-                   )
-         ),
-         removed AS (
+        "WITH removed AS (
              DELETE FROM queue_entries
-             WHERE driver_id = $1 AND zone_id NOT IN (SELECT id FROM inside)
+             WHERE driver_id = $1 AND NOT (zone_id = ANY($2))
          )
          INSERT INTO queue_entries (zone_id, driver_id, joined_at, last_seen)
-         SELECT id, $1, now(), now() FROM inside
+         SELECT z, $1, now(), now() FROM unnest($2::uuid[]) AS z
          ON CONFLICT (zone_id, driver_id) DO UPDATE SET last_seen = now()",
     )
     .bind(driver)
-    .bind(lat)
-    .bind(lng)
+    .bind(&inside)
     .execute(&st.pool)
     .await;
-    if let Err(err) = res {
-        tracing::warn!(error = ?err, %driver, "queue sync failed");
+    match res {
+        Ok(_) => {
+            queued_drivers().insert(driver);
+        }
+        Err(err) => {
+            tracing::warn!(error = ?err, %driver, "queue sync failed");
+        }
     }
+}
+
+/// Returns FIFO-ordered driver IDs waiting in any active queue zone that covers `(pickup_lat, pickup_lng)`.
+/// Zero DB queries when the pickup is outside all cached queue zones.
+pub(crate) async fn fifo_candidates(st: &AppState, pickup_lat: f64, pickup_lng: f64) -> Vec<Uuid> {
+    let zones = cached_zones(st).await;
+    let matching = matching_zone_ids(&zones, pickup_lat, pickup_lng);
+    if matching.is_empty() {
+        return Vec::new();
+    }
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT driver_id
+         FROM queue_entries
+         WHERE zone_id = ANY($1)
+           AND last_seen >= now() - interval '2 minutes'
+         ORDER BY joined_at ASC
+         LIMIT 50",
+    )
+    .bind(&matching)
+    .fetch_all(&st.pool)
+    .await
+    .unwrap_or_default()
 }
 
 /// Removes a driver from all queues (when going offline or accepting a ride).
 pub(crate) async fn leave_all(st: &AppState, driver: Uuid) {
+    queued_drivers().remove(&driver);
     let _ = sqlx::query("DELETE FROM queue_entries WHERE driver_id = $1")
         .bind(driver)
         .execute(&st.pool)
         .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matching_zone_ids_checks_geofence_radius() {
+        let airport = Uuid::now_v7();
+        let station = Uuid::now_v7();
+        let zones = vec![
+            CachedZone {
+                id: airport,
+                lat: -37.0082,
+                lng: 174.7850,
+                radius_m: 500,
+            },
+            CachedZone {
+                id: station,
+                lat: -36.8442,
+                lng: 174.7685,
+                radius_m: 200,
+            },
+        ];
+        let hit = matching_zone_ids(&zones, -37.0085, 174.7852);
+        assert_eq!(hit, vec![airport]);
+        let miss = matching_zone_ids(&zones, -37.0182, 174.7850);
+        assert!(miss.is_empty());
+        let hit_station = matching_zone_ids(&zones, -36.8443, 174.7686);
+        assert_eq!(hit_station, vec![station]);
+    }
 }

@@ -3,7 +3,7 @@ import { Plus, Tag } from 'lucide-react'
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/react/dialog'
 import { novaAdminApi as api, type AdminPromo } from '../../lib/api'
 import { formatError } from '../../lib/errors'
-import { ago, money } from '../../lib/format'
+import { money } from '../../lib/format'
 import { Button, Field, PageHeader, TextInput, toast } from './ui'
 
 export function PromosPage() {
@@ -49,7 +49,7 @@ export function PromosPage() {
       <PageHeader
         title="Promos & offers"
         meta={`${activeCount} active · ${totalClaimed} claimed · ${totalApplied} applied to rides`}
-        action={
+        actions={
           <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
             <Plus className="size-4" />
             New promo

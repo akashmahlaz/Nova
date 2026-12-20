@@ -132,6 +132,13 @@ fun RideOptionsScreen(nav: Navigator) {
     val pickupPlace = TripStore.pickup
     val dropoffPlace = TripStore.dropoff
     val quote = TripStore.quote
+    // Pre-fill per-ride preferences from saved rider settings on entry (rider can still toggle per ride).
+    LaunchedEffect(Unit) {
+        com.nova.rider.data.profile.ProfileStore.refreshSettings()
+        val s = com.nova.rider.data.profile.ProfileStore.settings
+        TripStore.wheelchairAccess = s.wheelchairAccess
+        TripStore.quietRide = s.quietRide
+    }
     // Upfront prices from the server (locked there for 5 min). Re-entering this screen for the
     // same trip reuses the quote server side, so back/forward doesn't cost another Routes call.
     LaunchedEffect(pickupPlace, dropoffPlace) {
@@ -247,6 +254,21 @@ fun RideOptionsScreen(nav: Navigator) {
                             )
                         }
                     }
+                }
+                // Per-ride accessibility & quiet-ride preferences (seeded from Settings, toggleable per trip).
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.FilterChip(
+                        selected = TripStore.wheelchairAccess,
+                        onClick = { TripStore.wheelchairAccess = !TripStore.wheelchairAccess },
+                        label = { Text("Wheelchair", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
+                        leadingIcon = { Icon(NovaIcons.Access, null, Modifier.size(16.dp)) },
+                    )
+                    androidx.compose.material3.FilterChip(
+                        selected = TripStore.quietRide,
+                        onClick = { TripStore.quietRide = !TripStore.quietRide },
+                        label = { Text("Quiet ride", fontSize = 13.sp, fontWeight = FontWeight.Bold) },
+                        leadingIcon = { Icon(NovaIcons.Moon, null, Modifier.size(16.dp)) },
+                    )
                 }
                 // Every trip is paid by card (the server holds the fare before a driver is asked).
                 // The newest saved card is charged; Wallet changes it.
@@ -620,6 +642,22 @@ fun FindingDriverScreen(nav: Navigator) {
                     SummaryRow(RoundedCornerShape(4.dp, 4.dp, 20.dp, 20.dp)) {
                         Text("${ride.productName} · ${paymentLabel(ride.paymentMethod)}", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(TripFormat.money(ride.fareCents, ride.currency), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    if (ride.needsWheelchair || ride.quietRide) {
+                        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (ride.needsWheelchair) {
+                                Row(Modifier.clip(CircleShape).background(c.primaryContainer).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(NovaIcons.Access, null, Modifier.size(14.dp), tint = c.onPrimaryContainer)
+                                    Text("Wheelchair accessible", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.onPrimaryContainer)
+                                }
+                            }
+                            if (ride.quietRide) {
+                                Row(Modifier.clip(CircleShape).background(c.secondaryContainer).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(NovaIcons.Moon, null, Modifier.size(14.dp), tint = c.onSecondaryContainer)
+                                    Text("Quiet ride", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.onSecondaryContainer)
+                                }
+                            }
+                        }
                     }
                 }
                 ride?.passenger?.let { PassengerHandoff(ride, it) }

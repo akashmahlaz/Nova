@@ -54,6 +54,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object Settings : Route
 @Serializable data object PrivacyPolicy : Route
 @Serializable data object TermsOfService : Route
+@Serializable data object DataExport : Route
 @Serializable data object Safety : Route
 @Serializable data object Help : Route
 @Serializable data class HelpTopic(val topic: String) : Route

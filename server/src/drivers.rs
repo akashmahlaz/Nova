@@ -270,6 +270,8 @@ pub struct Offer {
     dispatched_by_admin: bool,
     /// The office's note for the driver (gate code, ring on arrival, ...).
     dispatch_note: Option<String>,
+    needs_wheelchair: bool,
+    quiet_ride: bool,
 }
 
 #[derive(FromRow)]
@@ -300,6 +302,8 @@ struct OfferRow {
     offer_seconds: i64,
     dispatched_by_admin: bool,
     dispatch_note: Option<String>,
+    needs_wheelchair: bool,
+    quiet_ride: bool,
 }
 
 impl From<OfferRow> for Offer {
@@ -325,6 +329,8 @@ impl From<OfferRow> for Offer {
             offer_seconds: r.offer_seconds.max(1),
             dispatched_by_admin: r.dispatched_by_admin,
             dispatch_note: r.dispatch_note,
+            needs_wheelchair: r.needs_wheelchair,
+            quiet_ride: r.quiet_ride,
         }
     }
 }
@@ -370,6 +376,8 @@ pub struct DriverRide {
     /// False for a phone booking whose caller has no Nova account: in-app chat would reach no
     /// one but the office, so the driver phones them instead.
     chat_available: bool,
+    needs_wheelchair: bool,
+    quiet_ride: bool,
 }
 
 #[derive(FromRow)]
@@ -406,6 +414,8 @@ struct DriverRideRow {
     dispatch_note: Option<String>,
     pin_required: bool,
     chat_available: bool,
+    needs_wheelchair: bool,
+    quiet_ride: bool,
 }
 
 #[derive(Serialize)]
@@ -594,7 +604,8 @@ async fn open_offer(st: &AppState, driver: Uuid) -> Result<Option<Offer>, ApiErr
                 (SELECT count(*) FROM ride_stops s WHERE s.ride_id = r.id) AS stop_count,
                 r.payment_method, COALESCE(r.passenger_name, u.first_name) AS rider_name,
                 greatest(round(extract(epoch FROM o.expires_at - o.offered_at)), 1)::bigint AS offer_seconds,
-                r.dispatched_by IS NOT NULL AS dispatched_by_admin, r.dispatch_note
+                r.dispatched_by IS NOT NULL AS dispatched_by_admin, r.dispatch_note,
+                r.needs_wheelchair, r.quiet_ride
          FROM ride_offers o
          JOIN rides r ON r.id = o.ride_id
          JOIN ride_products p ON p.id = r.product_id
@@ -635,7 +646,8 @@ async fn driver_ride(st: &AppState, driver: Uuid, id: Option<Uuid>) -> Result<Op
                 r.driver_earnings_cents, r.fare_basis,
                 r.dispatched_by IS NOT NULL AS dispatched_by_admin, r.dispatch_note,
                 r.trip_pin IS NOT NULL AS pin_required,
-                (r.dispatched_by IS NULL OR r.passenger_user_id IS NOT NULL) AS chat_available
+                (r.dispatched_by IS NULL OR r.passenger_user_id IS NOT NULL) AS chat_available,
+                r.needs_wheelchair, r.quiet_ride
          FROM rides r
          JOIN ride_products p ON p.id = r.product_id
          JOIN users u ON u.id = r.rider_id
@@ -685,6 +697,8 @@ async fn driver_ride(st: &AppState, driver: Uuid, id: Option<Uuid>) -> Result<Op
         dispatch_note: r.dispatch_note,
         pin_required: r.pin_required,
         chat_available: r.chat_available,
+        needs_wheelchair: r.needs_wheelchair,
+        quiet_ride: r.quiet_ride,
     }))
 }
 

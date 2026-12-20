@@ -74,6 +74,7 @@ class HomeView(
     val needs: List<NeedRow>,
     val offline: Boolean,
     val loading: Boolean = false,
+    val error: String? = null,
 )
 
 class HomeActions(
@@ -87,6 +88,7 @@ class HomeActions(
     val trips: () -> Unit = {},
     val drivers: () -> Unit = {},
     val offline: () -> Unit = {},
+    val retry: () -> Unit = {},
 )
 
 private val homeDate = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
@@ -130,7 +132,7 @@ fun SwitchboardScreen() {
         }
         else -> HomeHero.Idle
     }
-    val view = if (b == null) emptyHome(me, hero, loading = board.error == null) else homeView(b, me, hero, nav)
+    val view = if (b == null) emptyHome(me, hero, loading = board.error == null, error = board.error?.friendly()) else homeView(b, me, hero, nav)
     DeskHomeContent(
         view,
         HomeActions(
@@ -161,6 +163,7 @@ fun SwitchboardScreen() {
             trips = { nav.go(Trips) },
             drivers = { nav.go(Drivers) },
             offline = { nav.go(Offline) },
+            retry = { board.refresh() },
         ),
     )
     if (newCall) NewCallDialog(onDismiss = { newCall = false }) { phone, name ->
@@ -183,9 +186,9 @@ internal fun callerHero(phone: String, info: CallerInfo?, seconds: Long): HomeHe
 
 private fun areaLine(): String = "Nova Taxis"
 
-private fun emptyHome(me: String, hero: HomeHero, loading: Boolean) = HomeView(
+private fun emptyHome(me: String, hero: HomeHero, loading: Boolean, error: String? = null) = HomeView(
     areaLine(), LocalDate.now().format(homeDate), Fmt.initials(me), 0, hero,
-    0, null, 0, 0, null, 0, 0, emptyList(), !Net.online, loading,
+    0, null, 0, 0, null, 0, 0, emptyList(), !Net.online, loading, error,
 )
 
 private fun homeView(b: DeskBoard, me: String, hero: HomeHero, nav: Navigator): HomeView {
@@ -272,7 +275,11 @@ fun DeskHomeContent(v: HomeView, a: HomeActions) {
             if (v.needs.isNotEmpty()) NdCount(v.needs.size)
         }
         NdGroup {
-            if (v.needs.isEmpty()) NdGroupRow(
+            if (v.error != null) NdGroupRow(
+                0, 1, "Couldn't load the desk", v.error, minHeight = 64.dp, bg = Nd.redSoft,
+                leading = { NdSquareIcon(NdIcons.warning, Nd.red, Nd.white) },
+                trailing = { NdPill("Try again", Nd.white, Nd.redInk, a.retry) },
+            ) else if (v.needs.isEmpty()) NdGroupRow(
                 0, 1, if (v.loading) "Checking the desk…" else "All calm", if (v.loading) null else "Nothing needs you right now.", minHeight = 64.dp,
                 leading = { NdSquareIcon(NdIcons.check, Nd.greenSoft, Nd.greenInk) },
             )

@@ -1130,7 +1130,6 @@ fun SettingsScreen(nav: Navigator) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var exporting by remember { mutableStateOf(false) }
     var showLanguagePicker by remember { mutableStateOf(false) }
     var selectedLangTag by remember { mutableStateOf(currentAppLanguageTag(context)) }
     val selectedLangLabel = AppLanguages.firstOrNull { it.tag.equals(selectedLangTag, ignoreCase = true) }?.label
@@ -1140,26 +1139,6 @@ fun SettingsScreen(nav: Navigator) {
 
     fun saveRide(next: com.nova.rider.data.auth.RiderSettings) {
         scope.launch { if (!SettingsStore.updateRide(next)) message = "Couldn't save that. Check your connection and try again." }
-    }
-
-    // "Download my data": the rider picks where to save (Storage Access Framework, no storage
-    // permission needed), then we fetch the export and write it there.
-    val saveExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            exporting = true
-            message = try {
-                val text = NovaApi.exportMyData()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-                }
-                "Your data was saved."
-            } catch (e: Throwable) {
-                authErrorMessage(e)
-            } finally {
-                exporting = false
-            }
-        }
     }
 
     SubPage("Settings", onBack = { nav.back() }) {
@@ -1204,10 +1183,10 @@ fun SettingsScreen(nav: Navigator) {
             )
             NovaListItem(
                 3, 4, "Download my data",
-                supporting = if (exporting) "Preparing your file…" else "Export everything Nova holds about you as JSON",
+                supporting = "Preview and export your data as HTML or JSON",
                 leading = { Icon(NovaIcons.Download, null, tint = c.onSurfaceVariant) },
-                trailing = { if (exporting) androidx.compose.material3.LoadingIndicator(Modifier.size(24.dp)) else Icon(NovaIcons.Chev, null) },
-                onClick = { if (!exporting) saveExport.launch("nova-my-data-${java.time.LocalDate.now()}.json") },
+                trailing = { Icon(NovaIcons.Chev, null) },
+                onClick = { nav.go(com.nova.rider.navigation.DataExport) },
             )
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.primary, modifier = Modifier.padding(horizontal = 4.dp)) }

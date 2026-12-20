@@ -291,6 +291,10 @@ object TripStore {
     /** Always "card": every trip is paid by card through Stripe (no cash). */
     var paymentMethod: String by mutableStateOf("card")
 
+    /** Per-ride accessibility & quiet preferences, pre-filled from ProfileStore.settings. */
+    var wheelchairAccess: Boolean by mutableStateOf(false)
+    var quietRide: Boolean by mutableStateOf(false)
+
     /** Set when booking for someone else; null = the rider is riding. Change it with [rideFor]. */
     var passenger: Passenger? by mutableStateOf(null)
         private set
@@ -359,6 +363,8 @@ object TripStore {
                         stopNames = stops.filterNotNull().map { it.name },
                         scheduledAt = scheduledAt,
                         passenger = passenger,
+                        wheelchairAccess = wheelchairAccess,
+                        quietRide = quietRide,
                     )
                     // The quote is spent once booked; the next trip needs a fresh one, and starts
                     // as a normal "Now" ride for the rider (Uber resets "for someone" the same way).

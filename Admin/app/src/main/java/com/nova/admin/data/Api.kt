@@ -277,7 +277,12 @@ object Api {
 
     // ---------- money ----------
 
+    @Serializable
+    data class PayoutRunResult(val attempted: Int, val succeeded: Int)
+
     suspend fun payments(): AdminPayments = get("/v1/admin/payments", AdminPayments.serializer())
+    suspend fun runPayouts(): PayoutRunResult =
+        json.decodeFromString(PayoutRunResult.serializer(), raw("POST", "/v1/admin/payments/payouts/run", null, true))
     suspend fun retryPayment(rideId: String) { raw("POST", "/v1/admin/payments/$rideId/retry", null, true) }
 
     /** Money back to the rider's card: [amountCents] (all that's left when null), optionally taking the driver's share back too. */

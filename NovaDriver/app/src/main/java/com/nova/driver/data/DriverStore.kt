@@ -83,8 +83,20 @@ object DriverStore {
     private val scope = MainScope()
     private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
 
-    var me: DriverMe? by mutableStateOf(null)
-        private set
+    private const val PREFS = "nova_driver_cache"
+    private const val KEY_ME = "driver_me"
+    private var prefs: android.content.SharedPreferences? = null
+
+    private val meState = mutableStateOf<DriverMe?>(null)
+    var me: DriverMe?
+        get() = meState.value
+        private set(value) {
+            meState.value = value
+            prefs?.edit()?.apply {
+                if (value == null) remove(KEY_ME)
+                else putString(KEY_ME, json.encodeToString(DriverMe.serializer(), value))
+            }?.apply()
+        }
     var state: DriverState by mutableStateOf(DriverState())
         private set
     var rules: List<ProductRule> by mutableStateOf(emptyList())
@@ -137,6 +149,16 @@ object DriverStore {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        if (prefs == null) {
+            val store = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            prefs = store
+            if (AuthStore.session != null) {
+                store.getString(KEY_ME, null)?.let { cached ->
+                    runCatching { json.decodeFromString(DriverMe.serializer(), cached) }
+                        .onSuccess { meState.value = it }
+                }
+            }
+        }
         // Calls signal over the same live socket.
         CallManager.init(appContext) { text -> socket?.send(text) == true }
     }

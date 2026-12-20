@@ -1473,7 +1473,7 @@ fun CallDroppedScreen() {
                 .filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null },
             "Pickup" to d.pickup?.let { listOf(it.name, it.address).filter { s -> s.isNotBlank() }.distinct().joinToString(", ") },
             "Drop-off" to d.dropoff?.let { listOf(it.name, it.address).filter { s -> s.isNotBlank() }.distinct().joinToString(", ") },
-            "Ride and time" to o?.let { "${it.name} · ${Fmt.money(it.fareCents)}" + (d.scheduledAt?.let { t -> " · " + Fmt.dayTime(t.toInstant().toString()) } ?: " · now") },
+            "Ride and time" to o?.let { "${it.name} · ${Fmt.money(it.fareCents, d.quote?.currency ?: Fmt.localCurrencyCode())}" + (d.scheduledAt?.let { t -> " · " + Fmt.dayTime(t.toInstant().toString()) } ?: " · now") },
         ),
         landline = landline,
         onBack = { nav.back() },

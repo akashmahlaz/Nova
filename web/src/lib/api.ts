@@ -901,6 +901,22 @@ export const novaAdminApi = {
 			true,
 		),
 
+	listQueues: () =>
+		requestJson<AdminQueueZone[]>("/v1/admin/queues", {}, true),
+	createQueue: (body: {
+		name: string;
+		center_lat: number;
+		center_lng: number;
+		radius_meters: number;
+	}) =>
+		requestJson<AdminQueueZone>(
+			"/v1/admin/queues",
+			{ method: "POST", body: JSON.stringify(body) },
+			true,
+		),
+	deleteQueue: (id: string) =>
+		requestJson<void>(`/v1/admin/queues/${id}`, { method: "DELETE" }, true),
+
 	reviewMedia: (
 		id: string,
 		status: "verified" | "rejected",
@@ -1160,4 +1176,23 @@ export interface AdminPromo {
 	active: boolean;
 	expires_at: string | null;
 	created_at: string;
+}
+
+export interface AdminQueueDriver {
+	driver_id: string;
+	name: string;
+	vehicle: string | null;
+	plate: string | null;
+	position: number;
+	entered_at: string;
+}
+
+export interface AdminQueueZone {
+	id: string;
+	name: string;
+	center_lat: number;
+	center_lng: number;
+	radius_meters: number;
+	active: boolean;
+	drivers: AdminQueueDriver[];
 }

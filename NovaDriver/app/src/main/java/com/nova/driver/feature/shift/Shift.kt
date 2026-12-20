@@ -533,6 +533,7 @@ fun RequestScreen(nav: Navigator) {
                 },
                 fontSize = 14.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
             )
+            RidePreferenceBadges(offer.needsWheelchair, offer.quietRide)
             offer.dispatchNote?.takeIf { it.isNotBlank() }?.let { DispatchNote(it) }
             ShiftError(error)
             NovaButton(if (busy) "Accepting…" else "Accept", onClick = accept, enabled = !busy, height = 96.dp, leadingIcon = NovaIcons.Check, textStyle = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, letterSpacing = (-0.3).sp))
@@ -625,6 +626,7 @@ fun ToPickupScreen(nav: Navigator) {
                 }
                 ConnectedButton(null, count - 1, count, onClick = { nav.go(CancelTrip) }, icon = NovaIcons.Dots, iconDescription = "More options", fixedWidth = 64.dp)
             }
+            RidePreferenceBadges(ride.needsWheelchair, ride.quietRide)
             ride.dispatchNote?.takeIf { it.isNotBlank() }?.let { DispatchNote(it) }
             ShiftError(error)
             Surface(
@@ -862,6 +864,7 @@ fun ArrivedScreen(nav: Navigator) {
                 Text("+%d:%02d".format(paidWait / 60, paidWait % 60), autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 14.sp), fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { contentDescription = "Paid wait ${paidWait / 60} minutes ${paidWait % 60} seconds" }, maxLines = 1)
             }
         }
+        RidePreferenceBadges(ride.needsWheelchair, ride.quietRide)
         if (!needsPin) Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("No PIN for this trip", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
             Text(
@@ -962,6 +965,7 @@ fun OnTripScreen(nav: Navigator) {
                         Text("${formatKm(remainingMeters)} · $eta", fontSize = 13.sp, color = c.onSurfaceVariant)
                     }
                 }
+                RidePreferenceBadges(ride.needsWheelchair, ride.quietRide)
                 WavyProgress(progress.coerceIn(0.02f, 1f), color = c.primary, track = c.primaryContainer)
                 ShiftError(error)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1139,6 +1143,35 @@ private fun DispatchNote(note: String, modifier: Modifier = Modifier) {
     ) {
         Text("Note from the Nova office", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.onTertiaryContainer)
         Text(note, fontSize = 15.sp, color = c.onTertiaryContainer)
+    }
+}
+
+/** Prominent accessibility & comfort badges so the driver never misses a wheelchair or quiet ride request. */
+@Composable
+private fun RidePreferenceBadges(wheelchair: Boolean, quiet: Boolean, modifier: Modifier = Modifier) {
+    if (!wheelchair && !quiet) return
+    val c = MaterialTheme.colorScheme
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (wheelchair) {
+            Row(
+                Modifier.clip(RoundedCornerShape(14.dp)).background(c.primaryContainer).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(NovaIcons.Access, null, Modifier.size(16.dp), tint = c.onPrimaryContainer)
+                Text("Wheelchair accessible", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = c.onPrimaryContainer)
+            }
+        }
+        if (quiet) {
+            Row(
+                Modifier.clip(RoundedCornerShape(14.dp)).background(c.secondaryContainer).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(NovaIcons.Moon, null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
+                Text("Quiet ride", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = c.onSecondaryContainer)
+            }
+        }
     }
 }
 

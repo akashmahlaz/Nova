@@ -42,7 +42,11 @@ import kotlinx.serialization.Serializable
 @Serializable data object Profile : Route
 @Serializable data object Prefs : Route
 @Serializable data object Settings : Route
+@Serializable data object PrivacyPolicy : Route
+@Serializable data object TermsOfService : Route
+@Serializable data object DataExport : Route
 @Serializable data object Help : Route
+@Serializable data object Support : Route
 
 // Edge cases
 @Serializable data object NoShow : Route

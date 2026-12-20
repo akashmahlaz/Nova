@@ -250,6 +250,7 @@ data class InboxView(
     val urgent: List<AlertLine>,
     val earlier: List<AlertLine>,
     val loading: Boolean = false,
+    val error: String? = null,
 )
 
 class InboxActions(
@@ -257,6 +258,7 @@ class InboxActions(
     val settings: () -> Unit = {},
     val tab: (Int) -> Unit = {},
     val open: (AlertLine) -> Unit = {},
+    val retry: () -> Unit = {},
 )
 
 internal fun DeskBoard.alerts(all: Boolean): Pair<List<AlertLine>, List<AlertLine>> {
@@ -307,8 +309,9 @@ fun InboxScreen() {
             },
             tab = tab, needs = urgent.size, urgent = urgent, earlier = earlier,
             loading = b == null && board.error == null,
+            error = if (b == null) board.error?.friendly() else null,
         ),
-        InboxActions(back = { nav.back() }, settings = { nav.go(Settings) }, tab = { tab = it }, open = { l -> l.go?.let { nav.go(it) } }),
+        InboxActions(back = { nav.back() }, settings = { nav.go(Settings) }, tab = { tab = it }, open = { l -> l.go?.let { nav.go(it) } }, retry = { board.refresh() }),
     )
 }
 
@@ -319,7 +322,11 @@ fun InboxContent(v: InboxView, a: InboxActions) {
         NdTabs(listOf("Needs you ${v.needs}", "All"), v.tab, a.tab, check = true)
         if (v.loading) { ListLoading(); return@NdPage }
         NdGroup {
-            if (v.urgent.isEmpty()) EmptyRow("Nothing needs you right now", NdIcons.check)
+            if (v.error != null) NdGroupRow(
+                0, 1, "Couldn't load alerts", v.error, minHeight = 64.dp, bg = Nd.redSoft,
+                leading = { NdSquareIcon(NdIcons.warning, Nd.red, Nd.white) },
+                trailing = { NdPill("Try again", Nd.white, Nd.redInk, a.retry) },
+            ) else if (v.urgent.isEmpty()) EmptyRow("Nothing needs you right now", NdIcons.check)
             v.urgent.forEachIndexed { i, l -> AlertRow(i, v.urgent.size, l) { a.open(l) } }
         }
         if (v.earlier.isNotEmpty()) {

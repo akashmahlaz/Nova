@@ -195,16 +195,26 @@ async fn read_all(State(st): State<AppState>, headers: HeaderMap) -> Result<Stat
 
 // ---------- data export ----------
 
-/// Everything we hold about the rider, as one JSON document (NZ Privacy Act 2020, principle 6:
-/// the right to access personal information). Built in SQL so it is one round trip.
+/// Everything we hold about the user (rider or driver), as one JSON document (NZ Privacy Act 2020,
+/// principle 6: the right to access personal information). Built in SQL so it is one round trip.
 async fn export(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<serde_json::Value>, ApiError> {
     let user = require_user_id(&st, &headers)?;
     rate_limit(&st, "export", user, 5, 3600).await?;
     let doc: serde_json::Value = sqlx::query_scalar(
         "SELECT json_build_object(
             'exported_at', now(),
+            'controller', json_build_object(
+                'legal_name', 'NOVA TAXIS LIMITED',
+                'trading_as', 'Nova Taxis',
+                'nzbn', '9429053389596',
+                'company_number', '9399303',
+                'address', '209A Pomona Street, Strathern, Invercargill 9812, New Zealand',
+                'email', 'info@novataxis.co.nz',
+                'phone', '0800 11 9090',
+                'legal_basis', 'New Zealand Privacy Act 2020 — Information Privacy Principle 6 (Access to personal information)'
+            ),
             'account', (SELECT row_to_json(u) FROM (
-                SELECT id, first_name, last_name, phone_e164, email, phone_verified_at, email_verified_at, created_at
+                SELECT id, role, first_name, last_name, phone_e164, email, phone_verified_at, email_verified_at, created_at
                 FROM users WHERE id = $1) u),
             'settings', (SELECT row_to_json(s) FROM (
                 SELECT wheelchair_access, quiet_ride, trip_location_only, updated_at
@@ -219,10 +229,31 @@ async fn export(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<s
                        COALESCE((SELECT json_agg(rs ORDER BY rs.stop_order) FROM (
                            SELECT stop_order, name, lat, lng FROM ride_stops WHERE ride_id = r.id
                        ) rs), '[]') AS stops,
-                       r.currency, r.fare_cents,
+                       r.currency, r.fare_cents, r.needs_wheelchair, r.quiet_ride,
                        r.distance_meters, r.duration_seconds, r.payment_method, r.passenger_name, r.passenger_phone,
                        r.scheduled_at, r.requested_at, r.ended_at, r.cancel_reason, r.created_at
                 FROM rides r WHERE r.rider_id = $1) r), '[]'),
+            'driver_profile', (SELECT row_to_json(d) FROM (
+                SELECT status, licence_number, licence_expiry, city, country_code,
+                       has_passenger_licence, approved_at, payouts_enabled, created_at
+                FROM drivers WHERE user_id = $1) d),
+            'vehicles', COALESCE((SELECT json_agg(v ORDER BY v.created_at) FROM (
+                SELECT id, make, model, color, plate, year, seats, is_electric, wheelchair_accessible, active, created_at, retired_at
+                FROM vehicles WHERE driver_id = $1) v), '[]'),
+            'documents', COALESCE((SELECT json_agg(m ORDER BY m.created_at) FROM (
+                SELECT id, category, status, rejection_reason, created_at, reviewed_at
+                FROM media_objects WHERE owner_user_id = $1 AND status <> 'pending') m), '[]'),
+            'driver_rides', COALESCE((SELECT json_agg(dr ORDER BY dr.created_at) FROM (
+                SELECT id, status, product_id, pickup_name, dropoff_name, currency, fare_cents,
+                       driver_earnings_cents, tip_cents, distance_meters, duration_seconds,
+                       needs_wheelchair, quiet_ride, accepted_at, started_at, completed_at, ended_at, created_at
+                FROM rides WHERE driver_id = $1) dr), '[]'),
+            'driver_transfers', COALESCE((SELECT json_agg(dt ORDER BY dt.created_at) FROM (
+                SELECT id, ride_id, kind, currency, amount_cents, created_at
+                FROM driver_transfers WHERE driver_id = $1) dt), '[]'),
+            'safety_incidents', COALESCE((SELECT json_agg(si ORDER BY si.created_at) FROM (
+                SELECT id, role, ride_id, status, created_at, resolved_at
+                FROM safety_incidents WHERE user_id = $1) si), '[]'),
             'notifications', COALESCE((SELECT json_agg(n ORDER BY n.created_at) FROM (
                 SELECT kind, event, title, body, read_at, created_at FROM notifications WHERE user_id = $1) n), '[]'),
             'support_tickets', COALESCE((SELECT json_agg(t ORDER BY t.created_at) FROM (

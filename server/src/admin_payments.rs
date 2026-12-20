@@ -11,7 +11,7 @@
 //! and is audited.
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::{get, post},
     Json, Router,
@@ -122,8 +122,20 @@ const RIDE_MONEY: &str = "
           AND r.ended_at > now() - interval '30 days'
     )";
 
-async fn summary(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Summary>, ApiError> {
+#[derive(Deserialize)]
+pub struct PaymentsQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+async fn summary(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<PaymentsQuery>,
+) -> Result<Json<Summary>, ApiError> {
     require_admin(&st, &headers).await?;
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let offset = q.offset.unwrap_or(0).max(0);
     let totals = sqlx::query_as::<_, Totals>(&format!(
         "{RIDE_MONEY}
          SELECT currency,
@@ -163,8 +175,10 @@ async fn summary(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<
          JOIN users ru ON ru.id = m.rider_id
          LEFT JOIN users du ON du.id = m.driver_id
          ORDER BY m.ended_at DESC NULLS LAST
-         LIMIT 100"
+         LIMIT $1 OFFSET $2"
     ))
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&st.pool)
     .await?;
 

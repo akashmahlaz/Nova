@@ -227,6 +227,8 @@ data class Ride(
     @SerialName("cancel_free_until") val cancelFreeUntil: String? = null,
     /** What cancelling would cost once the free window has passed. */
     @SerialName("cancel_fee_preview_cents") val cancelFeePreviewCents: Long? = null,
+    @SerialName("needs_wheelchair") val needsWheelchair: Boolean = false,
+    @SerialName("quiet_ride") val quietRide: Boolean = false,
 ) {
     /** Waiting for or riding with a driver (one at a time per rider). */
     val isActive: Boolean get() = status in setOf("requested", "accepted", "arriving", "in_progress")
@@ -559,6 +561,8 @@ object NovaApi {
         stopNames: List<String>,
         scheduledAt: String? = null,
         passenger: Passenger? = null,
+        wheelchairAccess: Boolean? = null,
+        quietRide: Boolean? = null,
     ): Ride = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("quote_id", quoteId)
@@ -571,6 +575,8 @@ object NovaApi {
             put("stop_names", kotlinx.serialization.json.JsonArray(stopNames.map { kotlinx.serialization.json.JsonPrimitive(it) }))
             scheduledAt?.let { put("scheduled_at", it) }
             passenger?.let { put("passenger", buildJsonObject { put("name", it.name); put("phone", it.phone) }) }
+            wheelchairAccess?.let { put("wheelchair_access", it) }
+            quietRide?.let { put("quiet_ride", it) }
         }
         json.decodeFromJsonElement(Ride.serializer(), requestAuth("POST", "/v1/rides", body))
     }

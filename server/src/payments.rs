@@ -1616,7 +1616,31 @@ async fn webhook(State(st): State<AppState>, headers: HeaderMap, body: Bytes) ->
             }
         }
         "charge.dispute.created" => {
-            tracing::warn!(charge = ?obj["charge"], amount = ?obj["amount"], "stripe dispute opened");
+            let charge = obj["charge"].as_str().unwrap_or("unknown");
+            let amount = obj["amount"].as_i64().unwrap_or(0);
+            let currency = obj["currency"].as_str().unwrap_or("nzd").to_ascii_uppercase();
+            let reason = obj["reason"].as_str().unwrap_or("general");
+            let dispute_id = obj["id"].as_str().unwrap_or("");
+            let formatted = money(amount, &currency);
+            tracing::warn!(charge, amount, %currency, reason, dispute_id, "stripe dispute opened");
+            st.hub.broadcast_admins(json!({
+                "type": "payment_dispute",
+                "dispute_id": dispute_id,
+                "charge": charge,
+                "amount_cents": amount,
+                "currency": currency,
+                "reason": reason,
+            }));
+            crate::push::notify_admins(
+                &st,
+                crate::push::DESK,
+                format!("Card dispute opened ({formatted})"),
+                format!("Stripe charge {charge} was disputed ({reason}). Review in Stripe Dashboard."),
+                vec![
+                    ("event".into(), "payment_dispute".into()),
+                    ("charge".into(), charge.into()),
+                ],
+            );
         }
         _ => {}
     }

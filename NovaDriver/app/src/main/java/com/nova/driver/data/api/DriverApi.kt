@@ -315,6 +315,8 @@ data class Offer(
     /** Booked by the Nova office for someone who phoned in. */
     @SerialName("dispatched_by_admin") val dispatchedByAdmin: Boolean = false,
     @SerialName("dispatch_note") val dispatchNote: String? = null,
+    @SerialName("needs_wheelchair") val needsWheelchair: Boolean = false,
+    @SerialName("quiet_ride") val quietRide: Boolean = false,
 )
 
 /** status: accepted (driving to pickup), arriving (at pickup), in_progress, completed, cancelled. */
@@ -350,6 +352,8 @@ data class DriverRide(
     @SerialName("pin_required") val pinRequired: Boolean = true,
     /** False when the caller of a phone booking has no Nova account: phone them instead. */
     @SerialName("chat_available") val chatAvailable: Boolean = true,
+    @SerialName("needs_wheelchair") val needsWheelchair: Boolean = false,
+    @SerialName("quiet_ride") val quietRide: Boolean = false,
 ) {
     val riderInitials: String get() = riderName.trim().split(' ').mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("").ifEmpty { "R" }
 }
@@ -416,6 +420,56 @@ object DriverApi {
 
     /** Schedules account deletion; the server revokes every session. */
     suspend fun requestDeletion(): DeletionRequest = io { request("POST", "/v1/me/delete").decode(DeletionRequest.serializer()) }
+
+    /** Everything the server holds about this driver, as pretty-printed JSON (NZ Privacy Act 2020 Principle 6). */
+    suspend fun exportMyData(): String = io {
+        val pretty = Json { ignoreUnknownKeys = true; prettyPrint = true }
+        pretty.encodeToString(JsonElement.serializer(), request("GET", "/v1/me/export"))
+    }
+
+    // ---------- support tickets (in-app driver support chat) ----------
+
+    @Serializable
+    data class SupportTicket(
+        val id: String,
+        @SerialName("ride_id") val rideId: String? = null,
+        val category: String = "general",
+        val subject: String = "",
+        val status: String = "open",
+        @SerialName("updated_at") val updatedAt: String = "",
+    )
+
+    @Serializable
+    data class SupportMessageRes(
+        val id: String,
+        @SerialName("sender_role") val senderRole: String,
+        val body: String = "",
+        @SerialName("media_id") val mediaId: String? = null,
+        @SerialName("created_at") val createdAt: String = "",
+    )
+
+    suspend fun supportTickets(): List<SupportTicket> = io {
+        json.decodeFromJsonElement(ListSerializer(SupportTicket.serializer()), request("GET", "/v1/support/tickets"))
+    }
+
+    suspend fun createSupportTicket(rideId: String?, category: String, subject: String, message: String? = null): SupportTicket = io {
+        request("POST", "/v1/support/tickets", buildJsonObject {
+            rideId?.let { put("ride_id", it) }
+            put("category", category)
+            put("subject", subject)
+            message?.let { put("message", it) }
+        }).decode(SupportTicket.serializer())
+    }
+
+    suspend fun supportMessages(ticketId: String): List<SupportMessageRes> = io {
+        json.decodeFromJsonElement(ListSerializer(SupportMessageRes.serializer()), request("GET", "/v1/support/tickets/${enc(ticketId)}/messages"))
+    }
+
+    suspend fun sendSupportMessage(ticketId: String, body: String): SupportMessageRes = io {
+        request("POST", "/v1/support/tickets/${enc(ticketId)}/messages", buildJsonObject {
+            put("body", body)
+        }).decode(SupportMessageRes.serializer())
+    }
 
     // ---------- passkeys (same server and accounts as the rider app) ----------
 
@@ -873,7 +927,7 @@ fun errorMessage(error: Throwable): String = when ((error as? ApiException)?.cod
     "account_not_found" -> "No Nova account for this number yet. Sign up to drive."
     "already_registered" -> "This number already has a Nova account. If you drive with Nova, sign in instead. A rider account can't be used to drive, so use another number."
     "not_driver_account" -> "This number is a Nova rider account. One account can have only one role, so use a different number to drive."
-    "too_many_requests" -> (error as ApiException).retryAfterSeconds?.let { "Please wait ${it}s and try again." } ?: "Too many tries. Wait a moment."
+    "too_many_requests" -> (error as? ApiException)?.retryAfterSeconds?.let { "Please wait ${it}s and try again." } ?: "Too many tries. Wait a moment."
     "sms_not_configured", "sms_failed" -> "We couldn't send the code. Try again shortly."
     "phone_required" -> "Add a verified mobile number to drive."
     "invalid_licence" -> "Check your licence number (4–20 letters or digits)."

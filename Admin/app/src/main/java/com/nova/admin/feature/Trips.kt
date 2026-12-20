@@ -180,21 +180,23 @@ internal fun AdminRide.line(): TripLine {
     val driver = driverName?.let { Fmt.firstName(it) }
     val money = "${Fmt.money(fareCents, currency)} ${payWord(paymentMethod)}"
     val product = productName(productId)
-    val t = shortTime(scheduledAt ?: createdAt)
+    val ts = scheduledAt ?: createdAt
+    val t = shortTime(ts)
+    val dayPrefix = if (isToday(ts)) "" else Fmt.instant(ts)?.atZone(ZoneId.systemDefault())?.format(shortDay)?.let { "$it · " } ?: ""
     return when {
         waitingAtPickup() -> TripLine(id, t, "WAITING", Nd.indigoSoft, Nd.indigoInk, name, route, "Driver waiting ${Fmt.minutesSince(arrivedAt)} min, rider not out", null, "Sort it", false)
-        failed() -> TripLine(id, t, "NO DRIVER", Nd.redSoft, Nd.redInk, name, route, "$product · ${payWord(paymentMethod)} · nobody took it", null, if (scheduledAt != null) "Assign" else "Re-send")
+        failed() -> TripLine(id, t, "NO DRIVER", Nd.redSoft, Nd.redInk, name, route, "$dayPrefix$product · ${payWord(paymentMethod)} · nobody took it", null, if (scheduledAt != null) "Assign" else "Re-send")
         status == "requested" -> TripLine(
-            id, t, "FINDING", Nd.chip, Nd.ink, name, route, "$product · $money",
+            id, t, "FINDING", Nd.chip, Nd.ink, name, route, "$dayPrefix$product · $money",
             "Asking drivers · ${Fmt.minutesSince(createdAt)} min", if (needsYou()) "Re-send" else null,
         )
-        status == "accepted" -> TripLine(id, t, "ON THE WAY", Nd.voltSoft, Nd.voltSoftInk, name, route, "$product · $money", driver?.let { "$it · on the way" })
-        status == "arriving" -> TripLine(id, t, "OUTSIDE", Nd.voltSoft, Nd.voltSoftInk, name, route, "$product · $money", driver?.let { "$it · at the pickup" })
-        status == "in_progress" -> TripLine(id, t, "IN CAR", Nd.voltSoft, Nd.voltSoftInk, name, route, "$product · $money", driver?.let { "$it · in the car" })
-        status == "scheduled" -> TripLine(id, t, "LATER", Nd.chip, Nd.ink, name, route, "$product · ${payWord(paymentMethod)}", driver?.let { "$it asked · said yes" })
-        status == "completed" -> TripLine(id, t, "DONE", Nd.greenSoft, Nd.greenInk, name, route, "$product · $money", driver?.let { "$it drove" })
-        status == "cancelled" -> TripLine(id, t, "CANCELLED", Nd.chip, Nd.ink, name, route, "$product · $money")
-        else -> TripLine(id, t, Fmt.status(status).uppercase(), Nd.chip, Nd.ink, name, route, "$product · $money")
+        status == "accepted" -> TripLine(id, t, "ON THE WAY", Nd.voltSoft, Nd.voltSoftInk, name, route, "$dayPrefix$product · $money", driver?.let { "$it · on the way" })
+        status == "arriving" -> TripLine(id, t, "OUTSIDE", Nd.voltSoft, Nd.voltSoftInk, name, route, "$dayPrefix$product · $money", driver?.let { "$it · at the pickup" })
+        status == "in_progress" -> TripLine(id, t, "IN CAR", Nd.voltSoft, Nd.voltSoftInk, name, route, "$dayPrefix$product · $money", driver?.let { "$it · in the car" })
+        status == "scheduled" -> TripLine(id, t, "LATER", Nd.chip, Nd.ink, name, route, "$dayPrefix$product · ${payWord(paymentMethod)}", driver?.let { "$it asked · said yes" })
+        status == "completed" -> TripLine(id, t, "DONE", Nd.greenSoft, Nd.greenInk, name, route, "$dayPrefix$product · $money", driver?.let { "$it drove" })
+        status == "cancelled" -> TripLine(id, t, "CANCELLED", Nd.chip, Nd.ink, name, route, "$dayPrefix$product · $money")
+        else -> TripLine(id, t, Fmt.status(status).uppercase(), Nd.chip, Nd.ink, name, route, "$dayPrefix$product · $money")
     }
 }
 
@@ -238,6 +240,7 @@ data class TripsView(
     val empty: String?,
     val filters: List<String> = listOf("All trips", "Phone bookings", "App bookings"),
     val filter: Int = 0,
+    val error: String? = null,
 )
 
 class TripsActions(
@@ -246,6 +249,7 @@ class TripsActions(
     val search: () -> Unit = {},
     val open: (TripLine) -> Unit = {},
     val act: (TripLine) -> Unit = {},
+    val retry: () -> Unit = {},
 )
 
 @Composable
@@ -258,13 +262,13 @@ fun TripsScreen() {
     val wide = currentWidthClass() == WidthClass.Expanded
     val all = rides.data.orEmpty().filter { when (filter) { 1 -> it.dispatched; 2 -> !it.dispatched; else -> true } }
     val byId = all.associateBy { it.id }
-    val needs = all.filter { it.needsYou() && isToday(it.createdAt) }.sortedBy { it.createdAt }
+    val needs = all.filter { it.needsYou() }.sortedBy { it.createdAt }
     val needIds = needs.map { it.id }.toSet()
     val live = all.filter { (it.isLive() || it.needsDriver()) && it.id !in needIds }.sortedByDescending { it.createdAt }
     val later = all.filter { it.status == "scheduled" }.sortedBy { it.scheduledAt }
-    val done = all.filter { (it.status == "completed" || it.status == "cancelled") && isToday(it.createdAt) }.sortedByDescending { it.createdAt }
+    val done = all.filter { it.status == "completed" || it.status == "cancelled" }.sortedByDescending { it.createdAt }
     val today = all.count { isToday(it.createdAt) }
-    val loading = rides.data == null
+    val loading = rides.data == null && rides.error == null
     val groups = when (tab) {
         0 -> listOf<Pair<String?, List<TripLine>>>(null to needs.map { it.line() }, "Live now · ${live.size}" to live.map { it.line() })
         1 -> listOf(null to live.map { it.line() })
@@ -272,22 +276,24 @@ fun TripsScreen() {
         else -> listOf(null to done.map { it.line() })
     }
     val view = TripsView(
-        sub = "${LocalDate.now().format(longDay)} · $today today",
-        tabs = listOf("Needs you ${needs.size}", "Live ${live.size}", "Later ${later.size}", "Done"),
+        sub = "${LocalDate.now().format(longDay)} · $today today · ${all.size} total",
+        tabs = listOf("Needs you ${needs.size}", "Live ${live.size}", "Later ${later.size}", "Done ${done.size}"),
         tab = tab, groups = groups,
         empty = when {
             loading -> "Loading trips…"
             tab == 0 -> "Nothing needs you"
             tab == 1 -> "No live trips"
             tab == 2 -> "Nothing booked for later"
-            else -> "No finished trips today"
+            else -> "No finished trips yet"
         },
         filter = filter,
+        error = if (rides.data == null) rides.error?.friendly() else null,
     )
     val actions = TripsActions(
         tab = { tab = it }, filter = { filter = it }, search = { nav.go(Search) },
         open = { l -> byId[l.id]?.let { r -> if (wide && r.status != "completed" && r.status != "cancelled") selected = r.id else nav.openTrip(r) } },
         act = { l -> byId[l.id]?.let { nav.actOnTrip(it) } },
+        retry = { rides.refresh() },
     )
     if (!wide) TripsContent(view, actions)
     else Row(Modifier.fillMaxSize().background(Nd.bg)) {
@@ -319,7 +325,13 @@ fun TripsContent(v: TripsView, a: TripsActions) {
             NdIconButton(NdIcons.search, "Search trips", a.search)
         }
         NdTabs(v.tabs, v.tab, a.tab)
-        v.groups.forEachIndexed { i, (label, lines) ->
+        if (v.error != null) NdGroup {
+            NdGroupRow(
+                0, 1, "Couldn't load trips", v.error, minHeight = 64.dp, bg = Nd.redSoft,
+                leading = { NdSquareIcon(NdIcons.warning, Nd.red, Nd.white) },
+                trailing = { NdPill("Try again", Nd.white, Nd.redInk, a.retry) },
+            )
+        } else v.groups.forEachIndexed { i, (label, lines) ->
             if (label != null && lines.isNotEmpty()) NdLabel(label, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp))
             if (i == 0 || lines.isNotEmpty()) TripGroup(lines, if (i == 0) v.empty else null, a.open, a.act)
         }
@@ -339,6 +351,7 @@ data class LaterView(
     val repeat: RepeatBooking?,
     val lines: List<TripLine>,
     val empty: String,
+    val error: String? = null,
 )
 
 class LaterActions(
@@ -347,6 +360,7 @@ class LaterActions(
     val day: (Int) -> Unit = {},
     val open: (TripLine) -> Unit = {},
     val act: (TripLine) -> Unit = {},
+    val retry: () -> Unit = {},
 )
 
 @Composable
@@ -371,7 +385,8 @@ fun LaterScreen() {
             // Nova books each trip on its own for now, so there is no repeat booking to show.
             repeat = null,
             lines = onDay.map { it.line() },
-            empty = if (rides.data == null) "Loading bookings…" else "Nothing booked for ${chosen.format(shortDay)}",
+            empty = if (rides.data == null && rides.error == null) "Loading bookings…" else "Nothing booked for ${chosen.format(shortDay)}",
+            error = if (rides.data == null) rides.error?.friendly() else null,
         ),
         LaterActions(
             back = { nav.back() },
@@ -379,6 +394,7 @@ fun LaterScreen() {
             day = { day = it },
             open = { l -> byId[l.id]?.let { nav.go(if (it.failed()) Reassign(it.id) else TripLive(it.id)) } },
             act = { l -> byId[l.id]?.let { nav.go(Reassign(it.id)) } },
+            retry = { rides.refresh() },
         ),
     )
 }
@@ -410,7 +426,13 @@ fun LaterContent(v: LaterView, a: LaterActions) {
             }
         }
         v.repeat?.let { RepeatCard(it) }
-        TripGroup(v.lines, v.empty, a.open, a.act)
+        if (v.error != null) NdGroup {
+            NdGroupRow(
+                0, 1, "Couldn't load bookings", v.error, minHeight = 64.dp, bg = Nd.redSoft,
+                leading = { NdSquareIcon(NdIcons.warning, Nd.red, Nd.white) },
+                trailing = { NdPill("Try again", Nd.white, Nd.redInk, a.retry) },
+            )
+        } else TripGroup(v.lines, v.empty, a.open, a.act)
     }
 }
 
@@ -706,6 +728,7 @@ data class PersonLine(val initials: String, val name: String, val sub: String)
 data class TripDetailView(
     val title: String,
     val sub: String,
+    val route: String,
     val distance: String,
     val fare: String,
     val lines: List<Pair<String, String>>,
@@ -760,14 +783,15 @@ fun TripDetailScreen(key: TripDetail) {
     val v = TripDetailView(
         title = "Trip ${Fmt.shortId(r.id)}",
         sub = "${Fmt.status(r.status)} · $day · ${shortTime(r.startedAt ?: r.createdAt)} → ${shortTime(r.completedAt ?: r.endedAt).ifBlank { "…" }}",
+        route = "${r.pickupName} → ${r.dropoffName}",
         distance = "${Fmt.km(r.distanceMeters)} · ${Fmt.mins(r.durationSeconds)}",
         fare = Fmt.money(r.fareCents, r.currency),
         lines = lines,
         paid = when {
             r.status == "cancelled" -> if (r.cancelFeeCents > 0) "Cancel fee charged" else "Not charged"
-            card -> "Paid by card"
+            card -> "Card payment"
             r.paymentMethod == "account" || r.paymentMethod == "invoice" -> "On the account"
-            else -> "Paid in cash to ${driver ?: "the driver"}"
+            else -> "Cash to ${driver ?: "the driver"}"
         },
         settled = r.status == "completed" && !card,
         rider = PersonLine(Fmt.initials(r.callerName), r.callerName, "Rider" + (r.startedAt?.let { " · picked up ${Fmt.time(it)}" } ?: "")),
@@ -874,6 +898,13 @@ fun TripDetailContent(v: TripDetailView, a: TripDetailActions) {
             }
         }
         RouteMap(v.distance)
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Nd.card).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            NdLabel("Route")
+            T(v.route, nd(15, 800, Nd.ink, 20))
+        }
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Nd.card).padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1145,9 +1176,9 @@ fun CancelTripContent(v: CancelView, a: CancelActions) {
             }
             NdGroup {
                 NdGroupRow(
-                    0, 3, "Charge a no-show fee", "Drivers charge it from the driver app", minHeight = 64.dp,
+                    0, 3, "No-show fee", "Drivers charge it from the driver app", minHeight = 64.dp,
                     leading = { BlobIcon(NdShapes.gem, 40.dp, Nd.coralSoft, NdIcons.cash, 20.dp, Nd.coralInk) },
-                    trailing = { NdSwitch(false, Modifier.alpha(.6f)) },
+                    trailing = { NdTag("Driver app", Nd.chip, Nd.ink) },
                 )
                 NdGroupRow(
                     1, 3, "Text ${v.rider} why", if (v.canText) v.textPreview else "Their number can't get texts", minHeight = 64.dp,
@@ -1156,9 +1187,9 @@ fun CancelTripContent(v: CancelView, a: CancelActions) {
                     onClick = if (v.canText) a.textRider else null,
                 )
                 NdGroupRow(
-                    2, 3, v.driver?.let { "Free $it for the next trip" } ?: "No driver to free", "Back on the list right away", minHeight = 64.dp,
+                    2, 3, v.driver?.let { "Frees $it for the next trip" } ?: "No driver assigned", "Happens automatically on cancel", minHeight = 64.dp,
                     leading = { BlobIcon(NdShapes.cookie, 40.dp, Nd.voltSoft, NdIcons.car, 20.dp, Nd.voltSoftInk) },
-                    trailing = { NdSwitch(v.driver != null, on = Nd.olive) },
+                    trailing = { NdTag(if (v.driver != null) "Automatic" else "None", Nd.voltSoft, Nd.voltSoftInk) },
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1223,8 +1254,8 @@ fun ReassignScreen(key: Reassign) {
                 )
             },
             loading = drivers.data == null && drivers.error == null,
-            note = if (r.isDispatched) "${Fmt.firstName(r.callerName)} sees the new car in the Nova app. Phone bookings don't get a text, so call them with the plate."
-            else "This trip was booked in the rider app, so Nova offers it again by itself.",
+            note = if (r.isDispatched) "Phone bookings don't get an automatic text. Call ${Fmt.firstName(r.callerName)} with the new driver's car and plate."
+            else "This trip was booked in the rider app, so Nova offers it again automatically. Manual reassignment is for phone bookings.",
             canGive = r.isDispatched, busy = run.busy,
         ),
         ReassignActions(
@@ -1256,7 +1287,7 @@ fun ReassignContent(v: ReassignView, a: ReassignActions) {
             else if (v.drivers.isEmpty()) NdGroupRow(
                 0, 1, "No free drivers for this ride", "Offer it to every driver instead", minHeight = 70.dp,
                 leading = { BlobIcon(NdShapes.gem, 44.dp, Nd.chip, NdIcons.megaphone, 22.dp, Nd.ink) },
-                trailing = { NdPill("Offer", Nd.volt, Nd.voltInk, { if (v.canGive && !v.busy) a.everyone() }, height = 40.dp, hPad = 16.dp, fontSize = 13) },
+                trailing = { NdPill("Offer", Nd.volt, Nd.voltInk, { if (v.canGive && !v.busy) a.everyone() }, Modifier.alpha(if (v.canGive && !v.busy) 1f else .4f), height = 40.dp, hPad = 16.dp, fontSize = 13) },
             )
             val shapes = listOf(NdShapes.puffy, NdShapes.flower, NdShapes.gem, NdShapes.cookie)
             if (!v.loading) v.drivers.forEachIndexed { i, d ->
@@ -1272,7 +1303,7 @@ fun ReassignContent(v: ReassignView, a: ReassignActions) {
                             }
                             NdPill(
                                 "Give", if (best) Nd.volt else Nd.field, if (best) Nd.voltInk else Nd.ink,
-                                { if (v.canGive && !v.busy) a.give(d) }, height = 40.dp, hPad = 16.dp, fontSize = 13,
+                                { if (v.canGive && !v.busy) a.give(d) }, Modifier.alpha(if (v.canGive && !v.busy) 1f else .4f), height = 40.dp, hPad = 16.dp, fontSize = 13,
                             )
                         }
                     },
@@ -1314,6 +1345,7 @@ data class CallsView(
     val earlierLabel: String?,
     val earlier: List<CallLine>,
     val empty: String,
+    val error: String? = null,
 )
 
 class CallsActions(
@@ -1323,6 +1355,7 @@ class CallsActions(
     val start: () -> Unit = {},
     val callBack: (CallLine) -> Unit = {},
     val open: (CallLine) -> Unit = {},
+    val retry: () -> Unit = {},
 )
 
 private fun DeskCall.line(callBack: Boolean, times: Int): CallLine {
@@ -1358,7 +1391,8 @@ fun CallsScreen() {
     val times = list.filter { it.outcome == "missed" }.groupingBy { it.phone }.eachCount()
     val today = list.filter { isToday(it.startedAt) }
     fun lines(l: List<DeskCall>) = l.map { it.line(it.id in missedIds, times[it.phone] ?: 1) }
-    val loading = calls.data == null
+    val loading = calls.data == null && calls.error == null
+    val err = if (calls.data == null) calls.error?.friendly() else null
     val answered = today.count { it.direction == "in" && it.outcome != "missed" }
     val booked = today.count { it.outcome == "booked" }
     val sub = "Today · $answered answered · $booked booked"
@@ -1367,10 +1401,10 @@ fun CallsScreen() {
         0 -> CallsView(
             sub, tabs, 0, missed.firstOrNull()?.let { it.callerName?.takeIf { n -> n.isNotBlank() } ?: Fmt.phone(it.phone) }, lines(missed),
             "Earlier", lines(today.filter { it.id !in missedIds }.take(20)),
-            if (loading) "Loading calls…" else "No one to call back",
+            if (loading) "Loading calls…" else "No one to call back", err,
         )
-        1 -> CallsView(sub, tabs, 1, null, lines(today), null, emptyList(), if (loading) "Loading calls…" else "No calls today")
-        else -> CallsView(sub, tabs, 2, null, lines(list), null, emptyList(), if (loading) "Loading calls…" else "No calls logged yet")
+        1 -> CallsView(sub, tabs, 1, null, lines(today), null, emptyList(), if (loading) "Loading calls…" else "No calls today", err)
+        else -> CallsView(sub, tabs, 2, null, lines(list), null, emptyList(), if (loading) "Loading calls…" else "No calls logged yet", err)
     }
     fun callBack(c: DeskCall) {
         Phone.dial(context, c.phone)
@@ -1385,6 +1419,7 @@ fun CallsScreen() {
             start = { missed.firstOrNull()?.let { callBack(it) } },
             callBack = { l -> byId[l.id]?.let { callBack(it) } },
             open = { l -> byId[l.id]?.let { c -> if (c.rideId != null) nav.go(TripDetail(c.rideId)) else nav.go(RiderProfile(phone = c.phone)) } },
+            retry = { calls.refresh() },
         ),
     )
     if (logging) LogCallDialog(onDismiss = { logging = false }) { req ->
@@ -1401,22 +1436,30 @@ fun CallsContent(v: CallsView, a: CallsActions) {
             NdIconButton(NdIcons.search, "Search calls", a.search)
         }
         NdTabs(v.tabs, v.tab, a.tab, check = true)
-        if (v.first != null) Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Nd.coralSoft).padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BlobIcon(NdShapes.gem, 40.dp, Nd.bg, NdIcons.repeat, 20.dp, Nd.coral)
-            Column(Modifier.weight(1f)) {
-                T("Call them back in turn", nd(15, 900, Nd.coralInk))
-                T("Oldest first. Starts with ${v.first}.", nd(13, 600, Nd.coralInk))
+        if (v.error != null) NdGroup {
+            NdGroupRow(
+                0, 1, "Couldn't load calls", v.error, minHeight = 64.dp, bg = Nd.redSoft,
+                leading = { NdSquareIcon(NdIcons.warning, Nd.red, Nd.white) },
+                trailing = { NdPill("Try again", Nd.white, Nd.redInk, a.retry) },
+            )
+        } else {
+            if (v.first != null) Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Nd.coralSoft).padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BlobIcon(NdShapes.gem, 40.dp, Nd.bg, NdIcons.repeat, 20.dp, Nd.coral)
+                Column(Modifier.weight(1f)) {
+                    T("Call them back in turn", nd(15, 900, Nd.coralInk))
+                    T("Oldest first. Starts with ${v.first}.", nd(13, 600, Nd.coralInk))
+                }
+                NdPill("Start", Nd.coral, Nd.white, a.start, height = 44.dp, hPad = 16.dp, fontSize = 14)
             }
-            NdPill("Start", Nd.coral, Nd.white, a.start, height = 44.dp, hPad = 16.dp, fontSize = 14)
-        }
-        CallGroup(v.top, v.empty, a)
-        if (v.earlierLabel != null && v.earlier.isNotEmpty()) {
-            NdLabel(v.earlierLabel, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp))
-            CallGroup(v.earlier, null, a)
+            CallGroup(v.top, v.empty, a)
+            if (v.earlierLabel != null && v.earlier.isNotEmpty()) {
+                NdLabel(v.earlierLabel, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp))
+                CallGroup(v.earlier, null, a)
+            }
         }
     }
 }

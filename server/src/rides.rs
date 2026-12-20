@@ -121,6 +121,8 @@ pub struct Ride {
     cancel_free_until: Option<DateTime<Utc>>,
     /// The fee a cancellation after `cancel_free_until` costs (0 when none applies).
     cancel_fee_preview_cents: i64,
+    needs_wheelchair: bool,
+    quiet_ride: bool,
 }
 
 #[derive(Serialize)]
@@ -196,6 +198,8 @@ struct RideRow {
     tip_cents: i64,
     cancel_free_until: Option<DateTime<Utc>>,
     cancel_fee_preview_cents: Option<i64>,
+    needs_wheelchair: bool,
+    quiet_ride: bool,
 }
 
 fn is_active(status: &str) -> bool {
@@ -252,6 +256,8 @@ impl RideRow {
             tip_cents: self.tip_cents,
             cancel_free_until: self.cancel_free_until,
             cancel_fee_preview_cents: self.cancel_fee_preview_cents.unwrap_or(0),
+            needs_wheelchair: self.needs_wheelchair,
+            quiet_ride: self.quiet_ride,
         }
     }
 }
@@ -310,7 +316,8 @@ const RIDE_SELECT: &str = "SELECT r.id, r.share_token, r.status, r.product_id, p
         CASE WHEN r.status IN ('accepted', 'arriving') AND c.ride_id IS NOT NULL
              THEN (round(least(c.cancel_fee_cents::numeric,
                                COALESCE(r.upfront_fare_cents, r.fare_cents) * c.cancel_fee_max_bps / 10000.0)
-                         / greatest(c.rounding_minor, 1)) * greatest(c.rounding_minor, 1))::bigint END AS cancel_fee_preview_cents
+                         / greatest(c.rounding_minor, 1)) * greatest(c.rounding_minor, 1))::bigint END AS cancel_fee_preview_cents,
+        r.needs_wheelchair, r.quiet_ride
     FROM rides r JOIN ride_products p ON p.id = r.product_id
     LEFT JOIN users du ON du.id = r.driver_id
     LEFT JOIN vehicles v ON v.id = r.vehicle_id
@@ -384,6 +391,12 @@ pub struct BookReq {
     scheduled_at: Option<DateTime<Utc>>,
     /// Set when booking for someone else.
     passenger: Option<PassengerReq>,
+    /// Per-ride accessibility override; defaults to rider_settings.wheelchair_access.
+    #[serde(default)]
+    wheelchair_access: Option<bool>,
+    /// Per-ride quiet-ride override; defaults to rider_settings.quiet_ride.
+    #[serde(default)]
+    quiet_ride: Option<bool>,
 }
 
 async fn book(
@@ -466,6 +479,16 @@ async fn book(
         crate::payments::require_card(&st, rider).await?;
         None
     };
+    let (default_wc, default_quiet): (bool, bool) = sqlx::query_as(
+        "SELECT wheelchair_access, quiet_ride FROM rider_settings WHERE user_id = $1",
+    )
+    .bind(rider)
+    .fetch_optional(&st.pool)
+    .await?
+    .unwrap_or((false, false));
+    let needs_wheelchair = req.wheelchair_access.unwrap_or(default_wc);
+    let quiet_ride = req.quiet_ride.unwrap_or(default_quiet);
+
     let booked: Result<(), ApiError> = async {
     let mut tx = st.pool.begin().await?;
     let inserted = sqlx::query(
@@ -475,13 +498,13 @@ async fn book(
             dropoff_name, dropoff_address, dropoff_lat, dropoff_lng,
             currency, fare_cents, upfront_fare_cents, surge_multiplier, distance_meters, duration_seconds, polyline,
             payment_method, passenger_name, passenger_phone, scheduled_at, requested_at, trip_pin,
-            promo_code, discount_cents)
+            promo_code, discount_cents, needs_wheelchair, quiet_ride)
          VALUES ($1, $2, $3, $4, $5, $6,
             $7, $8, $9, $10, ST_SetSRID(ST_MakePoint($10, $9), 4326)::geography,
             $11, $12, $13, $14,
             $15, $16, $16, $17, $18, $19, $20,
             $21, $22, $23, $24, CASE WHEN $6 = 'requested' THEN now() END, $25,
-            $26, $27)",
+            $26, $27, $28, $29)",
     )
     .bind(id)
     .bind(&share_token)
@@ -510,6 +533,8 @@ async fn book(
     .bind(format!("{:04}", rand::rng().random_range(0..10_000u32)))
     .bind(&quote.promo_code)
     .bind(quote.discount_cents)
+    .bind(needs_wheelchair)
+    .bind(quiet_ride)
     .execute(&mut *tx)
     .await;
 
