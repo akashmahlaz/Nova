@@ -263,7 +263,7 @@ fun DriversScreen() {
             )
         },
         loading = b == null && board.error == null,
-        error = if (b == null) board.error else null,
+        error = if (b == null) board.error?.friendly() else null,
         empty = when {
             board.error != null -> "Couldn't load drivers"
             tab == 0 -> "Nobody is on shift right now"
@@ -619,7 +619,7 @@ fun ApprovalsScreen() {
         checks = docs.map { it.check() },
         canRequest = toRequest != null, canApprove = d?.readyForApproval == true, busy = run.busy,
         loading = (all == null && pending.error == null) || (chosen != null && d == null && detail.error == null),
-        error = pending.error ?: if (chosen != null && d == null) detail.error else null,
+        error = pending.error?.friendly() ?: if (chosen != null && d == null) detail.error?.friendly() else null,
     )
     fun openDoc(doc: AdminDriverDoc?) {
         doc?.viewUrl?.let { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } }
@@ -808,7 +808,7 @@ fun RidersScreen() {
         query = query, chips = riderChips, chip = chip,
         lines = list.take(200).map { it.riderLine() },
         loading = users.data == null && users.error == null,
-        error = if (users.data == null) users.error else null,
+        error = if (users.data == null) users.error?.friendly() else null,
         empty = when {
             users.error != null -> "Couldn't load riders"
             q.isNotEmpty() -> "Nobody matches “$query”"

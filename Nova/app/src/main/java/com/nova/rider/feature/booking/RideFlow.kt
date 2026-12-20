@@ -134,8 +134,8 @@ fun RideOptionsScreen(nav: Navigator) {
     val quote = TripStore.quote
     // Pre-fill per-ride preferences from saved rider settings on entry (rider can still toggle per ride).
     LaunchedEffect(Unit) {
-        com.nova.rider.data.profile.ProfileStore.refreshSettings()
-        val s = com.nova.rider.data.profile.ProfileStore.settings
+        com.nova.rider.data.settings.SettingsStore.loadRide()
+        val s = com.nova.rider.data.settings.SettingsStore.ride
         TripStore.wheelchairAccess = s.wheelchairAccess
         TripStore.quietRide = s.quietRide
     }
