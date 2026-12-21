@@ -1,14 +1,24 @@
 # Nova Desk (Admin) release rules.
-# Keep rules for serialized/network models and manifest services under R8.
+# Keep rules for Navigation 3 NavKey routes, kotlinx.serialization models, and manifest services under R8.
 
 -keepattributes *Annotation*,InnerClasses,Signature,EnclosingMethod
--keepclassmembers class **$$serializer { *; }
--keepclassmembers @kotlinx.serialization.Serializable class com.nova.** {
+
+# Navigation 3 polymorphic SavedState serialization reflects on NavKey subclasses and their serializers.
+-keep,includedescriptorclasses class * implements androidx.navigation3.runtime.NavKey { *; }
+-keep,includedescriptorclasses class com.nova.admin.navigation.** { *; }
+
+# Keep @Serializable classes, data objects (INSTANCE + instance serializer()), and Companion serializers.
+-keep,includedescriptorclasses @kotlinx.serialization.Serializable class com.nova.** {
     <fields>;
     <init>(...);
-    static ** Companion;
-    static ** serializer(...);
+    public static final ** INSTANCE;
+    public static ** Companion;
+    kotlinx.serialization.KSerializer serializer(...);
 }
+-keepclassmembers class com.nova.**$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class **$$serializer { *; }
 -keepclassmembers enum com.nova.** { *; }
 
 -dontwarn org.conscrypt.**
