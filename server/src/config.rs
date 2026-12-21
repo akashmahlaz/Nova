@@ -45,6 +45,7 @@ pub struct Config {
     /// signed in; the accounts are provisioned on first use. Empty = disabled.
     pub review_rider_phone: Option<String>,
     pub review_driver_phone: Option<String>,
+    pub review_admin_phone: Option<String>,
     pub review_login_code: Option<String>,
     /// Development only: new driver applications are approved at once instead of waiting for
     /// an admin (`PATCH /v1/admin/drivers/{id}`). Never enable in production.
@@ -169,6 +170,7 @@ impl Config {
             terms_url: optional("TERMS_URL").unwrap_or_else(|| format!("{public_web_url}/terms")),
             review_rider_phone: optional("REVIEW_RIDER_PHONE"),
             review_driver_phone: optional("REVIEW_DRIVER_PHONE"),
+            review_admin_phone: optional("REVIEW_ADMIN_PHONE"),
             review_login_code: optional("REVIEW_LOGIN_CODE"),
             driver_auto_approve: optional("DRIVER_AUTO_APPROVE").is_some_and(|v| v == "true"),
             s3: match (

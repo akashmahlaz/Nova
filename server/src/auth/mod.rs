@@ -218,13 +218,15 @@ pub struct SendOtpRes {
 }
 
 /// Google Play review access. Returns the role of this phone number when `REVIEW_LOGIN_CODE`
-/// is configured and the number is one of the two review phones, otherwise `None`.
+/// is configured and the number is one of the configured review phones, otherwise `None`.
 fn review_role(st: &AppState, dest: &str) -> Option<&'static str> {
     st.cfg.review_login_code.as_deref().filter(|c| !c.is_empty())?;
     if st.cfg.review_rider_phone.as_deref() == Some(dest) {
         Some("rider")
     } else if st.cfg.review_driver_phone.as_deref() == Some(dest) {
         Some("driver")
+    } else if st.cfg.review_admin_phone.as_deref() == Some(dest) {
+        Some("admin")
     } else {
         None
     }
